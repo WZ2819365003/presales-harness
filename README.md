@@ -1,0 +1,67 @@
+# 售前方案工作台
+
+本地可运行的售前报告试点。现有 Harness 负责阶段门禁与 Word 发布，OpenCode 2.4.3 负责读取 Skill、运行模型角色及延续退改会话。
+
+## 本地使用
+
+```sh
+./start.sh --from-mini
+```
+
+打开 [工作台](http://127.0.0.1:8765)。Mac mini 连接使用已有的 `mac-mini-dev` SSH 别名。模型请求经本机回环接口和 SSH 到 Mini，由 Mini 读取私有配置并调用供应商。API Key 留在 Mini。
+
+可用本机环境变量 `ARK_API_KEY`、`DEEPSEEK_API_KEY` 直连。网络能访问两家 API 时，执行 `./start.sh`。也可指定 `--port 8766`。
+
+## 运行方式
+
+1. 在工作台录入交底，选择写作和审查模型，生成大纲。
+2. 确认或编辑小节标题与撰写范围。服务生成配图图谱并执行大纲阶段门禁。
+3. 写作、要素审、对标审分别使用独立 OpenCode 会话。机械检查和两道语义审查各自按既有规则运行，退改沿用写作会话。
+4. 正文通过后，进入 Harness 装配、回扫和发布。工作台显示运行记录及 Word 下载入口。
+
+首版覆盖决策型单章、一个实施安排小节。对标使用匿名结构样例。项目资料、运行记录、代理会话和产物位于 `.runtime/projects/<项目ID>/`。每个任务自有一份项目指针。服务关闭或重启后，未完成任务可从当前阶段手动重试。界面只监听本地回环地址。
+
+## 代码入口
+
+- `app.py` 提供项目、确认、运行状态与下载接口。
+- `runtime.py` 负责 OpenCode 配置与角色会话。
+- `pipeline.py` 接入现有模板、阶段门禁和出件脚本。
+- `mini_gateway.py` 转发模型请求，限制供应商和模型。
+- `vendor/harness/` 是本轮使用的原 Harness 快照。保留了契约指纹绑定的内容，Node 的 docx 依赖来自本机原工作区。
+
+试点未覆盖测算章、真实案例切片、多人账号与对外部署。
+
+## 多章节对照验收
+
+本地可运行 `python3 -m benchmark.run`，然后执行 `python3 -m benchmark.compare`。运行需要 Mac mini 的模型配置、本机的 OpenCode 2.4.3、原 Harness 快照、Node 与 matplotlib。工作目录为 `.runtime/native-benchmark/`，Word 和比对结果落在 `artifacts/native-benchmark/`。
+
+该验收使用 OpenCode 原生子会话和现有 Python Hook。浏览器的单章试点仍使用原工作台流程。质量对照按八组功能节衡量，认可稿原文保留在本机。
+
+## 多章材料生产与评分
+
+```bash
+./start.sh --from-mini
+python3 -m materials.cli submit materials/examples/cold-chain.json --watch
+python3 -m materials.cli logs <运行编号> --watch
+python3 -m materials.cli retry <运行编号> --watch
+python3 -m materials.cli score <运行编号>
+python3 -m materials.cli diagnose <运行编号>
+```
+
+上下文由代码治理（`materials/context.py`）。写作会话由控制器直接创建：每章一个会话，章内各节和退改都在同一会话里续写，会话数上限等于章数。写作代理没有任何工具，消息按固定槽位和字符预算拼装；交底超出预算会直接报错，不做截断。每次模型调用的槽位构成和 token 用量写入 `workspace/logs/context-ledger.jsonl`。OpenCode 启动时关闭了向上查找配置目录，并禁用技能，以防 `~/.agents/skills` 等全局目录注入上下文；配置用 `OPENCODE_CONFIG` 显式指定。写作前先由规划代理从交底提炼要点、为每个要点指定唯一的主述小节（`materials/board.py`，代码校验数字须出自交底）；写作分两批，后一批带着前一批由代码提取的摘要卡，状态板存于 `logs/state-board.json`。会话上限为章数加一个规划会话。方案见 `docs/写材料上下文改造方案.md`。
+
+篇幅由滑杆的五个档位确定（简版、规划、标准、决策、满额），刻度取自 Mac mini 成果归档库中已归档售前方案的字数统计（`materials/assets/篇幅标尺.json`，只含字数与节数）。规划代理按目标篇幅给每个叙述小节分配约 560 字一个的三级单元，代码校验合计落在目标 ±15% 内，偏差时给出逐节单元数修正。写作按单元分批；退改时代码按检查意见的行号定位到单元，只让模型重写这些单元再拼回（定点修订）。目标字数只作建议：某节低于目标 75% 时按差额定点扩写一次，之后不论字数都放行，达成率记入诊断与评分；阻断项只有标题与规划一致、必需的决策表、插图数量、口语闸和颗粒度闸（认可稿标定的单元下限）。每档另有图下限（归档方案图密度中位的一半，含 6 张固定图），写作代理用 `[FIGURE: 图题 | 画面描述]` 插图，不足时逐节反馈补图；全部小节定稿后统一交豆包生成，闸只数数量、不判画质。CLI 用 `--length 20000`。
+
+配图默认复用 `.runtime/image-cache/` 中同提示词的图，缺图才调用豆包生图；`--images cache-only` 缺图直接报错，不产生生图费用；`--images generate` 全部重新生成。
+
+跨运行写作经验存于 `.runtime/lessons.json`：机械检查的阻断级退改自动成为生效经验并注入写作消息，连续 5 轮未再出现即降级；评分扣分项只作为待确认条目，`python3 -m materials.cli lessons --approve <键>` 批准后才生效。
+
+文字模型可选：`submit --writer doubao` 让写作、规划与主代理都走豆包；`score --model doubao` 用豆包评分。不同评分模型的分数不可直接比较。
+
+`diagnose` 从运行日志汇总逐节稿次、退改原因、Hook 拦截、发布闸提示和体量对照，写入项目目录的 `诊断/运行诊断.md`。它衡量流程健康度，与成稿评分分开。评分时会读取同一份体量对照：正文或图数明显低于认可稿时，`scorer.md` 规定的维度上限由评分程序复核截断。
+
+CLI 与 Web 使用同一个本地 App 和项目状态。示例 JSON 包含虚构交底、结构化试算参数、资源与三个技术图位。当前多章模板适用于园区用电移峰售前决策方案，含四章八节。OpenCode 原生子代理调用 DeepSeek 写作和退改，OpenCode 生图工具经 Mini 调用豆包 Seedream。财务图从锁定载荷和算例生成。Mini 私有配置可用 `doubao.image_model` 覆盖默认生图模型。
+
+项目页地址为 `http://127.0.0.1:8765/#<运行编号>`。项目目录位于 `.runtime/projects/<运行编号>/`。其中 `status.json` 包含进度与错误，`workspace/logs/opencode/` 保存逐轮回执，`workspace/native-hooks.jsonl` 保存工具接入和 Hook 记录，`workspace/logs/` 保存章节尝试、逐图回执及发布闸结果。重试复检并复用合格稿件，图像以提示词与文件哈希确认复用。
+
+评分由 CLI 独立触发。评分 agent 只读 Word 内容、原始交底、图像 OCR 和独立复算结果，使用 `materials/scorer.md` 的 100 分量尺。每个维度的引用须与已编号的证据文本吻合。评分产物位于项目目录的 `评分/`，并记录成品哈希及 OpenCode 会话。评分和后续代码调整可以按轮次单独比较。
