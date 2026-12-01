@@ -37,3 +37,33 @@ def test_division_for_section_without_own_point_points_to_expand_items():
     text = plan.division(value, "32", dict.fromkeys(KEYS, "标题"))
     assert text.startswith("本节没有单独主述的要点")
     assert "对象和判据写清楚" in text
+
+
+def test_planner_plans_from_customer_original_when_present(tmp_path):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from presales.agents import planner
+    from presales.config import load_config
+
+    (tmp_path / "logs").mkdir()
+    prompts = []
+
+    class Sessions:
+        def ask(self, chapter, label, slots, *, agent):
+            prompts.append("\n".join(slots.values()))
+            return "不是 JSON", {}
+
+    ctx = SimpleNamespace(
+        job={"brief": "整理后：预降温不得低于温度下限。"},
+        customer_text="原文：冷冻库预降温不得低于 -22℃。",
+        work=tmp_path,
+        sessions=Sessions(),
+        event=lambda *args: None,
+    )
+    sections = {k: (f"标题{k}", "0001", 2, "分工范围") for k in KEYS}
+    budget = plan.UnitBudget(20000, dict.fromkeys(KEYS, 1500), load_config().length)
+    with pytest.raises(planner.PlanningFailedError):
+        planner.make_plan(ctx, sections, budget)  # type: ignore[arg-type]
+    assert "-22℃" in prompts[0] and "温度下限" not in prompts[0]

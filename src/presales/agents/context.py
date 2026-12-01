@@ -34,6 +34,8 @@ class RunContext:
     lessons_text: str = ""
     image_generator: Callable[[str], tuple[bytes, dict[str, Any]]] | None = None
     evidence: Evidence | None = None
+    customer_text: str | None = None
+    """附件输入的运行：整理前的客户原文（input/客户原文.md），交底和规划都以它为准。"""
 
     @property
     def logs(self) -> Path:

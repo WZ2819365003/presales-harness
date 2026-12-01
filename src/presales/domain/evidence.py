@@ -1,5 +1,10 @@
 """已核验事实的章节分发规则与输入清单。
 
+附件输入的运行（2026-12-02 长材料对照后改）：交底槽先给整理前的客户原文，再附整理要点作索引。
+整理会把原文概括掉数字和门槛（对照里 18 条关键事实成稿只剩 3 条），写作必须能看到原文。
+原文就是整理模型读到的那份（按角色分层、不超过整理上限），所以总能放进交底槽，不需要再分拣。
+见 docs/评估/2026-12-02-长材料上下文对照.md。
+
 每节看到两层事实（2026-12-01 盲评后改）：
 - 本章全部已核验事实（放在“客户交底”槽，每个会话只发一次）：事实不缺。测算参数的数值只给第三章，
   其他章只列参数名，免得非测算节越界写现金流；
@@ -96,6 +101,19 @@ def chapter_text(evidence: Evidence, chapter: str) -> str:
     return "\n\n".join(blocks)
 
 
+def brief_text(evidence: Evidence, chapter: str, original: str | None = None) -> str:
+    """交底槽内容：有客户原文时原文在前、整理要点在后；没有时只给整理要点。"""
+    facts = chapter_text(evidence, chapter)
+    if not original:
+        return facts
+    return (
+        "客户原文（按资料原样；数字、门槛、条件以这里为准）：\n"
+        + original.strip()
+        + "\n\n整理要点（已核验，便于查找；与原文不一致时以原文为准）：\n"
+        + facts
+    )
+
+
 def _pairs(text: str) -> set[str]:
     return {text[i : i + 2] for i in range(len(text) - 1) if text[i : i + 2].isalpha()}
 
@@ -114,14 +132,24 @@ def _owners(fact: Fact, points: Mapping[str, set[str]]) -> Sequence[str]:
     return (owner if ranked[owner] else default,)
 
 
-def compile_sections(evidence: Evidence, topics: Mapping[str, str]) -> dict[str, SectionEvidence]:
-    """用规划的主述内容找到事实归属，沿用固定规则保护测算和明确边界。"""
+def compile_sections(
+    evidence: Evidence, topics: Mapping[str, str], original: str | None = None
+) -> dict[str, SectionEvidence]:
+    """用规划的主述内容找到事实归属，沿用固定规则保护测算和明确边界。
+
+    Args:
+        evidence: 冻结的事实。
+        topics: 小节编号 → 规划给本节的主述内容。
+        original: 整理前的客户原文；给了就放进每章交底（shared_text）。
+    """
     points = {key: _pairs(topic) for key, topic in topics.items()}
     routed: dict[str, list[Fact]] = {key: [] for key in points}
     for fact in evidence.facts:
         for key in _owners(fact, points):
             routed[key].append(fact)
-    shared = {chapter: chapter_text(evidence, chapter) for chapter in {k[0] for k in points}}
+    shared = {
+        chapter: brief_text(evidence, chapter, original) for chapter in {k[0] for k in points}
+    }
     records = {}
     everywhere = {f.id for f in evidence.facts if len(_owners(f, points)) == len(points) > 1}
     for key, facts in routed.items():

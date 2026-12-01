@@ -166,6 +166,13 @@ class AppConfig(BaseModel):
     budget: BudgetConfig
     intake: IntakeConfig
 
+    @model_validator(mode="after")
+    def _brief_holds_customer_text(self) -> AppConfig:
+        # 附件输入时交底槽要放下整理模型读到的全部原文（原文不截断，放不下就整轮失败）
+        if self.context.budgets.get("交底", 0) < self.intake.max_context_chars:
+            raise ValueError("context.budgets.交底 不能小于 intake.max_context_chars。")
+        return self
+
 
 def load_config(path: Path = DEFAULT_PATH) -> AppConfig:
     """读取并校验业务参数。

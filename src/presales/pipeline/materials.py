@@ -305,7 +305,7 @@ def _section_evidence(
         + "。".join(plan["各节"][key]["须展开"])
         for key, heading in headings.items()
     }
-    records = compile_sections(ctx.evidence, topics)
+    records = compile_sections(ctx.evidence, topics, ctx.customer_text)
     contents = {key: record.model_dump() for key, record in records.items()}
     path = ctx.logs / "section-context.json"
     if resume and path.is_file() and read_json(path) != contents:

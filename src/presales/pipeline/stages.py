@@ -28,6 +28,7 @@ from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
 from presales.domain import pricing as pricing_rules
+from presales.domain.evidence import CUSTOMER_TEXT
 from presales.domain.pricing import TokenPrice
 from presales.llm import mini_bridge
 from presales.llm.gateway import serve_gateway
@@ -226,10 +227,12 @@ def _stage_write(run: _Run) -> dict[str, Any]:
     # 事实以数据库为准；运行目录里的 facts.json 是快照，两边对不上就报错
     with run.deps.db() as session:
         evidence = load_evidence(session, run.run_id, run.files.run_dir / "input/facts.json")
+    original = run.files.run_dir / "input" / CUSTOMER_TEXT
+    customer_text = original.read_text() if evidence is not None and original.is_file() else None
     with _writer_pool(run, job) as (pool, generator):
         ctx = RunContext(
             work, job, run.event, pool, config, paths.engine,
-            image_generator=generator, evidence=evidence,
+            image_generator=generator, evidence=evidence, customer_text=customer_text,
         )  # fmt: skip
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
