@@ -22,20 +22,9 @@ OUT = ROOT / "artifacts/native-benchmark-assets"
 PROJECT = WORK / "project"
 MATERIAL = PROJECT / "中间件/模型包"
 STORE = PROJECT / "中间件/修订记录"
-FILES = {
-    "11": ("范式五 实物拓扑效果图", "fig01_1.png", "甲乙站区资源和量测接入示意",
-           "甲、乙站区资源及其只读量测接入关系如下图所示。"),
-    "21": ("范式一 架构与分层图", "fig02_1.png", "园区协同平台分层及人工审批",
-           "平台各层分工与人工审批所处位置如下图所示。"),
-    "22": ("范式二 流程与关系图", "fig02_2.png", "现场试点阶段及放行条件",
-           "试点各阶段的先后关系与放行条件如下图所示。"),
-    "31": ("范式三 数据分析图", "fig03_1.png", "稳定年收益、现金支出与净额",
-           "稳定运营年毛收益、固定运营现金支出和净额的关系如下图所示。"),
-    "32": ("范式三 数据分析图", "fig03_2.png", "试算期累计净现金流走势",
-           "试算参数下的累计净现金流年度走势如下图所示。"),
-    "41": ("范式三 数据分析图", "fig04_1.png", "迁移电量及价差变动对净现值的影响",
-           "分别改变迁移电量或综合价差的单变量敏感性试算结果如下图所示。"),
-}
+from presales.scenario import retrieval as _retrieval
+
+FILES = _retrieval.FIGURE_SLOTS
 EDIT = {
     "12": "把已具备只读采集条件改为拟开展并待核验，围绕缺口和验收说清，不复述资源清单。正文目标450至590汉字。",
     "21": "用一段总述交代分层理由。以表格承担组件清单，正文只解释层间输入、输出和控制权边界。正文目标450至650汉字。",
@@ -53,23 +42,7 @@ def test_gate(name, *args):
     return result
 
 
-def asset_card(target, key, heading, ref, kind):
-    args=[heading,"--block-type",f"块型{kind:02}","--with-table","--task-id",key,"--write"]
-    if key in FILES:
-        args.append("--with-figure")
-    result=pipeline.gate(target,"retrieve_format_reference.py",*args)
-    file=target/"project/中间件/retrieval_log"/f"{key}.md"
-    before=file.read_text().split("## 样板原文",1)[0]
-    rows=[]
-    for line in before.splitlines():
-        if line.startswith("### "):
-            rows.append("### 匿名写法样板 "+str(1+sum(l.startswith("### ") for l in rows)))
-        elif re.match(r"^- \*\*(体量|段落节奏|表放在第几步|图插在哪)\*\*：",line):
-            rows.append(line)
-    return "只采用匿名结构、体量、段落和图表位置。\n"+"\n".join(rows), {
-        "小节":heading, "锚点切片":ref, "样板数":sum(l.startswith("### ") for l in rows),
-        "写法提炼卡":str(file.relative_to(target)),
-    }
+asset_card = _retrieval.asset_card
 
 
 def sections(config):

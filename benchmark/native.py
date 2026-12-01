@@ -6,17 +6,13 @@ import os
 import re
 import secrets
 import subprocess
-import threading
 import time
 from contextlib import contextmanager
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
-import app
-import mini_gateway
 import runtime
 
 HTTP = build_opener(ProxyHandler({}))
@@ -25,19 +21,13 @@ CHILD_ID = re.compile(r"ses_[A-Za-z0-9]+")
 
 @contextmanager
 def gateway():
-    if not all(mini_gateway.probe().values()):
-        raise RuntimeError("Mini 未配置两家模型。")
-    server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
-    token = secrets.token_hex(32)
-    os.environ["PRESALES_GATEWAY_TOKEN"] = token
-    os.environ["PRESALES_GATEWAY_URL"] = f"http://127.0.0.1:{server.server_port}/model"
-    app.ALLOWED_HOSTS = {f"127.0.0.1:{server.server_port}"}
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield token
-    finally:
-        server.shutdown()
-        server.server_close()
+    """独立的本机模型网关（presales.llm.gateway），不再借用 Web App 的处理器。"""
+    from presales.llm.gateway import serve_gateway
+    with serve_gateway() as gw:
+        # 旧代码仍从环境变量取网关地址（runtime.configure），P1 后续步骤改为显式传参。
+        os.environ["PRESALES_GATEWAY_URL"] = gw.url
+        os.environ["PRESALES_GATEWAY_TOKEN"] = gw.token
+        yield gw.token
 
 
 def configure(work: Path, token: str, materials=False, text="deepseek"):

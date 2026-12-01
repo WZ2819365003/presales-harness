@@ -20,8 +20,11 @@ from pathlib import Path
 import runtime
 
 STORE = runtime.ROOT / ".runtime/lessons.json"
-DECAY_RUNS = 5
-INJECT_LIMIT = 8
+from presales.config import default_config
+from presales.domain import lessons as _rules
+
+DECAY_RUNS = default_config().lessons.decay_runs
+INJECT_LIMIT = default_config().lessons.inject_limit
 LOCK = threading.Lock()
 
 
@@ -41,93 +44,34 @@ def save(data: dict):
 
 
 def _gate_lessons(problem: str, body_lines: list[str]) -> list[tuple[str, str, str, str]]:
-    """(key, 类别, 规则, 示例) from one mechanical-check problem."""
-    out = []
-    # 只从阻断级（❌）命中学习；提示级可能是误判（如「任何以」误中「何以」）。
-    for word, category, fix in re.findall(r"❌[^\n]*「([^」]+)」（([^）]+)）[\s\S]*?↳ 改为：([^\n]+)", problem):
-        if word == "文档部件自指密度":
-            continue
-        fix = re.sub(r"^改为", "", fix.strip())
-        out.append((f"词:{word}", category, f"不用「{word}」，改用：{fix}。", word))
-    if "文档部件自指" in problem:
-        hit = next((ln for ln in body_lines if re.search(r"本(?:节|章|小节|表|图)", ln)), "")
-        sample = re.search(r".{0,8}本(?:节|章|小节|表|图).{0,8}", hit)
-        out.append(("自指", "版面语气", "不用「本节/本章/本表」等文档部件作主语，让业务对象作主语。",
-                    sample.group(0) if sample else ""))
-    if problem.startswith("开篇必须"):
-        out.append(("标题格式", "结构", "从指定的 ## 标题开始，三级标题只用规划给定的单元标题，不加编号。", ""))
-    if problem.startswith("正文太短"):
-        out.append(("篇幅不足", "篇幅", "按规划的单元体量写足，每个单元写到对象、判据、责任方、产物或异常处置。", ""))
-    if "缺少必需的决策表" in problem:
-        out.append(("缺表", "结构", "叙述小节至少一个能辅助判断的 Markdown 表格。", ""))
-    return out
+    """（键, 类别, 规则, 示例）。规则已迁到 presales.domain.lessons。"""
+    return [(h.key, h.category, h.rule, h.sample) for h in _rules.extract_hits(problem, body_lines)]
 
 
 def learn_from_run(work: Path, run_id: str) -> dict:
-    """Update lessons from one finished run's attempt logs. Returns a summary."""
-    logs = work / "logs"
-    hits: dict[str, tuple[str, str, str]] = {}
-    for file in sorted(logs.glob("section-*-attempt-*.json")):
+    """读一轮运行的逐稿日志，更新经验库。"""
+    hits = []
+    for file in sorted((work / "logs").glob("section-*-attempt-*.json")):
         data = json.loads(file.read_text())
         body = file.with_suffix(".md")
         lines = body.read_text().splitlines() if body.is_file() else []
         for problem in data.get("problems", []):
-            for key, category, rule, sample in _gate_lessons(problem, lines):
-                hits.setdefault(key, (category, rule, sample))
+            hits.extend(_rules.extract_hits(problem, lines))
     with LOCK:
-        data = load()
-        lessons = data["经验"]
-        if run_id in data.get("已学习运行", []):
-            return {"新增": 0, "命中": 0, "降级": 0, "跳过": True}
-        added = restored = decayed = 0
-        for key, (category, rule, sample) in hits.items():
-            row = lessons.get(key)
-            if row is None:
-                lessons[key] = {"类别": category, "规则": rule, "示例": [sample] if sample else [],
-                                "来源": "机械检查", "状态": "生效", "命中次数": 1, "未命中运行": 0,
-                                "首次": _now(), "最近": _now(), "来源运行": [run_id]}
-                added += 1
-                continue
-            row["命中次数"] += 1
-            row["未命中运行"] = 0
-            row["最近"] = _now()
-            row["来源运行"] = (row["来源运行"] + [run_id])[-10:]
-            if sample and sample not in row["示例"]:
-                row["示例"] = (row["示例"] + [sample])[-3:]
-            if row["状态"] == "降级":
-                row["状态"] = "生效"
-                restored += 1
-        for key, row in lessons.items():
-            if key in hits or row["来源"] != "机械检查":
-                continue
-            row["未命中运行"] += 1
-            if row["状态"] == "生效" and row["未命中运行"] >= DECAY_RUNS:
-                row["状态"] = "降级"
-                decayed += 1
-        data["已学习运行"] = (data.get("已学习运行", []) + [run_id])[-200:]
-        save(data)
-    return {"新增": added, "命中": len(hits), "恢复": restored, "降级": decayed}
+        state = load()
+        summary = _rules.apply_run(state, hits, run_id, now=_now(), decay_runs=DECAY_RUNS)
+        if not summary.get("跳过"):
+            save(state)
+    return summary
 
 
 def propose_from_score(answer: dict, run_id: str) -> int:
-    """Scorer issues become 待确认 lessons; a person approves them with the CLI."""
-    n = 0
+    """评分里严重或重要的内容类问题记为待确认经验。"""
     with LOCK:
-        data = load()
-        for issue in answer.get("issues", []):
-            if issue.get("severity") not in ("critical", "important") or issue.get("scope") != "content":
-                continue
-            key = "评分:" + re.sub(r"\W", "", issue["problem"])[:24]
-            if key in data["经验"]:
-                data["经验"][key]["命中次数"] += 1
-                data["经验"][key]["最近"] = _now()
-                continue
-            data["经验"][key] = {"类别": "评分意见", "规则": issue["fix"][:160], "示例": [issue["problem"][:80]],
-                                 "来源": "评分", "状态": "待确认", "命中次数": 1, "未命中运行": 0,
-                                 "首次": _now(), "最近": _now(), "来源运行": [run_id]}
-            n += 1
-        save(data)
-    return n
+        state = load()
+        added = _rules.apply_score(state, answer.get("issues", []), run_id, now=_now())
+        save(state)
+    return added
 
 
 def set_status(key: str, status: str) -> dict:
@@ -141,15 +85,9 @@ def set_status(key: str, status: str) -> dict:
 
 
 def active() -> list[tuple[str, dict]]:
-    rows = [(k, v) for k, v in load()["经验"].items() if v["状态"] == "生效"]
-    rows.sort(key=lambda kv: (-kv[1]["命中次数"], kv[1]["最近"]), reverse=False)
-    return rows[:INJECT_LIMIT]
+    return _rules.select_active(load(), INJECT_LIMIT)
 
 
 def slot_text() -> tuple[str, list[str]]:
     rows = active()
-    if not rows:
-        return "", []
-    lines = [f"- {v['规则']}" + (f"（往次出现过：{'；'.join(v['示例'][-2:])}）" if v["示例"] else "")
-             for _, v in rows]
-    return "\n".join(lines), [k for k, _ in rows]
+    return _rules.slot_text(rows), [k for k, _ in rows]

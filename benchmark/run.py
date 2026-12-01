@@ -25,11 +25,9 @@ def progress(message):
 
 
 def get_contract(kind):
-    text = (runtime.ENGINE/"assets/contracts/块级要素契约.md").read_text()
-    fill = text.split("## 二、",1)[1].split("## 二·五、",1)[0]
-    parts = re.split(r"(?m)(?=^### 块型 \d+\b)",text)
-    block = next(x for x in parts if x.startswith(f"### 块型 {kind} "))
-    return case.scrub("## 二、"+fill), case.scrub(block.split("\n## 四、",1)[0])
+    """已迁到 presales.scenario.retrieval.get_contract（P1）。"""
+    from presales.scenario.retrieval import get_contract as _get
+    return _get(runtime.ENGINE, kind)
 
 
 def read_prompt(name, values):
@@ -177,48 +175,15 @@ def review_block(op,key,body,block,fill,lens,ch_outline,record):
 
 
 def insert_local(body, fragment, visual):
-    chunks=re.split(r"\n\s*\n", body.strip())
-    if len(chunks)<3:
-        return body
-    if visual:
-        # Keep caption and visual together and stay away from the prose that introduces a table.
-        def plain(chunk):
-            return not chunk.startswith(("#", "|", "[", "```"))
-        places=[i for i in range(2,len(chunks)) if plain(chunks[i-1]) and plain(chunks[i])]
-        where=places[0] if places else len(chunks)-1
-        chunks[where:where]=[visual]
-    if fragment:
-        chunks[-1:-1]=[fragment]
-    return "\n\n".join(chunks)
+    """已迁到 presales.domain.text.insert_blocks（P1）。"""
+    from presales.domain.text import insert_blocks
+    return insert_blocks(body, fragment, visual)
 
 
 def numeric_material(payload, fragments):
-    c=payload["结论"]
-    cf=payload["现金流"]
-    stable=cf["收益"][2]-cf["运营成本"][2]
-    wan=lambda x:f"{x/10000:.2f}"
-    p=payload["参数"]
-    rows="\n".join(f"| {item} | {value} | 新建项目的虚构示意参数 |" for item,value in (
-        ("稳定年迁移电量",f"{p['年迁移电量']['取值']/10000:.2f} 万 kWh"),
-        ("综合价差",f"{p['综合价差']['取值']:.2f} 元/kWh"),
-        ("建设投资",f"{wan(c['总投资'])} 万元"),
-        ("固定年运营费用",f"{wan(p['固定年运营费']['取值'])} 万元"),
-        ("折现率",f"{c['折现率']:.0%}"),
-        ("测算期",f"{cf['测算期']} 年"),
-    ))
-    parameter_table=(
-        "以下数值为示意值，实际以尽调与初步设计核定为准。测算参数及其口径如下表所示。\n"
-        "[TABLE: 自用时段迁移试算参数]\n\n| 参数 | 采用值 | 取值口径 |\n|---|---|---|\n"
-        +rows+"\n\n年迁移电量对应经复核、可错峰的电量，综合价差以迁移前后的有效电费差为准。"
-    )
-    output=fragments["8"].replace("默认口径逐年现金流测算","自用时段迁移逐年现金流测算")
-    conclusion=(f"稳定运营年收益为 {wan(c['年收益合计'])} 万元，固定运营现金支出为 "
-                f"{wan(cf['运营成本'][2])} 万元，年度净现金流为 {wan(stable)} 万元。"
-                "年化折旧口径与现金流支出口径分列，初始投资已在发生年一次扣除。"
-                f"试算静态投资回收期为 {c['静态回收期']:.2f} 年，净现值为 {wan(c['NPV'])} 万元。")
-    cash_table=("投资、收益爬坡、运营支出和累计净现金流的关系如下表所示。\n"+output+
-                "\n\n"+conclusion)
-    return parameter_table,cash_table
+    """已迁到 presales.finance.report.numeric_material（P1）。"""
+    from presales.finance.report import numeric_material as _numeric
+    return _numeric(payload, fragments)
 
 
 def build_assets(payload):

@@ -1,0 +1,177 @@
+"""生成或取回一个图位的图片：本地占位图、跨项目缓存（同提示词复用）、经 Mac mini 调豆包生图。
+
+配图模式（写在工作区 figure-policy.json）：
+* cache-first：同提示词有缓存就复用，没有才生成（默认）；
+* cache-only：只用缓存，缺图直接报错，保证不花钱；
+* generate：全部重新生成；
+* placeholder：画本地占位图，不调用任何接口（开发与离线回放用）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+from PIL import Image, ImageDraw, ImageFont
+
+from presales.llm import mini_bridge
+from presales.storage.files import write_json
+
+MODES = ("cache-first", "cache-only", "generate", "placeholder")
+DEFAULT_MODE = "cache-first"
+_PLACEHOLDER_SIZE = (1600, 900)
+_PLACEHOLDER_FONT = "/System/Library/Fonts/PingFang.ttc"
+_PNG = b"\x89PNG\r\n\x1a\n"
+_JPEG = b"\xff\xd8\xff"
+_CAPTION_CHARS = 28
+
+
+class FigureError(RuntimeError):
+    """图位不能生成（未批准、只用缓存却缺图、格式不支持）。"""
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def placeholder_png(caption: str, slot: str) -> bytes:
+    """开发用占位图：浅灰底，写图位与图题。不调用任何接口，结果可复现。"""
+    image = Image.new("RGB", _PLACEHOLDER_SIZE, (236, 240, 236))
+    draw = ImageDraw.Draw(image)
+    try:
+        font: Any = ImageFont.truetype(_PLACEHOLDER_FONT, 56)
+    except OSError:
+        font = ImageFont.load_default()
+    draw.rectangle((40, 40, 1560, 860), outline=(120, 150, 130), width=6)
+    draw.text((100, 380), f"示意图占位 {slot}", fill=(60, 80, 70), font=font)
+    draw.text((100, 480), caption[:_CAPTION_CHARS], fill=(60, 80, 70), font=font)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def policy(work: Path) -> str:
+    """本轮的配图模式。"""
+    path = work / "figure-policy.json"
+    mode = json.loads(path.read_text()).get("mode") if path.is_file() else DEFAULT_MODE
+    return mode if mode in MODES else DEFAULT_MODE
+
+
+def cached(cache: Path, prompt: str) -> tuple[Path, dict[str, Any]] | None:
+    """缓存里同提示词的图（按哈希核验完整），没有时返回 None。"""
+    key = _sha(prompt.encode())
+    meta_path = cache / f"{key}.json"
+    if not meta_path.is_file():
+        return None
+    meta = json.loads(meta_path.read_text())
+    image = cache / meta["cache_file"]
+    if not image.is_file() or _sha(image.read_bytes()) != meta["sha256"]:
+        return None
+    return image, meta
+
+
+def remember(cache: Path, prompt: str, data: bytes, meta: dict[str, Any]) -> None:
+    """把新生成的图存进缓存。"""
+    cache.mkdir(parents=True, exist_ok=True)
+    key = _sha(prompt.encode())
+    suffix = meta["suffix"]
+    (cache / f"{key}{suffix}").write_bytes(data)
+    stored = {k: v for k, v in meta.items() if k != "suffix"}
+    write_json(
+        cache / f"{key}.json", {**stored, "cache_file": f"{key}{suffix}", "sha256": _sha(data)}
+    )
+
+
+def _image_suffix(data: bytes) -> str:
+    if data.startswith(_PNG):
+        return ".png"
+    if data.startswith(_JPEG):
+        return ".jpg"
+    raise FigureError("豆包返回的图像格式不受支持。")
+
+
+def _reuse_record(dest: Path, record: Path, fingerprint: str) -> dict[str, Any] | None:
+    if not record.is_file():
+        return None
+    old = json.loads(record.read_text())
+    path = dest / old["filename"]
+    if (
+        path.is_file()
+        and old["prompt_sha256"] == fingerprint
+        and old["sha256"] == _sha(path.read_bytes())
+    ):
+        return old
+    return None
+
+
+def _obtain(
+    slot: str, task: dict[str, str], mode: str, cache: Path
+) -> tuple[bytes, dict[str, Any]]:
+    """按模式取得图片字节与元数据（元数据含 suffix）。"""
+    if mode == "placeholder":
+        data = placeholder_png(task["caption"], slot)
+        return data, {
+            "model": "本地占位图",
+            "request_id": "",
+            "placeholder": True,
+            "suffix": ".png",
+        }
+    hit = cached(cache, task["prompt"]) if mode != "generate" else None
+    if hit:
+        image, cache_meta = hit
+        meta = {k: v for k, v in cache_meta.items() if k not in ("cache_file", "sha256")}
+        return image.read_bytes(), {**meta, "reused_from_cache": True, "suffix": image.suffix}
+    if mode == "cache-only":
+        raise FigureError(
+            f"图位 {slot} 在缓存中没有同提示词的图，当前为只用缓存模式，不调用豆包生图。"
+        )
+    data, meta = mini_bridge.generate_image(task["prompt"])
+    meta = {**meta, "suffix": _image_suffix(data)}
+    remember(cache, task["prompt"], data, meta)
+    return data, meta
+
+
+def render(work: Path, slot: str, cache: Path) -> dict[str, Any]:
+    """生成或取回一个已批准图位的图片，存进素材库并登记。
+
+    Args:
+        work: 工作区（figure-jobs.json 里登记了图位的图题与提示词）。
+        slot: 图位编号。
+        cache: 跨项目图片缓存目录。
+
+    Returns:
+        图片登记：图题、文件名、哈希、来源模型与调用编号等。
+
+    Raises:
+        FigureError: 图位未批准、只用缓存却缺图、格式不支持。
+    """
+    plan = json.loads((work / "figure-jobs.json").read_text())
+    if slot not in plan:
+        raise FigureError(f"图位 {slot} 未批准。")
+    task = plan[slot]
+    dest = work / "project/素材库/AI生图"
+    dest.mkdir(parents=True, exist_ok=True)
+    record = dest / f"fig{slot}.json"
+    fingerprint = _sha(task["prompt"].encode())
+    reused = _reuse_record(dest, record, fingerprint)
+    if reused is not None:
+        return reused
+    data, meta = _obtain(slot, task, policy(work), cache)
+    suffix = meta.pop("suffix")
+    output = dest / f"fig{slot}{suffix}"
+    temporary = output.with_suffix(".partial")
+    temporary.write_bytes(data)
+    temporary.replace(output)
+    result = {
+        **meta,
+        "slot": slot,
+        "caption": task["caption"],
+        "filename": output.name,
+        "sha256": _sha(data),
+        "prompt_sha256": fingerprint,
+    }
+    write_json(record, result)
+    return result

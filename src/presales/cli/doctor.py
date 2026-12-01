@@ -1,12 +1,7 @@
-"""命令行入口：presales <命令>。
-
-目前只有 doctor（环境自检）；旧 CLI 的 submit / logs / retry / score / diagnose / lessons
-在迁移阶段 P1 搬进来。
-"""
+"""presales doctor：逐项检查开发环境是否就绪。"""
 
 from __future__ import annotations
 
-import argparse
 import shutil
 import subprocess
 import sys
@@ -19,7 +14,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from presales.settings import Settings, StorageKind, load_settings
+from presales.settings import Settings, StorageKind
 from presales.storage.object_store import S3ObjectStore
 
 
@@ -184,25 +179,3 @@ def run_doctor(settings: Settings) -> int:
     failed = [r.name for r in results if r.is_required and not r.is_ok]
     print("\n环境就绪。" if not failed else f"\n必需项未通过：{'、'.join(failed)}")
     return 1 if failed else 0
-
-
-def main(argv: list[str] | None = None) -> int:
-    """命令行入口。
-
-    Args:
-        argv: 命令行参数，默认取 sys.argv。
-
-    Returns:
-        进程退出码。
-    """
-    parser = argparse.ArgumentParser(prog="presales", description="售前方案平台命令行")
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="检查开发环境是否就绪")
-    args = parser.parse_args(argv)
-    if args.command == "doctor":
-        return run_doctor(load_settings())
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())

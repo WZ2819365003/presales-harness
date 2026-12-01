@@ -41,7 +41,7 @@ scripts/check.sh
 零成本回放：真实运行时，写作和规划调用会自动录进本轮的 `logs/cassette.jsonl`，之后可以不花钱重跑“规划 + 写作”。
 
 ```bash
-uv run python -m materials.cli replay tests/cassettes/biopharma-20k.jsonl materials/examples/biopharma.json --nearest
+uv run presales replay tests/cassettes/biopharma-20k.jsonl config/scenarios/biopharma.json --nearest --publish
 ```
 
 第一个参数可以是录制文件，也可以是历史运行编号。默认是严格回放，缺少录制时直接报错，不会去调用真实 API。`--nearest` 只用于没有保存请求的历史录制：缺失的调用用同一节最近一次回复顶上，并计数显示。测试不调用任何模型 API。新代码写在 `src/presales/`，旧代码迁移前不纳入检查（见 `docs/决策/0003-旧代码迁移前不纳入检查.md`）。
@@ -65,15 +65,23 @@ uv run python -m materials.cli replay tests/cassettes/biopharma-20k.jsonl materi
 
 首版覆盖决策型单章、一个实施安排小节。对标使用匿名结构样例。项目资料、运行记录、代理会话和产物位于 `.runtime/projects/<项目ID>/`。每个任务自有一份项目指针。服务关闭或重启后，未完成任务可从当前阶段手动重试。界面只监听本地回环地址。
 
-## 代码入口
+## 代码结构
 
-- `app.py` 提供项目、确认、运行状态与下载接口。
-- `runtime.py` 负责 OpenCode 配置与角色会话。
-- `pipeline.py` 接入现有模板、阶段门禁和出件脚本。
-- `mini_gateway.py` 转发模型请求，限制供应商和模型。
-- `vendor/harness/` 是本轮使用的原 Harness 快照。保留了契约指纹绑定的内容，Node 的 docx 依赖来自本机原工作区。
+新代码都在 `src/presales/`，按层组织，上层可以依赖下层，下层不能依赖上层（由 `lint-imports` 自动检查）：
 
-试点未覆盖测算章、真实案例切片、多人账号与对外部署。
+| 层 | 目录 | 做什么 |
+|---|---|---|
+| 命令行 | `cli/` | `presales` 命令 |
+| 流水线 | `pipeline/` | 多章方案的阶段编排（`materials.py`）、离线回放（`offline.py`） |
+| 代理、装配 | `agents/`、`publish/` | 写作、规划、评分及其提示词；测算章拼装、写后钩子、出件、交付 Word |
+| 闸门、配图、测算、情景、报告 | `gates/`、`figures/`、`finance/`、`scenario/`、`report/` | 逐节检查；图片生成与回填；测算章与测算图；四章模板与取材；运行诊断 |
+| 运行时 | `runtime/` | OpenCode 服务与会话池、录制回放、Harness 脚本与钩子 |
+| 模型、存储 | `llm/`、`storage/` | 本机模型网关与 Mac mini 转发；对象存储、经验库、文件工具 |
+| 领域 | `domain/` | 纯逻辑：文本清洗与定点修订、规划校验、篇幅与图下限、上下文拼装、评分规则、经验规则、现金流复算 |
+
+业务参数在 `config/default.yaml`；篇幅标尺在 `config/篇幅标尺.json`；情景样例在 `config/scenarios/`。
+
+旧入口仍可用但只做转发：`app.py`（网页工作台，P3 改为 FastAPI）、`materials/`、`benchmark/`、`mini_gateway.py`。单章试点与早期对照验收两条老流程已冻结，见 `docs/决策/0004-冻结单章试点与旧对照验收.md`。
 
 ## 多章节对照验收
 
@@ -85,24 +93,24 @@ uv run python -m materials.cli replay tests/cassettes/biopharma-20k.jsonl materi
 
 ```bash
 ./start.sh --from-mini
-python3 -m materials.cli submit materials/examples/cold-chain.json --watch
-python3 -m materials.cli logs <运行编号> --watch
-python3 -m materials.cli retry <运行编号> --watch
-python3 -m materials.cli score <运行编号>
-python3 -m materials.cli diagnose <运行编号>
+uv run presales submit config/scenarios/cold-chain.json --watch
+uv run presales logs <运行编号> --watch
+uv run presales retry <运行编号> --watch
+uv run presales score <运行编号>
+uv run presales diagnose <运行编号>
 ```
 
-上下文由代码治理（`materials/context.py`）。写作会话由控制器直接创建：每章一个会话，章内各节和退改都在同一会话里续写，会话数上限等于章数。写作代理没有任何工具，消息按固定槽位和字符预算拼装；交底超出预算会直接报错，不做截断。每次模型调用的槽位构成和 token 用量写入 `workspace/logs/context-ledger.jsonl`。OpenCode 启动时关闭了向上查找配置目录，并禁用技能，以防 `~/.agents/skills` 等全局目录注入上下文；配置用 `OPENCODE_CONFIG` 显式指定。写作前先由规划代理从交底提炼要点、为每个要点指定唯一的主述小节（`materials/board.py`，代码校验数字须出自交底）；写作分两批，后一批带着前一批由代码提取的摘要卡，状态板存于 `logs/state-board.json`。会话上限为章数加一个规划会话。方案见 `docs/写材料上下文改造方案.md`。
+上下文由代码治理（`src/presales/domain/messages.py`、`src/presales/runtime/sessions.py`）。写作会话由控制器直接创建：每章一个会话，章内各节和退改都在同一会话里续写，会话数上限等于章数。写作代理没有任何工具，消息按固定槽位和字符预算拼装；交底超出预算会直接报错，不做截断。每次模型调用的槽位构成和 token 用量写入 `workspace/logs/context-ledger.jsonl`。OpenCode 启动时关闭了向上查找配置目录，并禁用技能，以防 `~/.agents/skills` 等全局目录注入上下文；配置用 `OPENCODE_CONFIG` 显式指定。写作前先由规划代理从交底提炼要点、为每个要点指定唯一的主述小节（`src/presales/agents/planner.py`，代码校验数字须出自交底）；写作分两批，后一批带着前一批由代码提取的摘要卡，状态板存于 `logs/state-board.json`。会话上限为章数加一个规划会话。方案见 `docs/写材料上下文改造方案.md`。
 
-篇幅由滑杆的五个档位确定（简版、规划、标准、决策、满额），刻度取自 Mac mini 成果归档库中已归档售前方案的字数统计（`materials/assets/篇幅标尺.json`，只含字数与节数）。规划代理按目标篇幅给每个叙述小节分配约 560 字一个的三级单元，代码校验合计落在目标 ±15% 内，偏差时给出逐节单元数修正。写作按单元分批；退改时代码按检查意见的行号定位到单元，只让模型重写这些单元再拼回（定点修订）。目标字数只作建议：某节低于目标 75% 时按差额定点扩写一次，之后不论字数都放行，达成率记入诊断与评分；阻断项只有标题与规划一致、必需的决策表、插图数量、口语闸和颗粒度闸（认可稿标定的单元下限）。每档另有图下限（归档方案图密度中位的一半，含 6 张固定图），写作代理用 `[FIGURE: 图题 | 画面描述]` 插图，不足时逐节反馈补图；全部小节定稿后统一交豆包生成，闸只数数量、不判画质。CLI 用 `--length 20000`。
+篇幅由滑杆的五个档位确定（简版、规划、标准、决策、满额），刻度取自 Mac mini 成果归档库中已归档售前方案的字数统计（`config/篇幅标尺.json`，只含字数与节数）。规划代理按目标篇幅给每个叙述小节分配约 560 字一个的三级单元，代码校验合计落在目标 ±15% 内，偏差时给出逐节单元数修正。写作按单元分批；退改时代码按检查意见的行号定位到单元，只让模型重写这些单元再拼回（定点修订）。目标字数只作建议：某节低于目标 75% 时按差额定点扩写一次，之后不论字数都放行，达成率记入诊断与评分；阻断项只有标题与规划一致、必需的决策表、插图数量、口语闸和颗粒度闸（认可稿标定的单元下限）。每档另有图下限（归档方案图密度中位的一半，含 6 张固定图），写作代理用 `[FIGURE: 图题 | 画面描述]` 插图，不足时逐节反馈补图；全部小节定稿后统一交豆包生成，闸只数数量、不判画质。CLI 用 `--length 20000`。
 
 配图默认复用 `.runtime/image-cache/` 中同提示词的图，缺图才调用豆包生图；`--images cache-only` 缺图直接报错，不产生生图费用；`--images generate` 全部重新生成。
 
-跨运行写作经验存于 `.runtime/lessons.json`：机械检查的阻断级退改自动成为生效经验并注入写作消息，连续 5 轮未再出现即降级；评分扣分项只作为待确认条目，`python3 -m materials.cli lessons --approve <键>` 批准后才生效。
+跨运行写作经验存于 `.runtime/lessons.json`：机械检查的阻断级退改自动成为生效经验并注入写作消息，连续 5 轮未再出现即降级；评分扣分项只作为待确认条目，`uv run presales lessons --approve <键>` 批准后才生效。
 
 文字模型可选：`submit --writer doubao` 让写作、规划与主代理都走豆包；`score --model doubao` 用豆包评分。不同评分模型的分数不可直接比较。
 
-`diagnose` 从运行日志汇总逐节稿次、退改原因、Hook 拦截、发布闸提示和体量对照，写入项目目录的 `诊断/运行诊断.md`。它衡量流程健康度，与成稿评分分开。评分时会读取同一份体量对照：正文或图数明显低于认可稿时，`scorer.md` 规定的维度上限由评分程序复核截断。
+`diagnose` 从运行日志汇总逐节稿次、退改原因、Hook 拦截、发布闸提示和体量对照，写入项目目录的 `诊断/运行诊断.md`。它衡量流程健康度，与成稿评分分开。评分时会读取同一份体量对照：正文或图数明显低于认可稿时，`src/presales/agents/scorer_rubric.md` 规定的维度上限由评分程序复核截断。
 
 CLI 与 Web 使用同一个本地 App 和项目状态。示例 JSON 包含虚构交底、结构化试算参数、资源与三个技术图位。当前多章模板适用于园区用电移峰售前决策方案，含四章八节。OpenCode 原生子代理调用 DeepSeek 写作和退改，OpenCode 生图工具经 Mini 调用豆包 Seedream。财务图从锁定载荷和算例生成。Mini 私有配置可用 `doubao.image_model` 覆盖默认生图模型。
 
@@ -110,4 +118,4 @@ CLI 与 Web 使用同一个本地 App 和项目状态。示例 JSON 包含虚构
 
 项目页地址为 `http://127.0.0.1:8765/#<运行编号>`。项目目录位于 `.runtime/projects/<运行编号>/`。其中 `status.json` 包含进度与错误，`workspace/logs/opencode/` 保存逐轮回执，`workspace/native-hooks.jsonl` 保存工具接入和 Hook 记录，`workspace/logs/` 保存章节尝试、逐图回执及发布闸结果。重试复检并复用合格稿件，图像以提示词与文件哈希确认复用。
 
-评分由 CLI 独立触发。评分 agent 只读 Word 内容、原始交底、图像 OCR 和独立复算结果，使用 `materials/scorer.md` 的 100 分量尺。每个维度的引用须与已编号的证据文本吻合。评分产物位于项目目录的 `评分/`，并记录成品哈希及 OpenCode 会话。评分和后续代码调整可以按轮次单独比较。
+评分由 CLI 独立触发。评分 agent 只读 Word 内容、原始交底、图像 OCR 和独立复算结果，使用 `src/presales/agents/scorer_rubric.md` 的 100 分量尺。每个维度的引用须与已编号的证据文本吻合。评分产物位于项目目录的 `评分/`，并记录成品哈希及 OpenCode 会话。评分调用与写作一样进上下文账本并被录制（`评分/logs/cassette.jsonl`）。评分和后续代码调整可以按轮次单独比较。

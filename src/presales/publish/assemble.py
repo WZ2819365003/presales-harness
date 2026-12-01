@@ -1,0 +1,185 @@
+"""装配与发布：画测算图、把图放进正文、拼测算章、落盘四章、跑写后钩子与 Harness 出件，交付 Word。"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import shutil
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from presales.domain.text import insert_blocks
+from presales.finance import charts, report
+from presales.runtime import harness, harness_hooks
+from presales.scenario import template
+from presales.scenario.retrieval import FIGURE_SLOTS
+from presales.storage.files import write_json
+
+EventFn = Callable[..., None]
+NUMERIC_SLOTS = ("31", "32", "41")
+FINANCE_CHAPTER = 3
+CHAPTER_COUNT = 4
+_CHART_LEAD = "稳定年运营现金支出按项目自用口径单独列示"
+_RELEASE_STEPS = (
+    ("harness_run.py", ("run", "p3")),
+    ("release.py", ("--stage-only",)),
+    ("harness_run.py", ("run", "p4")),
+    ("harness_run.py", ("run", "p5")),
+)
+
+
+class PublishError(RuntimeError):
+    """装配或发布失败。"""
+
+
+@dataclass
+class Assembly:
+    """装配需要的全部材料。sections、figures 会被就地补充。"""
+
+    project_config: Mapping[str, Any]
+    locked: Mapping[str, Any]
+    sections: dict[str, str]
+    figures: dict[str, dict[str, Any]]
+
+
+def _place_numeric_charts(work: Path, parts: Assembly) -> list[dict[str, Any]]:
+    names = {key: FIGURE_SLOTS[key][1] for key in NUMERIC_SLOTS}
+    scenarios = charts.create(work, dict(parts.locked), names)
+    write_json(work / "logs/locked-scenarios.json", scenarios)
+    for key, filename in names.items():
+        parts.figures[key] = {
+            "filename": filename,
+            "caption": FIGURE_SLOTS[key][2],
+            "model": "Harness 锁定测算引擎",
+        }
+    return scenarios
+
+
+def _place_figures(work: Path, parts: Assembly) -> None:
+    assets = work / "project/素材库/AI生图"
+    for key, fig in parts.figures.items():
+        fig["source"] = str((assets / fig["filename"]).relative_to(work))
+        if key == "31" or fig.get("inline"):
+            continue
+        line = f"[IMAGE_ASSET: 素材库/AI生图/{fig['filename']} | {fig['caption']}]"
+        parts.sections[key] = insert_blocks(
+            parts.sections[key], "", f"{fig['caption']}如下图所示。\n{line}"
+        )
+
+
+def _finance_chapter(work: Path, parts: Assembly, resources: Any) -> str:
+    params, cash_table = report.numeric_material(parts.locked, template.cost_fragments(work))
+    with_cash = insert_blocks(parts.sections["32"], cash_table, "")
+    assembled = report.compose(parts.sections["31"], with_cash, params, parts.locked, resources)
+    fig = parts.figures["31"]
+    insertion = (
+        "稳定年毛收益、固定支出和净现金流的关系如下图所示。\n"
+        f"[IMAGE_ASSET: 素材库/AI生图/{fig['filename']} | {fig['caption']}]\n\n"
+        "净现金流用于观察稳定年的运营净额，建设支出在投资年度单列。\n\n"
+    )
+    if _CHART_LEAD not in assembled:
+        raise PublishError("无法定位测算图位。")
+    return assembled.replace(_CHART_LEAD, insertion + _CHART_LEAD, 1)
+
+
+def finalize(work: Path, job: Mapping[str, Any], parts: Assembly) -> dict[str, dict[str, str]]:
+    """画测算图、放图、拼测算章，把四章候选稿写进 中间件/已审。
+
+    Returns:
+        已审清单：章号 → {"draft": 草稿文件名}。
+    """
+    project = work / "project"
+    scenarios = _place_numeric_charts(work, parts)
+    _place_figures(work, parts)
+    low = min(row["净现值万元"] for row in scenarios)
+    high = max(row["净现值万元"] for row in scenarios)
+    parts.sections["41"] += (
+        f"\n\n迁移电量或价差分别变动 20% 时，试算净现值区间为 {low:.2f} 至 {high:.2f} 万元。"
+        "尽调应分别锁定生产班次可调电量及适用价差，再据此复核资金承诺。"
+    )
+    finance_text = _finance_chapter(work, parts, job["resources"])
+    approved = {}
+    for i in range(1, CHAPTER_COUNT + 1):
+        key = f"{i:02}"
+        draft = parts.project_config["章节"][key]["draft"]
+        if i == FINANCE_CHAPTER:
+            body = finance_text
+        else:
+            body = "\n\n".join(parts.sections[f"{i}{n}"] for n in (1, 2))
+        (project / "中间件/已审" / draft).write_text(body.strip() + "\n")
+        approved[key] = {"draft": draft}
+    write_json(work / "approved.json", approved)
+    write_json(work / "logs/figures.json", parts.figures)
+    return approved
+
+
+def _commit_chapters(work: Path, approved: Mapping[str, Mapping[str, str]], event: EventFn) -> None:
+    project = work / "project"
+    for ack in ("逐块撰写", "收益测算"):
+        (project / "配置" / f".skill_ack_{ack}").touch()
+    for key, info in approved.items():
+        out = project / "草稿" / info["draft"]
+        candidate = project / "中间件/已审" / info["draft"]
+        if not out.is_file() or out.read_bytes() != candidate.read_bytes():
+            try:
+                harness_hooks.commit_chapter(work, key)
+            except harness_hooks.HookBlockedError as error:
+                raise PublishError(f"第{key}章写后 Hook 未放行：{str(error)[-3300:]}") from error
+        event("Hook", f"第 {key} 章写后检查通过（五个原有钩子）")
+
+
+def _write_provenance(
+    work: Path, approved: Mapping[str, Mapping[str, str]], figures: Mapping[str, Mapping[str, Any]]
+) -> None:
+    project = work / "project"
+    sys.path.insert(0, str(work / "lib/scripts"))
+    fingerprint = importlib.import_module("gen_image").草稿指纹
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    provenance = {}
+    for key, fig in figures.items():
+        draft = approved["0" + key[0]]["draft"]
+        provenance[fig["filename"]] = {
+            "图名": fig["caption"],
+            "描述": fig["caption"],
+            "草稿": draft,
+            "草稿指纹": fingerprint((project / "草稿" / draft).read_text()),
+            "范式": fig.get("范式") or FIGURE_SLOTS[key][0],
+            "回填时间": now,
+            "产出方式": fig["model"],
+            "sha256": hashlib.sha256((work / fig["source"]).read_bytes()).hexdigest(),
+        }
+    write_json(project / "素材库/AI生图/生成留痕.json", provenance)
+
+
+def publish(
+    work: Path,
+    project_config: Mapping[str, Any],
+    approved: Mapping[str, Mapping[str, str]],
+    figures: Mapping[str, Mapping[str, Any]],
+    event: EventFn,
+) -> dict[str, Any]:
+    """落盘四章（五个写后钩子）、登记配图留痕、收尾预检、Harness 出件，把 Word 放进 交付/。
+
+    Raises:
+        PublishError: 钩子没放行或没有生成 Word。
+    """
+    _commit_chapters(work, approved, event)
+    _write_provenance(work, approved, figures)
+    harness.run_gate(work, "check_figure_provenance.py")
+    harness_hooks.closeout(work)
+    for script, args in _RELEASE_STEPS:
+        result = harness.run_gate(work, script, *args)
+        event("发布", f"{args[-1]} 已完成，退出码 {result.returncode}")
+    output = work / "project/输出" / project_config["单文件输出名"]
+    if not output.is_file():
+        raise PublishError("发布未生成 Word。")
+    # 交付物是 Word：放到运行目录顶层的 交付/，与中间件、评分、诊断分开。
+    deliver = work.parent / "交付"
+    deliver.mkdir(exist_ok=True)
+    shutil.copy2(output, deliver / output.name)
+    event("交付", f"Word 已放入 交付/{output.name}")
+    return {"filename": output.name, "material_path": "workspace", "figure_count": len(figures)}

@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     local_storage_dir: Path = PROJECT_ROOT / ".runtime" / "object-store"
     vendor_harness_dir: Path = PROJECT_ROOT / "vendor" / "harness"
     opencode_binary: Path = PROJECT_ROOT / ".runtime" / "bin" / "opencode"
+    length_ruler: Path = PROJECT_ROOT / "config" / "篇幅标尺.json"
+    image_cache_dir: Path = PROJECT_ROOT / ".runtime" / "image-cache"
+    lessons_path: Path = PROJECT_ROOT / ".runtime" / "lessons.json"
+    projects_dir: Path = PROJECT_ROOT / ".runtime" / "projects"
+    app_url: str = "http://127.0.0.1:8765"
 
 
 def load_settings() -> Settings:

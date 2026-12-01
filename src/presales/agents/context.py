@@ -1,0 +1,38 @@
+"""这一轮的公共环境（RunContext）；一节要写什么（SectionSpec）定义在 presales.domain.section。
+
+把它们打包成对象，函数参数就不会越来越长（开发规范 13.2 第 4 条）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from presales.config import AppConfig
+from presales.domain.section import FINANCE_KIND, SectionSpec
+from presales.runtime.sessions import ChapterSessions
+
+__all__ = ["FINANCE_KIND", "EventFn", "RunContext", "SectionSpec"]
+
+EventFn = Callable[..., None]
+"""记录一条进度事件：event(标签, 消息, 详情="")。"""
+
+
+@dataclass
+class RunContext:
+    """这一轮的公共环境。"""
+
+    work: Path
+    job: Mapping[str, Any]
+    event: EventFn
+    sessions: ChapterSessions
+    config: AppConfig
+    engine: Path
+    lessons_text: str = ""
+
+    @property
+    def logs(self) -> Path:
+        """逐稿日志目录。"""
+        return self.work / "logs"

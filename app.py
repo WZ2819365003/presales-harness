@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = parse_qs(urlsplit(self.path).query).get("name", ["cold-chain"])[0]
                 if name not in ("cold-chain", "biopharma"):
                     raise FileNotFoundError(name)
-                self.json(json.loads((Path(__file__).parent / f"materials/examples/{name}.json").read_text()))
+                self.json(json.loads((Path(__file__).parent / f"config/scenarios/{name}.json").read_text()))
             elif path == "/api/providers":
                 self.json({k:{"label":m[0], "ready":bool(os.environ.get(m[3]))} for k,m in runtime.MODELS.items()})
             elif path == "/api/projects":
@@ -220,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
         model_path = re.fullmatch(r"/model/(doubao|deepseek)/chat/completions", self.path)
         if model_path:
             alias = model_path[1]
-            return mini_gateway.forward(self, alias, runtime.MODELS[alias][1])
+            return mini_gateway.forward(self, alias, runtime.MODELS[alias][1], os.environ.get("PRESALES_GATEWAY_TOKEN", ""))
         if self.headers.get("Host") not in ALLOWED_HOSTS or (
             self.headers.get("Origin") and self.headers["Origin"] != "http://" + self.headers["Host"]
         ):

@@ -7,7 +7,7 @@ import pytest
 
 from materials import board, context
 
-BRIEF = json.loads(Path("materials/examples/cold-chain.json").read_text())["brief"]
+BRIEF = json.loads(Path("config/scenarios/cold-chain.json").read_text())["brief"]
 KEYS = ["11", "12", "21", "22", "31", "32", "41", "42"]
 NARRATIVE = ["11", "12", "21", "22", "41", "42"]
 

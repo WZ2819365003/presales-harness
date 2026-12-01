@@ -9,7 +9,25 @@ import mini_gateway
 import runtime
 
 CACHE=runtime.ROOT/".runtime/image-cache"
-MODES=("cache-first","cache-only","generate")
+MODES=("cache-first","cache-only","generate","placeholder")
+
+
+def placeholder_png(caption, slot):
+    """开发用占位图：浅灰底，写图位与图题。不调用任何接口，结果可复现。"""
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    image=Image.new("RGB",(1600,900),(236,240,236))
+    draw=ImageDraw.Draw(image)
+    try:
+        font=ImageFont.truetype("/System/Library/Fonts/PingFang.ttc",56)
+    except OSError:
+        font=ImageFont.load_default()
+    draw.rectangle((40,40,1560,860),outline=(120,150,130),width=6)
+    draw.text((100,380),f"示意图占位 {slot}",fill=(60,80,70),font=font)
+    draw.text((100,480),str(caption)[:28],fill=(60,80,70),font=font)
+    buffer=io.BytesIO()
+    image.save(buffer,format="PNG")
+    return buffer.getvalue()
 
 
 def policy(work):
@@ -54,6 +72,14 @@ def render(work, slot):
                 old["sha256"]==hashlib.sha256(path.read_bytes()).hexdigest()):
             return old
     mode=policy(work)
+    if mode=="placeholder":
+        data=placeholder_png(task["caption"],slot)
+        output=dest/f"fig{slot}.png"
+        output.write_bytes(data)
+        result={"model":"本地占位图","request_id":"","placeholder":True,"slot":slot,"caption":task["caption"],
+                "filename":output.name,"sha256":hashlib.sha256(data).hexdigest(),"prompt_sha256":fingerprint}
+        runtime.dump(record,result)
+        return result
     hit=cached(task["prompt"]) if mode!="generate" else None
     if hit:
         image,cache_meta=hit
