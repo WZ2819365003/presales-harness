@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import sys
 from copy import deepcopy
@@ -30,7 +31,8 @@ def scenario_rows(work: Path) -> list[dict]:
     scripts = work / "lib/scripts"
     for source in (scripts, scripts / "costmodel"):
         sys.path.insert(0, str(source))
-    from compute import compute
+    # 测算引擎在工作区的 Harness 脚本里，只能运行时按路径导入
+    compute = importlib.import_module("compute").compute
 
     model = json.loads((work / "project/配置/测算模型.json").read_text())
     data = []
