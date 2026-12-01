@@ -151,3 +151,42 @@ def test_focus_and_shared_slots_are_hashed_separately():
     assert routed["11"].shared_sha256 == routed["12"].shared_sha256, "同章两节看到同一份全量事实"
     assert routed["11"].shared_sha256 != routed["31"].shared_sha256, "测算章的全量事实带数值"
     assert routed["11"].sha256 != routed["12"].sha256
+
+
+ORIGINAL = "## 01-调研纪要.docx\n冷冻库预降温不得低于 -22℃，融霜间隔最长 8 小时。"
+
+
+def test_brief_puts_customer_original_before_the_organized_facts():
+    from presales.domain.evidence import brief_text
+
+    text = brief_text(_facts(), "1", ORIGINAL)
+
+    assert text.index("-22℃") < text.index("[F001]"), "原文在前，整理要点作索引"
+    assert "以原文为准" in text
+    assert "480000" not in text, "整理要点里测算数值仍只给第三章"
+
+
+def test_brief_without_original_is_the_organized_facts_only():
+    from presales.domain.evidence import brief_text, chapter_text
+
+    assert brief_text(_facts(), "1") == chapter_text(_facts(), "1")
+
+
+def test_section_manifest_records_the_original_it_was_given():
+    with_original = compile_sections(_facts(), TOPICS, ORIGINAL)
+    without = compile_sections(_facts(), TOPICS)
+
+    assert "-22℃" in with_original["11"].shared_text
+    assert with_original["11"].shared_sha256 != without["11"].shared_sha256
+    assert with_original["11"].text == without["11"].text, "本节主述的清单不变"
+
+
+def test_brief_slot_can_hold_everything_the_organizer_reads():
+    from presales.config import AppConfig
+
+    config = load_config()
+    assert config.context.budgets["交底"] >= config.intake.max_context_chars
+    data = config.model_dump()
+    data["context"]["budgets"]["交底"] = config.intake.max_context_chars - 1
+    with pytest.raises(ValueError, match="交底"):
+        AppConfig.model_validate(data)

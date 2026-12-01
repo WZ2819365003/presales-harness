@@ -89,7 +89,8 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
     Raises:
         PlanningFailedError: 三次都没通过结构校验。
     """
-    brief = ctx.job["brief"]
+    # 附件输入时按客户原文规划：整理后的交底丢了数字，规划里的数字也要能在原文里核对到
+    brief = ctx.customer_text or ctx.job["brief"]
     keys = list(sections)
     saved = _reuse_saved(ctx.work, brief, keys, budget)
     if saved is not None:
