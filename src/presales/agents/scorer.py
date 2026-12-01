@@ -38,6 +38,15 @@ _OCR_TIMEOUT = 90
 _SOFFICE = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
 
 
+PUBLISHED_STATUSES = ("ready", "delivered")
+"""已发布的运行状态：旧 App 是 ready，队列版（P3 起）是 delivered。"""
+
+
+def is_published(job: dict[str, Any]) -> bool:
+    """运行是否已发布 Word、可以评分（2026-12-01 实跑发现只认 ready，队列版运行评不了分）。"""
+    return job.get("status") in PUBLISHED_STATUSES and job.get("workflow") == "materials"
+
+
 class ScoreInputError(RuntimeError):
     """Word 或运行记录不完整，不能评分。"""
 
@@ -298,7 +307,7 @@ def score(root: Path, config: AppConfig, runtime: ScoreRuntime, lessons: Lessons
         ScoreInputError: 运行还没发布，或 Word、记录不完整。
     """
     job = json.loads((root / "status.json").read_text())
-    if job["status"] != "ready" or job.get("workflow") != "materials":
+    if not is_published(job):
         raise ScoreInputError("多章报告发布后才能评分。")
     directory = root / "评分"
     directory.mkdir(exist_ok=True)

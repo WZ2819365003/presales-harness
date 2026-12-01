@@ -126,3 +126,12 @@ def test_word_assembly_places_a_trailing_table_caption_before_its_rows():
     assert assemble.move_trailing_table_captions(already_correct) == already_correct
     next_table = f"{table}\n\n{caption}\n{table}{after}"
     assert assemble.move_trailing_table_captions(next_table) == next_table
+
+
+def test_queue_delivered_runs_can_be_scored():
+    from presales.agents.scorer import is_published
+
+    assert is_published({"status": "delivered", "workflow": "materials"}), "队列版运行"
+    assert is_published({"status": "ready", "workflow": "materials"}), "旧 App 运行"
+    assert not is_published({"status": "writing", "workflow": "materials"})
+    assert not is_published({"status": "delivered", "workflow": "outline"})
