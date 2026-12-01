@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from presales.domain.pricing import TokenPrice, call_cost
 from presales.domain.run_id import is_legacy_id, is_run_dir_name, is_run_id, new_run_id
 from presales.settings import Settings
+from presales.storage.context_store import sync_context
 from presales.storage.ledger_db import (
     Artifact,
     Event,
@@ -151,6 +152,7 @@ def _calls(run_id: str, logs: Path, created: datetime, price: TokenPrice | None)
                 exit_code=row.get("exit"),
                 replayed=bool(row.get("replayed")),
                 request_sha=row.get("request_sha") or shas.get(row["call"]),
+                slot_sha=row.get("slot_sha"),
                 cost_estimate=_cost(row, price),
             )
         )
@@ -335,6 +337,7 @@ def sync_run(
     ]
     price = (prices or {}).get(status.get("writer") or "")
     call_count = sync_model_calls(session, run_id, run_dir / "workspace/logs", started, price)
+    context_counts = sync_context(session, run_id, run_dir)
     sections = _sections(run_id, diagnosis)
     score = _new_score(session, run_id, run_dir / "评分/评分.json")
     artifacts = _artifacts(run_id, run_dir, store, previous)
@@ -346,6 +349,7 @@ def sync_run(
         "sections": len(sections),
         "new_scores": int(score is not None),
         "artifacts": len(artifacts),
+        "facts": context_counts["facts"],
     }
     return SyncResult(run_id, name, created, counts)
 

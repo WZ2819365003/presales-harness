@@ -78,7 +78,7 @@ def test_import_fills_every_table_and_stores_word(run_dir, session, tmp_path):
     assert is_run_id(result.run_id)
     assert result.run_id.startswith("RUN-20261201-")
     assert result.counts == {
-        "events": 1, "model_calls": 2, "sections": 1, "new_scores": 1, "artifacts": 6,
+        "events": 1, "model_calls": 2, "sections": 1, "new_scores": 1, "artifacts": 6, "facts": 0,
     }  # fmt: skip
     run = session.get(Run, result.run_id)
     assert (run.body_chars, run.table_count, run.legacy_id) == (19700, 22, LEGACY)

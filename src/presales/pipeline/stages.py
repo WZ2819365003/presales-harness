@@ -28,7 +28,6 @@ from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
 from presales.domain import pricing as pricing_rules
-from presales.domain.evidence import Evidence
 from presales.domain.pricing import TokenPrice
 from presales.llm import mini_bridge
 from presales.llm.gateway import serve_gateway
@@ -47,6 +46,7 @@ from presales.runtime.budget import (
 from presales.scenario import template
 from presales.settings import Settings
 from presales.storage import stage_store
+from presales.storage.context_store import load_evidence, sync_context
 from presales.storage.files import read_json, write_json
 from presales.storage.lessons_store import LessonsStore
 from presales.storage.object_store import open_store
@@ -223,8 +223,9 @@ def _stage_write(run: _Run) -> dict[str, Any]:
     paths = run.paths(job)
     prepared = materials.prepare(work, job, run.event, paths.engine)
     store = LessonsStore(paths.lessons, config.lessons)
-    facts = run.files.run_dir / "input/facts.json"
-    evidence = Evidence.model_validate(read_json(facts)) if facts.is_file() else None
+    # 事实以数据库为准；运行目录里的 facts.json 是快照，两边对不上就报错
+    with run.deps.db() as session:
+        evidence = load_evidence(session, run.run_id, run.files.run_dir / "input/facts.json")
     with _writer_pool(run, job) as (pool, generator):
         ctx = RunContext(
             work, job, run.event, pool, config, paths.engine,
@@ -359,6 +360,7 @@ def _sync_paused_calls(run: _Run) -> None:
                 session, run.run_id, run.files.work / "logs",
                 datetime.fromisoformat(job["created"]), price,
             )  # fmt: skip
+            sync_context(session, run.run_id, run.files.run_dir)
     except Exception:  # noqa: BLE001 - 保留原始失败原因和本地账本，后续同步仍可补录
         observability.log.error("paused_calls_sync_failed", run_id=run.run_id)
 

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -114,6 +115,15 @@ class Ledger:
             return 0.0
         rows = (json.loads(line) for line in self.path.read_text().splitlines() if line.strip())
         return round(sum(r.get("cost") or 0.0 for r in rows), 6)
+
+
+def _slot_sha(slots: Mapping[str, str], sizes: Mapping[str, Any]) -> dict[str, str]:
+    """这次真正发出去的各槽位内容的哈希（只发一次、这次省略的槽位不算）。"""
+    return {
+        name: hashlib.sha256(text.strip().encode()).hexdigest()
+        for name, text in slots.items()
+        if name != "_head" and text and sizes.get(name)
+    }
 
 
 def tokens_of(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
@@ -224,6 +234,7 @@ class ChapterSessions:
             call=label, role=agent, chapter=chapter, session=sid, continued=bool(session),
             slots=slot_sizes, message_chars=len(message), tokens=usage, tools=tools,
             request_sha=messages.request_sha(agent, message),
+            slot_sha=_slot_sha(slots, slot_sizes),
             seconds=round(time.time() - started, 1), exit=result.returncode,
             replayed=result.replayed,
         )  # fmt: skip
