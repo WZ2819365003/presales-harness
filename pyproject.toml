@@ -81,6 +81,9 @@ select = [
 # D400/D415 只认英文句号，中文文档字符串以“。”结尾，故关闭
 ignore = ["D105", "D107", "D203", "D213", "D400", "D415"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["presales", "materials", "benchmark", "app", "pipeline", "runtime", "mini_gateway"]
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
@@ -102,8 +105,11 @@ venv = ".venv"
 # ---------- pytest ----------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
-markers = ["integration: 需要 docker compose 中间件运行"]
+pythonpath = ["src", "."]
+markers = [
+  "integration: 需要 docker compose 中间件运行",
+  "replay: 用录制回放离线重跑流程（较慢，约一两分钟）",
+]
 
 # ---------- import-linter：分层与单向依赖（开发规范第 5 条） ----------
 [tool.importlinter]
