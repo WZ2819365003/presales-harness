@@ -25,6 +25,7 @@ from typing import Any
 
 from presales import observability
 from presales.config import AppConfig
+from presales.domain.evidence import CUSTOMER_TEXT
 from presales.domain.run_id import is_intake_id, new_intake_id, new_run_id
 from presales.intake import extract
 from presales.intake.layers import Role, clean_role, group_sources
@@ -251,6 +252,8 @@ def _draft(
         roles: dict[str, Role] = {f: clean_role(r) for f, r in state["roles"].items()}
         with _asker(settings, config, work, model) as ask:
             result, compiled = normalize(blocks, ask, config.intake.max_context_chars, roles)
+        # 整理模型读到的原文原样留档：确认时随运行带走，评分以它为准而不是整理后的交底
+        (settings.intakes_dir / state["id"] / CUSTOMER_TEXT).write_text(compiled.text)
         missing = {k for k, p in result.financial.items() if p.status == "待确认"}
         references = []
         if missing and model.cassette is None and model.simulated_reply is None:
@@ -328,6 +331,8 @@ def confirm(
                 if (source / "文本栏.md").is_file():
                     shutil.copy2(source / "文本栏.md", target / "文本栏.md")
                 _archive_markdown(target, [Block.model_validate(b) for b in state["blocks"]])
+                if (source / CUSTOMER_TEXT).is_file():
+                    shutil.copy2(source / CUSTOMER_TEXT, target / CUSTOMER_TEXT)
                 write_json(target / "intake.json", confirmed)
                 write_json(target / "facts.json", build_evidence(draft).model_dump(mode="json"))
 

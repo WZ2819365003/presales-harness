@@ -246,6 +246,9 @@ def test_confirm_reuses_run_id_and_queues_only_after_attachments(tmp_path, monke
         target = deps.settings.projects_dir / run_id / "input"
         assert (target / "intake.json").is_file()
         assert (target / "attachments/汇报.pptx").is_file()
+        # 整理前的客户原文随运行带走，评分以它为准
+        original = (target / "客户原文.md").read_text()
+        assert "工期待尽调核定" in original and "汇报.pptx" in original
         attempted.append(run_id)
         if len(attempted) == 1:
             raise RedisConnectionError("offline failure")

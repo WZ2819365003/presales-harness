@@ -21,6 +21,7 @@ from zipfile import ZipFile
 
 from presales.config import AppConfig
 from presales.domain import cashflow, messages, scoring
+from presales.domain.evidence import CUSTOMER_TEXT
 from presales.llm.models import MODELS
 from presales.report import diagnose
 from presales.runtime import opencode, sessions
@@ -169,6 +170,17 @@ class Evidence:
     facts: list[str]
 
 
+def customer_reference(root: Path, job: Mapping[str, Any]) -> str:
+    """评分核对事实用的 E001：附件输入的运行用整理前的客户原文，其余用交底。
+
+    整理后的交底可能已漏掉原文里的数字和条件；拿它当标准，漏掉的内容评分看不见。
+    """
+    original = root / "input" / CUSTOMER_TEXT
+    if original.is_file():
+        return "客户原始材料（附件原文，整理前） " + original.read_text()
+    return "客户原交底 " + job["brief"]
+
+
 def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> Evidence:
     """汇总全部评分证据并编号（E001、E002……）。
 
@@ -196,7 +208,7 @@ def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> E
     facts.extend(diagnose.evidence_lines(diagnosis))
     ocr = ocr_lines([str(work / i["source"]) for i in figures.values()])
     entries = [
-        "客户原交底 " + job["brief"],
+        customer_reference(root, job),
         *facts,
         *ocr,
         *content.blocks,
