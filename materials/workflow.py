@@ -13,11 +13,14 @@ from benchmark import asset_charts, asset_pass, case, finance, native, run
 from materials import board, context, length, lessons
 from presales.runtime import harness_hooks
 
-TECHNICAL = {"11","21","22"}
-# 逐节最低汉字数：[叙述节, 测算节]。叙述节目标约 950–1250 字。
-MIN_HAN = (750, 500)
+from presales.config import default_config
+
+_CFG = default_config()
+TECHNICAL = set(_CFG.figures.technical_slots)
+# 没有篇幅目标时逐节最低汉字数：[叙述节, 测算节]。
+MIN_HAN = (_CFG.writing.min_chars_narrative, _CFG.writing.min_chars_finance)
 # 每次写作调用最多写几个三级单元，避免单次输出过长。
-BATCH = 3
+BATCH = _CFG.writing.batch_units
 FIELDS = {
     "年迁移电量": (1,100_000_000), "综合价差": (.001,100),
     "系统建设投资": (1,100_000_000), "固定年运营费": (0,100_000_000),
@@ -158,7 +161,7 @@ def prose_han(body):
     return len(case.HAN.findall("".join(l for l in body.splitlines() if not l.startswith("|"))))
 
 
-ADVICE_RATIO=.75
+ADVICE_RATIO=_CFG.length.advice_ratio
 
 
 def length_advice(body, target, units):

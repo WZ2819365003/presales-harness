@@ -20,8 +20,10 @@ from pathlib import Path
 import runtime
 
 STORE = runtime.ROOT / ".runtime/lessons.json"
-DECAY_RUNS = 5
-INJECT_LIMIT = 8
+from presales.config import default_config
+
+DECAY_RUNS = default_config().lessons.decay_runs
+INJECT_LIMIT = default_config().lessons.inject_limit
 LOCK = threading.Lock()
 
 

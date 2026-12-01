@@ -94,7 +94,9 @@ def ratio(scale_info: dict | None) -> dict:
     return out
 
 
-SHINGLE = 12
+from presales.config import default_config
+
+SHINGLE = default_config().diagnose.shingle_chars
 
 
 def repetition(logs: Path) -> dict | None:

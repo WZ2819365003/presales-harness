@@ -16,6 +16,7 @@ from zipfile import ZipFile
 import runtime
 from benchmark import native
 from materials import diagnose
+from presales.config import default_config
 from pipeline import output_json
 
 WEIGHTS={"facts":("交底与事实",25),"decision":("投资决策",20),"delivery":("可实施性",15),
@@ -135,14 +136,17 @@ def scale_caps(ratio):
     """Hard ceilings from scorer.md when the report is much thinner than approved anchors."""
     caps={}
     # 用户选了篇幅档位时，按所选目标衡量展开是否到位；否则按决策型认可稿。
+    rules=default_config().scoring
     text=ratio.get("篇幅目标",ratio.get("正文汉字"))
     if text is not None:
-        tier=(14,10,2) if text<.4 else (17,12,3) if text<.7 else None
-        if tier:
-            caps.update(zip(("decision","delivery","writing"),tier))
+        hit=next((c for c in rules.text_caps if text<c.below),None)
+        if hit:
+            caps.update(decision=hit.decision,delivery=hit.delivery,writing=hit.writing)
     figures=ratio.get("图")
-    if figures is not None and figures<.7:
-        caps["visuals"]=9 if figures<.4 else 12
+    if figures is not None:
+        hit=next((c for c in rules.figure_caps if figures<c.below),None)
+        if hit:
+            caps["visuals"]=hit.visuals
     return caps
 
 

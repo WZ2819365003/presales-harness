@@ -15,19 +15,22 @@ import re
 import statistics
 from pathlib import Path
 
-# 测算章、引擎插入的参数/现金流说明、图注与敏感性句：实测约 2,400 字，不随滑杆变化。
-FIXED_CHARS = 2400
-MIN_TARGET, MAX_TARGET, DEFAULT_TARGET = 6000, 30000, 20000
-MAX_UNITS = 8
-UNIT_FLOOR, UNIT_CEIL, UNIT_DEFAULT = 300, 800, 600
-TOLERANCE = 0.15
-LEAD = 140  # 有三级单元时的引子段
+from presales.config import default_config
+
+_LEN = default_config().length
+_FIG = default_config().figures
+# 数值都来自 config/default.yaml 的 length / figures。
+FIXED_CHARS = _LEN.fixed_chars
+MIN_TARGET, MAX_TARGET, DEFAULT_TARGET = _LEN.min_target, _LEN.max_target, _LEN.default_target
+MAX_UNITS = _LEN.max_units
+UNIT_FLOOR, UNIT_CEIL, UNIT_DEFAULT = _LEN.unit_floor, _LEN.unit_ceil, _LEN.unit_default
+TOLERANCE = _LEN.tolerance
+LEAD = _LEN.lead_chars  # 有三级单元时的引子段
 
 
 RULER = Path(__file__).resolve().parent / "assets/篇幅标尺.json"
 # 五档：前后各对应成果库里已归档的同类售前方案，中间一档插值；满额为四章模板的上限。
-TIERS = [("简版", ["FA009", "FA006"]), ("规划", ["FA005"]), ("标准", 20000),
-         ("决策", ["FA001", "FA007"]), ("满额", 30000)]
+TIERS = [(t.name, t.target if t.target is not None else t.refs) for t in _LEN.tiers]
 
 
 def ruler() -> dict:
@@ -35,9 +38,9 @@ def ruler() -> dict:
 
 
 # 固定图：3 个技术图位（交底给出提示词）+ 3 张测算图（引擎绘制）。
-FIXED_FIGURES = 6
+FIXED_FIGURES = _FIG.fixed
 # 图下限 = 归档完整方案图密度中位数的一半（下限不是目标）。
-FIGURE_FLOOR_FACTOR = 0.5
+FIGURE_FLOOR_FACTOR = _FIG.floor_factor
 
 
 def figure_density() -> float:

@@ -1,0 +1,61 @@
+# 可调参数都在这里（开发规范第 9 条）。改动后跑 scripts/check.sh，回放金样本会告诉你行为有没有变。
+
+length:                      # 篇幅档位（滑杆）与单元颗粒度
+  min_target: 6000           # 滑杆下限（汉字）
+  max_target: 30000          # 滑杆上限：四章模板能写到的最多
+  default_target: 20000
+  fixed_chars: 2400          # 测算章、引擎回填、图注等不随滑杆变化的部分
+  max_units: 8               # 每个叙述小节最多几个三级单元
+  unit_floor: 300            # 单元体量取样板中位数，再夹在这个区间
+  unit_ceil: 800
+  unit_default: 600
+  tolerance: 0.15            # 规划的单元总量与目标允许偏差
+  lead_chars: 140            # 有三级单元时的引子段
+  advice_ratio: 0.75         # 小节低于目标这个比例时给一次扩写建议（不阻断）
+  tiers:                     # 五档；refs 指成果归档库编号，目标取其字数均值
+    - {name: 简版, refs: [FA009, FA006]}
+    - {name: 规划, refs: [FA005]}
+    - {name: 标准, target: 20000}
+    - {name: 决策, refs: [FA001, FA007]}
+    - {name: 满额, target: 30000}
+
+figures:
+  fixed: 6                   # 3 个技术图位 + 3 张测算图
+  floor_factor: 0.5          # 图下限 = 归档方案图密度中位数 × 0.5
+  technical_slots: ["11", "21", "22"]
+
+writing:
+  batch_units: 3             # 每次写作调用最多写几个三级单元
+  min_chars_narrative: 750   # 没有篇幅目标时的绝对下限
+  min_chars_finance: 500
+
+context:                     # 写作消息的槽位预算（字符）
+  budgets:
+    衔接: 2400
+    小节目标: 300
+    成稿要求: 1600
+    禁用词: 800
+    交底: 6000
+    样板: 2400
+    契约: 2600
+    退改: 1600
+    分工: 1800
+    定稿摘要: 2600
+    经验: 900
+  send_once: [交底, 禁用词, 经验]   # 一个会话里只发一次
+  never_cut: [交底]                 # 事实输入超预算时报错，不截断
+
+lessons:
+  decay_runs: 5              # 连续多少轮没再出现就降级
+  inject_limit: 8            # 每次最多注入几条
+
+diagnose:
+  shingle_chars: 12          # 跨节重复率按多长的片段比对
+
+scoring:
+  text_caps:                 # 正文达成率低于 below 时，各维度的分数上限
+    - {below: 0.4, decision: 14, delivery: 10, writing: 2}
+    - {below: 0.7, decision: 17, delivery: 12, writing: 3}
+  figure_caps:
+    - {below: 0.4, visuals: 9}
+    - {below: 0.7, visuals: 12}

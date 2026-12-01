@@ -20,15 +20,15 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-# 每个槽位的字符预算。超出截断并记账，不静默放行。
-BUDGET = {
-    "衔接": 2400, "小节目标": 300, "成稿要求": 1600, "禁用词": 800, "交底": 6000,
-    "样板": 2400, "契约": 2600, "退改": 1600, "分工": 1800, "定稿摘要": 2600, "经验": 900,
-}
+from presales.config import default_config
+
+_CTX = default_config().context
+# 每个槽位的字符预算（config/default.yaml 的 context）。超出截断并记账，不静默放行。
+BUDGET = dict(_CTX.budgets)
 # 只需在一个会话里出现一次的槽位。
-ONCE = {"交底", "禁用词", "经验"}
+ONCE = set(_CTX.send_once)
 # 事实输入超预算时报错，不截断。
-NO_CUT = {"交底"}
+NO_CUT = set(_CTX.never_cut)
 
 WRITER_SYSTEM = (
     "你是售前决策方案的中文写作者，为园区能源项目的业务、技术与财务评审人写正式方案正文。"
