@@ -146,16 +146,17 @@ def scale_caps(ratio):
     return caps
 
 
-def layout_evidence(word, directory):
+def layout_evidence(word):
+    """分页证据。PDF 只是读分页用的临时件，转出、读完即删；交付物始终是 Word。"""
     office=shutil.which("soffice") or "/Applications/LibreOffice.app/Contents/MacOS/soffice"
     if not Path(office).is_file() or not shutil.which("pdftotext"):
         return ["分页证据：本机没有配置 Word 分页渲染，图像可从 OCR 和文件内容检查。"]
     with tempfile.TemporaryDirectory(prefix="presales-score-") as folder:
         subprocess.run([office,f"-env:UserInstallation={Path(folder).as_uri()}","--headless",
-                        "--convert-to","pdf","--outdir",str(directory),str(word)],
+                        "--convert-to","pdf","--outdir",folder,str(word)],
                        check=True,capture_output=True,text=True,timeout=90)
-    pdf=directory/(word.stem+".pdf")
-    text=subprocess.run(["pdftotext","-layout",str(pdf),"-"],check=True,capture_output=True,text=True,timeout=20).stdout
+        pdf=Path(folder)/(word.stem+".pdf")
+        text=subprocess.run(["pdftotext","-layout",str(pdf),"-"],check=True,capture_output=True,text=True,timeout=20).stdout
     pages=[[ln.strip() for ln in page.splitlines() if ln.strip()] for page in text.split("\f") if page.strip()]
     evidence=[f"分页证据：LibreOffice 渲染 {len(pages)} 页。"]
     for i,page in enumerate(pages,1):
@@ -200,7 +201,7 @@ def score(root, provider=None):
     rubric=desc.read_text()
     directory=root/"评分"
     directory.mkdir(exist_ok=True)
-    entries.extend(layout_evidence(output,directory))
+    entries.extend(layout_evidence(output))
     evidence={f"E{i:03}":line for i,line in enumerate(entries,1)}
     prompt="按评分说明输出 JSON。以下为连续编号的真实验收证据。\n\n"+"\n".join(f"{k} | {v}" for k,v in evidence.items())
     runtime.dump(directory/"证据.json",evidence)

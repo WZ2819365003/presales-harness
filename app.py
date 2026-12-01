@@ -207,7 +207,9 @@ class Handler(BaseHTTPRequestHandler):
                     if job["status"] != "ready":
                         raise FileNotFoundError
                     filename = job["filename"]
-                    doc = root(job["id"]) / "workspace/project/输出" / filename
+                    doc = root(job["id"]) / "交付" / filename
+                    if not doc.is_file():
+                        doc = root(job["id"]) / "workspace/project/输出" / filename
                     self.send(doc.read_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", filename=filename)
                 else:
                     self.json(job)

@@ -585,6 +585,12 @@ def publish(op, work, cfg, approved, figures, event):
     output=project/"输出"/cfg["单文件输出名"]
     if not output.is_file():
         raise RuntimeError("发布未生成 Word。")
+    # 交付物是 Word：放到运行目录顶层的 交付/，与中间件、评分、诊断分开。
+    deliver=work.parent/"交付"
+    deliver.mkdir(exist_ok=True)
+    import shutil
+    shutil.copy2(output,deliver/output.name)
+    event("交付",f"Word 已放入 交付/{output.name}")
     return {"filename":output.name,"material_path":"workspace","figure_count":len(figures)}
 
 

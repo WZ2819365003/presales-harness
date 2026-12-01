@@ -62,6 +62,8 @@ python3 -m materials.cli diagnose <运行编号>
 
 CLI 与 Web 使用同一个本地 App 和项目状态。示例 JSON 包含虚构交底、结构化试算参数、资源与三个技术图位。当前多章模板适用于园区用电移峰售前决策方案，含四章八节。OpenCode 原生子代理调用 DeepSeek 写作和退改，OpenCode 生图工具经 Mini 调用豆包 Seedream。财务图从锁定载荷和算例生成。Mini 私有配置可用 `doubao.image_model` 覆盖默认生图模型。
 
+交付物是 Word：发布成功后复制到 `.runtime/projects/<运行编号>/交付/`，网页下载与 CLI 输出都指向这里。评分时为检查分页转出的 PDF 只存在于临时目录，用完即删。
+
 项目页地址为 `http://127.0.0.1:8765/#<运行编号>`。项目目录位于 `.runtime/projects/<运行编号>/`。其中 `status.json` 包含进度与错误，`workspace/logs/opencode/` 保存逐轮回执，`workspace/native-hooks.jsonl` 保存工具接入和 Hook 记录，`workspace/logs/` 保存章节尝试、逐图回执及发布闸结果。重试复检并复用合格稿件，图像以提示词与文件哈希确认复用。
 
 评分由 CLI 独立触发。评分 agent 只读 Word 内容、原始交底、图像 OCR 和独立复算结果，使用 `materials/scorer.md` 的 100 分量尺。每个维度的引用须与已编号的证据文本吻合。评分产物位于项目目录的 `评分/`，并记录成品哈希及 OpenCode 会话。评分和后续代码调整可以按轮次单独比较。

@@ -45,7 +45,8 @@ def follow(base,job_id,watch=False):
             if last=="error":
                 print(state["error"],file=sys.stderr)
             if last=="ready":
-                print(path_for(job_id)/"workspace/project/输出"/state["filename"])
+                deliver=path_for(job_id)/"交付"/state["filename"]
+                print(deliver if deliver.is_file() else path_for(job_id)/"workspace/project/输出"/state["filename"])
             return last!="error"
         time.sleep(2)
 
