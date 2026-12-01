@@ -155,6 +155,35 @@ class S3ObjectStore:
         except ClientError:
             self._client.create_bucket(Bucket=self._bucket)
 
+    def set_expiry(self, rules: dict[str, int]) -> None:
+        """写生命周期规则：某前缀下的对象过多少天自动删除。会整体替换桶上已有的规则。
+
+        Args:
+            rules: 前缀 → 天数，如 {"logs/": 30}。
+        """
+        config = {
+            "Rules": [
+                {
+                    "ID": "expire-" + prefix.strip("/").replace("/", "-"),
+                    "Filter": {"Prefix": prefix},
+                    "Status": "Enabled",
+                    "Expiration": {"Days": days},
+                }
+                for prefix, days in sorted(rules.items())
+            ]
+        }
+        self._client.put_bucket_lifecycle_configuration(
+            Bucket=self._bucket, LifecycleConfiguration=config
+        )
+
+    def expiry(self) -> dict[str, int]:
+        """读回生命周期规则：前缀 → 天数。没有规则时返回空字典。"""
+        try:
+            rules = self._client.get_bucket_lifecycle_configuration(Bucket=self._bucket)["Rules"]
+        except ClientError:
+            return {}
+        return {r["Filter"]["Prefix"]: r["Expiration"]["Days"] for r in rules}
+
     def put(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> None:
         """写入对象。"""
         self._client.put_object(

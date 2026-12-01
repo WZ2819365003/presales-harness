@@ -20,9 +20,10 @@ from presales.finance import report
 from presales.publish import assemble
 from presales.runtime import harness, opencode, sessions
 from presales.scenario import retrieval, template
-from presales.settings import Settings
+from presales.settings import Settings, StorageKind
 from presales.storage.files import read_json, write_json
 from presales.storage.lessons_store import LessonsStore
+from presales.storage.object_store import S3ObjectStore
 
 FIELDS = {
     "年迁移电量": (1, 100_000_000),
@@ -46,16 +47,17 @@ class Paths:
 
     engine: Path
     ruler: Path
-    image_cache: Path
+    image_cache: images.CacheLike
     lessons: Path
 
 
 def paths_from(settings: Settings) -> Paths:
     """从运行配置取流水线用到的目录。"""
+    remote = S3ObjectStore.from_settings(settings) if settings.storage is StorageKind.S3 else None
     return Paths(
         settings.vendor_harness_dir,
         settings.length_ruler,
-        settings.image_cache_dir,
+        images.ImageCache(settings.image_cache_dir, remote),
         settings.lessons_path,
     )
 
@@ -258,15 +260,19 @@ def write_waves(
         ctx.config.length,
         min_inline_figures=floor - figure_rules.fixed,
     )
-    value = planner.make_plan(ctx, sections, budget)
+    resume = _resume_waves(ctx)
+    value = resume["plan"] if resume else planner.make_plan(ctx, sections, budget)
     need = _figure_need(ctx, floor, value, budget)
     waves: dict[int, list[str]] = {}
     for key in materials:
         waves.setdefault(int(key[1:]), []).append(key)
-    bodies: dict[str, str] = {}
-    cards: dict[str, dict[str, Any]] = {}
+    bodies: dict[str, str] = dict(resume["bodies"]) if resume else {}
+    cards: dict[str, dict[str, Any]] = dict(resume["cards"]) if resume else {}
+    finished_waves: list[int] = list(resume["waves_done"]) if resume else []
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(template.CHAPTERS)) as pool:
         for order in sorted(waves):
+            if order in finished_waves:
+                continue
             jobs = {}
             for key in waves[order]:
                 spec = _section_spec(key, materials[key], value, budget, need.get(key, 0))
@@ -281,7 +287,64 @@ def write_waves(
                 cards[key] = plan_rules.card(key, headings[key], bodies[key], value)
             planner.save_cards(ctx.work, cards)
             ctx.event("状态板", f"第 {order} 批 {len(jobs)} 节定稿，摘要卡已更新")
+            finished_waves.append(order)
+            if order != max(waves):
+                _save_waves(ctx, value, (bodies, cards), finished_waves)
     return bodies
+
+
+WAVE_CHECKPOINT = "logs/checkpoint-waves.json"
+
+
+def _save_waves(
+    ctx: RunContext,
+    value: Mapping[str, Any],
+    written: tuple[dict[str, str], dict[str, dict[str, Any]]],
+    done: list[int],
+) -> None:
+    """写作阶段内唯一的检查点：一批写完（最后一批除外）后保存，零额外调用。
+
+    存的是续写下一批所需的全部状态：规划、已定稿正文与摘要卡、会话编号、已发过的一次性槽位、
+    注入的经验原文，以及每个会话此刻的消息条数（续跑时用来判断会话是否干净）。
+    """
+    bodies, cards = written
+    pool = ctx.sessions
+    write_json(
+        ctx.work / WAVE_CHECKPOINT,
+        {
+            "plan": value,
+            "bodies": bodies,
+            "cards": cards,
+            "waves_done": done,
+            "sessions": dict(pool.sessions),
+            "sent": {k: sorted(v) for k, v in pool.sent.items()},
+            "messages": pool.message_counts(),
+            "lessons_text": ctx.lessons_text,
+        },
+    )
+    ctx.event("检查点", f"已完成第 {', '.join(map(str, done))} 批，续跑可从下一批接着写")
+
+
+def _resume_waves(ctx: RunContext) -> dict[str, Any] | None:
+    """读写作检查点。会话里多出检查点之后的消息（上次死在半截）就丢弃，整段重写。
+
+    这样续写时模型看到的上下文与一口气写完完全相同；不干净时宁可多花一遍，也不带着半截对话写。
+    """
+    path = ctx.work / WAVE_CHECKPOINT
+    if not path.is_file():
+        return None
+    saved = read_json(path)
+    pool = ctx.sessions
+    pool.sessions = dict(saved["sessions"])
+    pool.sent = {k: set(v) for k, v in saved["sent"].items()}
+    if pool.message_counts() != saved["messages"]:
+        pool.sessions, pool.sent = {}, {}
+        path.unlink()
+        ctx.event("检查点", "会话里有检查点之后的半截对话，丢弃检查点，写作阶段整段重写")
+        return None
+    ctx.lessons_text = saved["lessons_text"]
+    ctx.event("检查点", f"从检查点续写：跳过第 {', '.join(map(str, saved['waves_done']))} 批")
+    return saved
 
 
 AGENTS = {

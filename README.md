@@ -126,6 +126,28 @@ uv run presales run config/scenarios/biopharma.json --replay tests/cassettes/bio
 
 去掉 `--replay` 就是真实运行（调用模型 API，花钱）。`--replay` 也可以写一个历史运行编号，用它的调用记录回放；`--experiment 标签` 之后可以 `uv run presales compare --experiment 标签`。接口：`POST /api/runs`、`GET /api/runs`、`GET /api/runs/{编号}`、`POST /api/runs/{编号}/retry`、`GET /api/runs/{编号}/events`（SSE）、`GET /api/runs/{编号}/download`。旧网页（`./start.sh`）暂时仍走 `app.py`。
 
+### 对象存储（P4）
+
+运行同步进账本时，全部产物同时放进对象存储（`.env` 里 `PRESALES_STORAGE=s3` 时是 SeaweedFS，否则是本机目录）。键按保留期分组：
+
+| 前缀 | 内容 | 保留 |
+|---|---|---|
+| `runs/{编号}/交付/`、`figures/`、`drafts/`、`reports/` | Word、图、四章草稿、诊断与评分报告 | 长期 |
+| `logs/{编号}/` | 调用账本、录制、检查点、运行状态 | 30 天 |
+| `cache/images/` | 跨运行图片缓存（同提示词复用，两台机器共用） | 180 天 |
+
+保留期在 `config/default.yaml` 的 `retention` 里改，然后执行一次（也会把本机已有图片缓存补传上去）：
+
+```bash
+uv run presales store setup
+```
+
+一个编号取齐一轮的全部产物（新编号可只写末尾几位，旧编号可只写开头几位）：
+
+```bash
+uv run presales fetch 027902d5
+```
+
 ### 运行账本（P2，不花钱）
 
 每轮运行的事件、小节、模型调用、评分和 Word 都可以导入 PostgreSQL，之后用一条命令横向对比：

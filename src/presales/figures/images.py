@@ -13,13 +13,16 @@ import hashlib
 import io
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from botocore.exceptions import BotoCoreError, ClientError
 from PIL import Image, ImageDraw, ImageFont
 
 from presales.llm import mini_bridge
 from presales.storage.files import write_json
+from presales.storage.object_store import ObjectNotFoundError, ObjectStore
 
 ImageGenerator = Callable[[str], tuple[bytes, dict[str, Any]]]
 
@@ -63,29 +66,84 @@ def policy(work: Path) -> str:
     return mode if mode in MODES else DEFAULT_MODE
 
 
-def cached(cache: Path, prompt: str) -> tuple[Path, dict[str, Any]] | None:
-    """缓存里同提示词的图（按哈希核验完整），没有时返回 None。"""
-    key = _sha(prompt.encode())
-    meta_path = cache / f"{key}.json"
+REMOTE_PREFIX = "cache/images/"
+_REMOTE_ERRORS = (BotoCoreError, ClientError, ObjectNotFoundError, OSError, ValueError)
+
+
+@dataclass(frozen=True)
+class ImageCache:
+    """跨运行图片缓存，两级：本机目录在前，对象存储在后（可选）。
+
+    远端命中时顺手拷回本机；新图两边都存。远端出错一律当作没命中，不让一轮运行因缓存失败。
+    """
+
+    local: Path
+    remote: ObjectStore | None = None
+
+
+CacheLike = Path | ImageCache
+
+
+def _as_cache(cache: CacheLike) -> ImageCache:
+    return cache if isinstance(cache, ImageCache) else ImageCache(cache)
+
+
+def _local_hit(folder: Path, key: str) -> tuple[Path, dict[str, Any]] | None:
+    meta_path = folder / f"{key}.json"
     if not meta_path.is_file():
         return None
     meta = json.loads(meta_path.read_text())
-    image = cache / meta["cache_file"]
+    image = folder / meta["cache_file"]
     if not image.is_file() or _sha(image.read_bytes()) != meta["sha256"]:
         return None
     return image, meta
 
 
-def remember(cache: Path, prompt: str, data: bytes, meta: dict[str, Any]) -> None:
-    """把新生成的图存进缓存。"""
-    cache.mkdir(parents=True, exist_ok=True)
+def _pull_remote(cache: ImageCache, key: str) -> None:
+    """远端有就拷回本机（核验哈希后才落盘）。"""
+    if cache.remote is None:
+        return
+    try:
+        meta = json.loads(cache.remote.get(f"{REMOTE_PREFIX}{key}.json"))
+        data = cache.remote.get(REMOTE_PREFIX + meta["cache_file"])
+    except _REMOTE_ERRORS:
+        return
+    if _sha(data) != meta.get("sha256"):
+        return
+    cache.local.mkdir(parents=True, exist_ok=True)
+    (cache.local / meta["cache_file"]).write_bytes(data)
+    write_json(cache.local / f"{key}.json", meta)
+
+
+def cached(cache: CacheLike, prompt: str) -> tuple[Path, dict[str, Any]] | None:
+    """缓存里同提示词的图（按哈希核验完整），没有时返回 None。"""
+    store = _as_cache(cache)
+    key = _sha(prompt.encode())
+    hit = _local_hit(store.local, key)
+    if hit is None:
+        _pull_remote(store, key)
+        hit = _local_hit(store.local, key)
+    return hit
+
+
+def remember(cache: CacheLike, prompt: str, data: bytes, meta: dict[str, Any]) -> None:
+    """把新生成的图存进缓存（本机，以及配置了的对象存储）。"""
+    store = _as_cache(cache)
+    store.local.mkdir(parents=True, exist_ok=True)
     key = _sha(prompt.encode())
     suffix = meta["suffix"]
-    (cache / f"{key}{suffix}").write_bytes(data)
+    (store.local / f"{key}{suffix}").write_bytes(data)
     stored = {k: v for k, v in meta.items() if k != "suffix"}
-    write_json(
-        cache / f"{key}.json", {**stored, "cache_file": f"{key}{suffix}", "sha256": _sha(data)}
-    )
+    record = {**stored, "cache_file": f"{key}{suffix}", "sha256": _sha(data)}
+    write_json(store.local / f"{key}.json", record)
+    if store.remote is None:
+        return
+    try:
+        store.remote.put(f"{REMOTE_PREFIX}{key}{suffix}", data, "image/" + suffix[1:])
+        body = json.dumps(record, ensure_ascii=False).encode()
+        store.remote.put(f"{REMOTE_PREFIX}{key}.json", body, "application/json")
+    except _REMOTE_ERRORS:
+        return
 
 
 def _image_suffix(data: bytes) -> str:
@@ -117,7 +175,7 @@ def _reuse_record(
 
 
 def _obtain(
-    slot: str, task: dict[str, str], mode: str, cache: Path, generator: ImageGenerator
+    slot: str, task: dict[str, str], mode: str, cache: CacheLike, generator: ImageGenerator
 ) -> tuple[bytes, dict[str, Any]]:
     """按模式取得图片字节与元数据（元数据含 suffix）。"""
     if mode == "placeholder":
@@ -144,7 +202,7 @@ def _obtain(
 
 
 def render(
-    work: Path, slot: str, cache: Path, *, generator: ImageGenerator | None = None
+    work: Path, slot: str, cache: CacheLike, *, generator: ImageGenerator | None = None
 ) -> dict[str, Any]:
     """生成或取回一个已批准图位的图片，存进素材库并登记。
 

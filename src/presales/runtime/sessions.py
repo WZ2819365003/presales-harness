@@ -202,6 +202,18 @@ class ChapterSessions:
         receipt = {"role": agent, "session": sid, "chapter": chapter, "tokens": usage}
         return text, {**receipt, "replayed": result.replayed}
 
+    def message_counts(self) -> dict[str, int]:
+        """每个会话在 OpenCode 里存了多少条消息。续跑前用它判断会话是否“干净”。"""
+        if self.server is None:
+            return {}
+        counts = {}
+        for chapter, sid in self.sessions.items():
+            if sid:
+                response = self.server.request(f"/api/session/{sid}/message")
+                data = response.get("data", response) if isinstance(response, dict) else response
+                counts[chapter] = len(data) if isinstance(data, list) else -1
+        return counts
+
     def _write_trace(self, label: str, stdout: str) -> None:
         trace = self.work / "logs/opencode"
         trace.mkdir(parents=True, exist_ok=True)

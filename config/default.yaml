@@ -59,3 +59,7 @@ scoring:
   figure_caps:
     - {below: 0.4, visuals: 9}
     - {below: 0.7, visuals: 12}
+
+retention:                   # 对象存储保留期（天），presales store setup 写成存储服务的生命周期规则
+  log_days: 30               # logs/{编号}/：调用账本、录制、检查点、运行状态
+  image_cache_days: 180      # cache/images/：跨运行图片缓存

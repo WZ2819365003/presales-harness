@@ -32,6 +32,7 @@ def scenario() -> dict[str, Any]:
 
 def make_deps(tmp: Path, sink: Any = None) -> StageDeps:
     """临时目录里的编排依赖（文件版 SQLite，便于多线程）。"""
+    tmp.mkdir(parents=True, exist_ok=True)
     settings = Settings(
         storage=StorageKind.LOCAL,
         projects_dir=tmp / "projects",

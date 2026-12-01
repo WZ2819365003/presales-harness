@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from presales.domain.run_id import is_run_id
 from presales.storage.ledger_db import Base, ModelCall, Run, Score, make_engine, make_sessions
 from presales.storage.object_store import LocalObjectStore
-from presales.storage.run_queries import RunNotFoundError, compare, find_run
+from presales.storage.run_queries import RunNotFoundError, compare, fetch_artifacts, find_run
 from presales.storage.run_sync import NotARunDirError, sync_all, sync_run
 
 LEGACY = "0123456789abcdef01234567"  # pragma: allowlist secret
@@ -78,13 +78,21 @@ def test_import_fills_every_table_and_stores_word(run_dir, session, tmp_path):
     assert is_run_id(result.run_id)
     assert result.run_id.startswith("RUN-20261201-")
     assert result.counts == {
-        "events": 1, "model_calls": 2, "sections": 1, "new_scores": 1, "artifacts": 1,
+        "events": 1, "model_calls": 2, "sections": 1, "new_scores": 1, "artifacts": 6,
     }  # fmt: skip
     run = session.get(Run, result.run_id)
     assert (run.body_chars, run.table_count, run.legacy_id) == (19700, 22, LEGACY)
     planner = session.scalar(select(ModelCall).where(ModelCall.label == "规划-1"))
     assert planner.request_sha == "ab" * 32
     assert store.get(f"runs/{result.run_id}/交付/方案.docx") == b"fake-docx"
+    assert sorted(store.list_keys("")) == sorted([
+        f"runs/{result.run_id}/交付/方案.docx",
+        f"runs/{result.run_id}/reports/诊断/诊断.json",
+        f"runs/{result.run_id}/reports/评分/评分.json",
+        f"logs/{result.run_id}/context-ledger.jsonl",
+        f"logs/{result.run_id}/cassette.jsonl",
+        f"logs/{result.run_id}/status.json",
+    ])  # fmt: skip
 
 
 def test_import_is_idempotent_and_id_is_stable(run_dir, session, tmp_path):
@@ -143,6 +151,7 @@ def test_compare_sums_usage_and_takes_latest_score(run_dir, session, tmp_path):
 
     by_suffix = compare(session, [result.run_id[-8:]])
     by_legacy = compare(session, [LEGACY])
+    assert compare(session, [LEGACY[:8]]) == by_legacy, "旧编号可以只写开头"
 
     assert by_suffix == by_legacy
     row = by_suffix[0]
@@ -154,3 +163,33 @@ def test_compare_sums_usage_and_takes_latest_score(run_dir, session, tmp_path):
 def test_find_run_reports_unknown_reference(session):
     with pytest.raises(RunNotFoundError, match="db import"):
         find_run(session, "nothing-here")
+
+
+def test_fetch_restores_all_artifacts_by_id_and_reports_expired(run_dir, session, tmp_path):
+    store = LocalObjectStore(tmp_path / "store")
+    result = sync_run(session, run_dir, store)
+    session.commit()
+    store.delete(f"logs/{result.run_id}/cassette.jsonl")  # 模拟：日志已过保留期被删
+
+    fetched = fetch_artifacts(session, store, result.run_id[-8:], tmp_path / "out")
+
+    names = sorted(p.relative_to(tmp_path / "out").as_posix() for p in fetched.saved)
+    assert names == sorted([
+        "交付/方案.docx", "reports/诊断/诊断.json", "reports/评分/评分.json",
+        "logs/context-ledger.jsonl", "logs/status.json",
+    ])  # fmt: skip
+    assert fetched.missing == [f"logs/{result.run_id}/cassette.jsonl"]
+    assert (tmp_path / "out/交付/方案.docx").read_bytes() == b"fake-docx"
+
+
+def test_unchanged_artifacts_are_not_uploaded_again(run_dir, session, tmp_path):
+    store = LocalObjectStore(tmp_path / "store")
+    sync_run(session, run_dir, store)
+    session.commit()
+    puts = []
+    original = store.put
+    store.put = lambda key, data, content_type="": puts.append(key) or original(key, data)
+
+    sync_run(session, run_dir, store)
+
+    assert puts == [], "内容没变的产物不重传"
