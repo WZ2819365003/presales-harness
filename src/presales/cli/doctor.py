@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import shutil
@@ -10,6 +11,7 @@ import sys
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import redis
 from botocore.exceptions import BotoCoreError, ClientError
@@ -101,6 +103,19 @@ OPENCODE_SHA256 = (
 """经过验收的 OpenCode 二进制（macOS arm64）。npm 上没有这个版本，需从现有环境拷贝，用哈希核对。"""
 
 
+def _contract_files(root: Path) -> list[str]:
+    """Harness 契约完整性闸要求存在的文件清单（直接读它脚本里的 TRACKED，两边永远一致）。"""
+    script = root / "lib" / "scripts" / "check_contract_integrity.py"
+    if not script.is_file():
+        return []
+    for node in ast.parse(script.read_text()).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "TRACKED" for t in node.targets
+        ):
+            return list(ast.literal_eval(node.value))
+    return []
+
+
 def check_vendor(settings: Settings) -> CheckResult:
     """检查 Harness 快照：脚本在、知识库与导出戳记逐文件一致。"""
     root = settings.vendor_harness_dir
@@ -110,6 +125,14 @@ def check_vendor(settings: Settings) -> CheckResult:
             is_ok=False,
             detail=f"缺少 {root / 'lib' / 'scripts'}",
             hint="vendor/harness 随仓库提交；git status 看是否误删，git checkout -- vendor 恢复",
+        )
+    missing = [name for name in _contract_files(root) if not (root / name).exists()]
+    if missing:
+        return CheckResult(
+            name="Harness 快照",
+            is_ok=False,
+            detail=f"缺少 {len(missing)} 个契约文件，如 {missing[0]}",
+            hint="出件闸会因此中止；git status vendor/harness 查看，git checkout -- vendor 恢复",
         )
     stamp_path = root / "assets" / "KB_EXPORT_STAMP.json"
     files = json.loads(stamp_path.read_text())["files"] if stamp_path.is_file() else {}

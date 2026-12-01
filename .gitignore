@@ -1,9 +1,7 @@
 .runtime/
 # vendor/harness 是 Harness 快照，作为代码的一部分入库（2026-12-01 决定）；
-# 只忽略它的依赖目录和原工作区工具的本地配置。
+# 只忽略它的依赖目录。它的 .claude/settings.json 是契约的一部分（挂闸门钩子），必须入库。
 /vendor/harness/node_modules/
-/vendor/harness/.claude/
-/vendor/harness/.codex/
 artifacts/
 __pycache__/
 .DS_Store

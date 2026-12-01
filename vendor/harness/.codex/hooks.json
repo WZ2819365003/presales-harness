@@ -1,0 +1,72 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_skill_match.py\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_flow_guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_colloquial.py\""
+          },
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_granularity.py\""
+          },
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_report_style.py\""
+          },
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_formula.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_bash_draft_guard.py\""
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_flow_guard.py\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=\"${CLAUDE_PROJECT_DIR:-$PWD}\"; while [ \"$root\" != / ] && [ ! -d \"$root/lib/scripts\" ]; do root=\"$(dirname \"$root\")\"; done; python3 \"$root/lib/scripts/hook_stop_dryrun.py\""
+          }
+        ]
+      }
+    ]
+  }
+}
