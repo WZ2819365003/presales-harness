@@ -1,0 +1,37 @@
+{
+ "_approximate": [
+  "材料-22-3←材料-22-2"
+ ],
+ "11": {
+  "attempt": 2,
+  "sha256": "3b259ab99b804d5c28fa29b7c784889e2247ee1aeabe211f715ca4eb8254c461"
+ },
+ "12": {
+  "attempt": 1,
+  "sha256": "9aa3709caec9c8e988932f5de029edcf7686c1ceb03922f458965d593d621978"
+ },
+ "21": {
+  "attempt": 2,
+  "sha256": "eae93978beaadbd8f68a66565404dc4a335b6891244e7025e7167025c5f3ab28"
+ },
+ "22": {
+  "attempt": 3,
+  "sha256": "27ef72fb3b2abebbc4c434943c0cb1d4d7d2cf8efa1dec46e55b1b4c96c83669"
+ },
+ "31": {
+  "attempt": 1,
+  "sha256": "7c6aab1af79be82a53858191dd78ec819894cacef91116c32b7bf88664ed6223"
+ },
+ "32": {
+  "attempt": 1,
+  "sha256": "b528e3338b22a6a66123a99ea9d0ff4c837736ddd8f0148080a3b1f3cb8800cd"
+ },
+ "41": {
+  "attempt": 3,
+  "sha256": "930c8808e2958fab04f9121a0f1733a8e4ac2fe026793bd89ec4f4de0cdb6617"
+ },
+ "42": {
+  "attempt": 2,
+  "sha256": "fdc18509de186d87cfc6d8932c56de1ed19fbcd7cb2ed4e459323ceeb537c77a"
+ }
+}

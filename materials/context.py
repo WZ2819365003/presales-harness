@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -137,14 +138,10 @@ class ChapterSessions:
         self._reserve(chapter)
         message, slot_sizes = compose(dict(slots), self.sent[chapter])
         session = self.sessions[chapter]
-        cmd = [self.op.binary, "--server", self.op.url, "run", "--format", "json", "--agent", agent]
-        if session:
-            cmd += ["--session", session]
         started = time.time()
-        result = subprocess.run(cmd, cwd=self.work, env=self.op.env, input=message, text=True,
-                                capture_output=True, timeout=240)
+        stdout, returncode, stderr, replayed = self._transport(agent, session, message, label)
         events = []
-        for line in result.stdout.splitlines():
+        for line in stdout.splitlines():
             try:
                 events.append(json.loads(line))
             except ValueError:
@@ -152,7 +149,7 @@ class ChapterSessions:
         trace = self.work / "logs/opencode"
         trace.mkdir(parents=True, exist_ok=True)
         name = re.sub(r"[^\w-]", "-", label)[:65] + "-" + uuid4().hex[:8]
-        (trace / (name + ".jsonl")).write_text(result.stdout)
+        (trace / (name + ".jsonl")).write_text(stdout)
         new = next((e["sessionID"] for e in events if e.get("sessionID")), session)
         if not session:
             self.sessions[chapter] = new
@@ -161,11 +158,40 @@ class ChapterSessions:
         usage = tokens_of(events)
         self.ledger.record(call=label, role=agent, chapter=chapter, session=new, continued=bool(session),
                            slots=slot_sizes, message_chars=len(message), tokens=usage, tools=tools,
-                           seconds=round(time.time() - started, 1), exit=result.returncode)
+                           seconds=round(time.time() - started, 1), exit=returncode, replayed=replayed)
         if tools:
             raise RuntimeError(f"{agent} 会话出现工具调用 {tools}，该代理不应有工具。")
-        if result.returncode or not text:
+        if returncode or not text:
             errors = [str((e.get("error") or {}).get("message") or e.get("error"))[:300]
                       for e in events if e.get("type") == "error"]
-            raise RuntimeError(f"{agent} 会话 {label} 失败：" + ("；".join(errors) or result.stderr[-800:] or f"退出码 {result.returncode}"))
-        return text, {"role": agent, "session": new, "chapter": chapter, "tokens": usage}
+            raise RuntimeError(f"{agent} 会话 {label} 失败：" + ("；".join(errors) or stderr[-800:] or f"退出码 {returncode}"))
+        if not replayed:
+            record_cassette(self.work, label=label, agent=agent, chapter=chapter, message=message, text=text)
+        return text, {"role": agent, "session": new, "chapter": chapter, "tokens": usage, "replayed": replayed}
+
+    def _transport(self, agent: str, session: str, message: str, label: str) -> tuple[str, int, str, bool]:
+        """真正调用 OpenCode。返回 (stdout, 退出码, stderr, 是否回放)。回放版会话覆盖这个方法。"""
+        cmd = [self.op.binary, "--server", self.op.url, "run", "--format", "json", "--agent", agent]
+        if session:
+            cmd += ["--session", session]
+        result = subprocess.run(cmd, cwd=self.work, env=self.op.env, input=message, text=True,
+                                capture_output=True, timeout=240)
+        return result.stdout, result.returncode, result.stderr, False
+
+
+def request_sha(agent: str, message: str) -> str:
+    """录制回放的匹配键：代理角色 + 完整消息。"""
+    return hashlib.sha256(f"{agent}\n{message}".encode()).hexdigest()
+
+
+CASSETTE_LOCK = threading.Lock()
+
+
+def record_cassette(work: Path, *, label: str, agent: str, chapter: str, message: str, text: str):
+    """把一次真实调用的请求与回复追加到本轮的 logs/cassette.jsonl，供以后零成本回放。"""
+    row = {"time": datetime.now().astimezone().isoformat(timespec="seconds"), "label": label, "agent": agent,
+           "chapter": chapter, "request_sha": request_sha(agent, message), "request": message, "text": text}
+    path = work / "logs/cassette.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with CASSETTE_LOCK, path.open("a") as out:
+        out.write(json.dumps(row, ensure_ascii=False) + "\n")

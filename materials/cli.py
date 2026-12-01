@@ -55,6 +55,11 @@ def main():
     p=argparse.ArgumentParser(description="本地售前工作台 CLI")
     p.add_argument("--server",default="http://127.0.0.1:8765")
     sub=p.add_subparsers(dest="command",required=True)
+    rp=sub.add_parser("replay",help="用录制离线重跑规划与写作，不调用模型 API")
+    rp.add_argument("cassette",help="录制文件 .jsonl，或一个历史运行编号（从其回执转换）")
+    rp.add_argument("scenario",help="情景 JSON")
+    rp.add_argument("--length",type=int,default=20000)
+    rp.add_argument("--nearest",action="store_true",help="缺失的调用用同一节最近一次回复顶上（历史录制用）")
     lp=sub.add_parser("lessons",help="查看或确认跨运行写作经验")
     lp.add_argument("--approve",metavar="KEY")
     lp.add_argument("--reject",metavar="KEY")
@@ -72,6 +77,20 @@ def main():
             cmd.add_argument("--model",choices=("deepseek","doubao"),help="评分模型")
     args=p.parse_args()
     try:
+        if args.command=="replay":
+            from datetime import datetime
+            from materials import replay
+            source=Path(args.cassette)
+            rows=replay.load(source) if source.is_file() else replay.from_run_traces(path_for(args.cassette))
+            work=(Path(".runtime/replays")/datetime.now().strftime("%Y%m%d-%H%M%S")/"workspace").resolve()
+            result=replay.run_writing(json.loads(Path(args.scenario).read_text()),rows,work,
+                                      length=args.length,nearest=args.nearest,lessons_store=work.parent/"lessons.json")
+            for label,message in result["events"]:
+                print(label,message)
+            sessions=result["sessions"]
+            print(f"\n回放完成：{len(result['sections'])} 节，回放调用 {len(sessions.used)} 次，"
+                  f"近似 {len(sessions.approximate)} 次，真实调用 0 次。工作区 {work}")
+            return 0
         if args.command=="lessons":
             from materials import lessons
             if args.approve or args.reject:
@@ -108,7 +127,7 @@ def main():
         if args.command=="retry":
             call(args.server,"/api/projects/"+job_id+"/retry",{})
         return 0 if follow(args.server,job_id,args.watch) else 1
-    except (OSError,ValueError,RuntimeError) as error:
+    except (OSError,ValueError,RuntimeError,LookupError) as error:
         print(str(error),file=sys.stderr)
         return 1
 
