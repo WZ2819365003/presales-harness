@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from presales.domain.pricing import TokenPrice, call_cost
 from presales.domain.run_id import is_legacy_id, is_run_dir_name, is_run_id, new_run_id
 from presales.settings import Settings
+from presales.storage.context_store import sync_context
 from presales.storage.ledger_db import (
     Artifact,
     Event,
@@ -45,7 +46,7 @@ from presales.storage.ledger_db import (
 from presales.storage.object_store import ObjectStore, open_store
 
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-_REBUILT = (Event, ModelCall, SectionDraft, Artifact)
+_REBUILT = (Event, SectionDraft, Artifact)
 
 
 class NotARunDirError(ValueError):
@@ -150,7 +151,8 @@ def _calls(run_id: str, logs: Path, created: datetime, price: TokenPrice | None)
                 seconds=row.get("seconds"),
                 exit_code=row.get("exit"),
                 replayed=bool(row.get("replayed")),
-                request_sha=shas.get(row["call"]),
+                request_sha=row.get("request_sha") or shas.get(row["call"]),
+                slot_sha=row.get("slot_sha"),
                 cost_estimate=_cost(row, price),
             )
         )
@@ -164,6 +166,16 @@ def _cost(row: dict[str, Any], price: TokenPrice | None) -> float | None:
     if row.get("replayed"):
         return 0.0
     return call_cost(price, row.get("tokens") or {}) if price else None
+
+
+def sync_model_calls(
+    session: Session, run_id: str, logs: Path, created: datetime, price: TokenPrice | None
+) -> int:
+    """覆盖式同步模型调用。暂停的运行可以单独同步费用，不依赖对象存储。"""
+    calls = _calls(run_id, logs, created, price)
+    session.execute(delete(ModelCall).where(ModelCall.run_id == run_id))
+    session.add_all(calls)
+    return len(calls)
 
 
 def _sections(run_id: str, diagnosis: Any) -> list[SectionDraft]:
@@ -222,7 +234,7 @@ _ARTIFACT_RULES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
         "runs/{id}/input/attachments",
         (".md", ".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".txt"),
     ),
-    ("input", "input", "runs/{id}/input", (".json",)),
+    ("input", "input", "runs/{id}/input", (".json", ".md")),
     ("log", "workspace/logs", "logs/{id}", (".json", ".jsonl")),
     ("log", ".", "logs/{id}", (".json", ".jsonl")),
 )
@@ -324,18 +336,20 @@ def sync_run(
         for e in status.get("events") or []
     ]
     price = (prices or {}).get(status.get("writer") or "")
-    calls = _calls(run_id, run_dir / "workspace/logs", started, price)
+    call_count = sync_model_calls(session, run_id, run_dir / "workspace/logs", started, price)
+    context_counts = sync_context(session, run_id, run_dir)
     sections = _sections(run_id, diagnosis)
     score = _new_score(session, run_id, run_dir / "评分/评分.json")
     artifacts = _artifacts(run_id, run_dir, store, previous)
     extras = [score] if score is not None else []
-    session.add_all([*events, *calls, *sections, *extras, *artifacts])
+    session.add_all([*events, *sections, *extras, *artifacts])
     counts = {
         "events": len(events),
-        "model_calls": len(calls),
+        "model_calls": call_count,
         "sections": len(sections),
         "new_scores": int(score is not None),
         "artifacts": len(artifacts),
+        "facts": context_counts["facts"],
     }
     return SyncResult(run_id, name, created, counts)
 

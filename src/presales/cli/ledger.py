@@ -7,11 +7,13 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import select
 
 from presales.config import AppConfig, token_prices
 from presales.figures.images import REMOTE_PREFIX
 from presales.settings import PROJECT_ROOT, Settings
-from presales.storage.ledger_db import make_engine, make_sessions
+from presales.storage.context_store import context_report
+from presales.storage.ledger_db import FactRow, make_engine, make_sessions
 from presales.storage.object_store import S3ObjectStore, open_store
 from presales.storage.run_queries import (
     SCORE_DIMENSIONS,
@@ -40,6 +42,9 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     store.add_subparsers(dest="store_command", required=True).add_parser(
         "setup", help="建桶并按 config/default.yaml 的 retention 写生命周期规则"
     )
+    ctx = sub.add_parser("context", help="查看一轮每节拿到的事实，以及没被任何一节用到的事实和原文")
+    ctx.add_argument("target", help="运行编号（新、旧或末尾片段）")
+    ctx.add_argument("--section", help="只看这一节的事实原文，如 31")
     fetch = sub.add_parser("fetch", help="按编号从对象存储取齐一轮的全部产物")
     fetch.add_argument("target", help="运行编号（新、旧或末尾片段）")
     fetch.add_argument("--to", help="存放目录，默认 .runtime/fetched/<编号>")
@@ -164,8 +169,40 @@ def fetch(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if result.saved else 1
 
 
+def show_context(args: argparse.Namespace, settings: Settings) -> int:
+    """打印一轮的上下文清单。"""
+    engine = make_engine(settings.database_url)
+    try:
+        with make_sessions(engine)() as session:
+            run_id = find_run(session, args.target).id
+            report = context_report(session, run_id)
+            facts = {
+                f.fact_id: f
+                for f in session.scalars(select(FactRow).where(FactRow.run_id == run_id))
+            }
+    finally:
+        engine.dispose()
+    if not facts:
+        print(f"{run_id}：没有事实记录（这一轮没走附件确认流程，或还没同步）。")
+        return 0
+    if args.section:
+        for fact_id in report.sections.get(args.section, []):
+            f = facts[fact_id]
+            value = f"  {f.value:,.10g} {f.unit}" if f.value is not None else ""
+            print(f"[{fact_id}] {f.kind}  {f.text}{value}  出处 {'、'.join(f.sources)}")
+        return 0
+    print(f"{run_id}：{len(facts)} 条事实")
+    for section, ids in report.sections.items():
+        print(f"  {section}  {len(ids):>3} 条  {report.chars[section]:>5} 字")
+    print(f"没有哪节主述的事实（多为各节共用的边界）：{'、'.join(report.unrouted_facts) or '无'}")
+    print(f"没有被任何事实引用的原文：{len(report.unused_sources)} 段")
+    return 0
+
+
 def run(args: argparse.Namespace, settings: Settings, config: AppConfig) -> int:
-    """分派 db / compare / store / fetch 命令。"""
+    """分派 db / compare / store / fetch / context 命令。"""
+    if args.command == "context":
+        return show_context(args, settings)
     if args.command == "compare":
         return compare_runs(args, settings)
     if args.command == "store":

@@ -1,6 +1,6 @@
 [project]
 name = "presales"
-version = "0.0.1"
+version = "0.0.2"
 description = "面向写材料的 OpenCode 售前方案生成平台"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

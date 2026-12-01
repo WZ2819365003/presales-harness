@@ -6,9 +6,10 @@ from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
 
 from presales.config import load_config
 from presales.domain.numbers import numbers_in, traceable, untraceable_numbers
+from presales.domain.scenario import FINANCIAL_UNITS
 from presales.intake.extract import ExtractError, Limits, extract_all
 from presales.intake.layers import ContextTooLargeError, compile_context, group_sources, guess_role
-from presales.intake.models import Draft
+from presales.intake.models import Block, Draft
 from presales.intake.normalize import IntakeError, build_message, normalize, to_scenario, verify
 from presales.pipeline.materials import validate_payload
 
@@ -99,6 +100,38 @@ def test_code_flags_every_untrustworthy_value(blocks):
         to_scenario(draft)
 
 
+def test_unit_suffixes_preserve_all_verified_financial_values(blocks):
+    raw = reply(blocks, correct=True)
+    for name, unit in FINANCIAL_UNITS.items():
+        raw = raw.replace(f'"{name}":', f'" {name}（{unit}） ":')
+    normalized, _ = normalize(blocks, lambda *_: raw, 40000)
+    expected, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    assert normalized.financial == expected.financial
+    assert normalized.open_items() == []
+    assert to_scenario(normalized)["financial"] == to_scenario(expected)["financial"]
+
+
+def test_model_cannot_self_confirm_wrong_unit_or_wrong_financial_field(blocks):
+    source = Block(
+        id="S900",
+        file="补充.md",
+        locator="参数",
+        kind="table",
+        text="年迁移电量 | 480000 | kW\n综合价差 | 0.68 | 元/kWh\n"
+        "系统建设投资 | 75000 | 元\n固定年运营费 | 840000 | 元",
+    )
+    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    financial = dict(draft.financial)
+    for name in ("年迁移电量", "系统建设投资"):
+        financial[name] = financial[name].model_copy(
+            update={"sources": ["S900"], "status": "用户确认"}
+        )
+    answer = draft.model_copy(update={"financial": financial}).model_dump_json()
+    verified, _ = normalize([*blocks, source], lambda *_: answer, 40000)
+    assert verified.financial["年迁移电量"].status == "待确认"
+    assert verified.financial["系统建设投资"].status == "待确认"
+
+
 def test_unparseable_reply_is_retried_once(blocks):
     replies = iter(["抱歉，我无法完成", reply(blocks, correct=True)])
     labels = []
@@ -140,3 +173,16 @@ def test_user_confirmed_values_are_kept_and_scenario_is_valid(blocks):
 def test_draft_round_trips_through_json(blocks):
     draft, _ = normalize(blocks, lambda label, message: reply(blocks), 40000)
     assert Draft.model_validate_json(draft.model_dump_json()) == draft
+
+
+def test_uncited_passages_are_listed_for_the_user(blocks):
+    from presales.intake.normalize import uncited_blocks
+
+    draft, _ = normalize(blocks, lambda label, message: reply(blocks, correct=True), 40000)
+    left = uncited_blocks(draft, blocks)
+    kinds = {b.kind for b in left}
+    assert left and kinds <= {"text", "table"}, "标题和备注不列"
+    cited = {s for items in draft.sections.values() for i in items for s in i.sources}
+    assert not cited & {b.id for b in left}
+    roles = {b.file: "历史案例" for b in blocks}
+    assert uncited_blocks(draft, blocks, roles) == [], "历史案例不列"

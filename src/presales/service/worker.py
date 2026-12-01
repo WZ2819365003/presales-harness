@@ -21,6 +21,8 @@ import dramatiq
 import redis
 from dramatiq.broker import Broker
 from dramatiq.message import Message
+from dramatiq.middleware import TimeLimitExceeded
+from redis.exceptions import LockError
 
 from presales import observability
 from presales.config import load_config
@@ -63,14 +65,22 @@ class RedisLocks:
     @contextmanager
     def hold(self, run_id: str) -> Iterator[None]:
         """拿锁并在持有期间续期。"""
-        lock = self._client.lock(f"presales:lock:run:{run_id}", timeout=LOCK_SECONDS)
+        lock = self._client.lock(
+            f"presales:lock:run:{run_id}", timeout=LOCK_SECONDS, thread_local=False
+        )
         if not lock.acquire(blocking=False):
             raise RunBusyError(run_id)
         stop = threading.Event()
 
         def renew() -> None:
             while not stop.wait(LOCK_SECONDS / 3):
-                lock.reacquire()
+                try:
+                    lock.reacquire()
+                except LockError:
+                    observability.log.warning("run_lock_lost", run_id=run_id)
+                    return
+                except redis.RedisError:
+                    observability.log.warning("run_lock_renew_failed", run_id=run_id)
 
         keeper = threading.Thread(target=renew, daemon=True)
         keeper.start()
@@ -79,7 +89,11 @@ class RedisLocks:
         finally:
             stop.set()
             keeper.join()
-            lock.release()
+            try:
+                lock.release()
+            except redis.RedisError as error:
+                # 已完成的阶段有检查点，重新投递时从该检查点接着推进。
+                raise RunBusyError(run_id) from error
 
 
 class MemoryLocks:
@@ -153,6 +167,8 @@ def make_intake_actor(broker: Broker, deps: StageDeps) -> dramatiq.Actor:
         observability.bind_run(intake_id=intake_id)
         try:
             intake_flow.draft(deps.settings, deps.config, intake_id, chosen)
+        except TimeLimitExceeded:
+            intake_flow.fail_drafting(deps.settings, intake_id, "整理超时，请重新整理。")
         finally:
             observability.clear_run()
 

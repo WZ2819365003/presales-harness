@@ -130,6 +130,8 @@ class ModelCall(Base):
     replayed: Mapped[bool] = mapped_column(Boolean, default=False)
     request_sha: Mapped[str | None] = mapped_column(String(64))
     cost_estimate: Mapped[float | None] = mapped_column(Float)
+    slot_sha: Mapped[dict[str, Any] | None]
+    """各槽位内容的哈希。与 context_manifests.text_sha256 对上，就知道调用看到的是哪份上下文。"""
 
 
 class Artifact(Base):
@@ -175,6 +177,76 @@ class Lesson(Base):
     hits: Mapped[int] = mapped_column(Integer, default=0)
     source_run_id: Mapped[str | None] = mapped_column(ForeignKey(_RUN_FK))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Document(Base):
+    """一轮运行的一个输入来源（文本栏或一个附件），即资料的 L0 层。"""
+
+    __tablename__ = "documents"
+    __table_args__ = (UniqueConstraint("run_id", "file"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey(_RUN_FK, ondelete="CASCADE"), index=True)
+    file: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))
+    layer: Mapped[str | None] = mapped_column(String(4))
+    """整理时给到模型的层（L0 / L1 / L2）。"""
+    blocks: Mapped[int] = mapped_column(Integer)
+    chars: Mapped[int] = mapped_column(Integer)
+
+
+class SourceBlock(Base):
+    """一段提取出的原文（L2 层），编号 S001 起，整理和溯源都靠它。"""
+
+    __tablename__ = "source_blocks"
+    __table_args__ = (UniqueConstraint("run_id", "block_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey(_RUN_FK, ondelete="CASCADE"), index=True)
+    block_id: Mapped[str] = mapped_column(String(10))
+    file: Mapped[str] = mapped_column(String(200))
+    locator: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(10))
+    text: Mapped[str] = mapped_column(Text)
+
+
+class FactRow(Base):
+    """确认时冻结的一条事实，编号 F001 起。"""
+
+    __tablename__ = "facts"
+    __table_args__ = (UniqueConstraint("run_id", "fact_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey(_RUN_FK, ondelete="CASCADE"), index=True)
+    fact_id: Mapped[str] = mapped_column(String(10))
+    kind: Mapped[str] = mapped_column(String(20))
+    text: Mapped[str] = mapped_column(Text)
+    value: Mapped[float | None] = mapped_column(Float)
+    unit: Mapped[str | None] = mapped_column(String(20))
+    quote: Mapped[str | None] = mapped_column(Text)
+    sources: Mapped[list[Any]]
+    confirmed_by_user: Mapped[bool] = mapped_column(Boolean, default=False)
+    evidence_sha256: Mapped[str] = mapped_column(String(64))
+    """整份事实集的哈希：同一轮的事实只要变了，这个值就变。"""
+
+
+class ContextManifest(Base):
+    """某一节写作时实际注入的事实清单（上下文清单）。"""
+
+    __tablename__ = "context_manifests"
+    __table_args__ = (UniqueConstraint("run_id", "section"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey(_RUN_FK, ondelete="CASCADE"), index=True)
+    section: Mapped[str] = mapped_column(String(8))
+    fact_ids: Mapped[list[Any]]
+    source_ids: Mapped[list[Any]]
+    text_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    """本节主述事实（小节事实槽）的哈希。"""
+    chars: Mapped[int] = mapped_column(Integer)
+    shared_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    """本章全部事实（交底槽）的哈希。"""
+    shared_chars: Mapped[int] = mapped_column(Integer, default=0)
 
 
 def make_engine(url: str) -> Engine:

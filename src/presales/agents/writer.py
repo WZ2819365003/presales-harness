@@ -15,6 +15,7 @@ from typing import Any
 from presales.agents import prompts
 from presales.agents.context import RunContext, SectionSpec
 from presales.domain import messages, text
+from presales.domain.evidence import chapter_text
 from presales.gates.sections import banned_phrases, check_section
 from presales.llm.models import MODELS
 from presales.scenario.retrieval import get_contract
@@ -39,7 +40,10 @@ def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
         "成稿要求": prompts.instructions(spec, ctx.config.length.lead_chars),
         "经验": ctx.lessons_text,
         "禁用词": banned_phrases(ctx.work),
-        "交底": ctx.job["brief"],
+        # 有冻结事实时，交底槽给本章全部已核验事实（每个会话只发一次），本节主述另放“小节事实”槽
+        "交底": ctx.job["brief"]
+        if ctx.evidence is None
+        else chapter_text(ctx.evidence, spec.key[0]),
         "样板": json.dumps(spec.profile, ensure_ascii=False) + "\n" + spec.card,
         "契约": block + "\n" + fill,
     }

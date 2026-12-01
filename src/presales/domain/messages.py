@@ -20,6 +20,7 @@ SLOT_ORDER = (
     "经验",
     "禁用词",
     "交底",
+    "小节事实",
     "样板",
     "契约",
     "退改",
@@ -30,6 +31,10 @@ SLOT_TITLES = {
     "成稿要求": "成稿要求",
     "禁用词": "以下词语会被口语闸阻断，一律不用",
     "交底": "客户交底（唯一事实输入）",
+    "小节事实": (
+        "本节主述的已核验事实（重点展开；其余事实见上面的客户交底，主述在别节的只作一句指回。"
+        "数字和单位保持原样，出处编号用于核对，不写进成稿）"
+    ),
     "样板": "匿名认可样板，只用于段落和图表骨架",
     "契约": "块级契约",
     "退改": "退改意见",
@@ -78,9 +83,9 @@ def compose(
             parts.append(f"{SLOT_TITLES[name]}：同本会话第一条消息，不再重复。")
             ledger[name] = 0
             continue
-        budget = context.budgets[name]
+        budget = context.budgets.get(name, context.budgets["交底"])
         is_cut = len(text) > budget
-        if is_cut and name in context.never_cut:
+        if is_cut and (name in context.never_cut or name == "小节事实"):
             raise FactInputTooLongError(
                 f"{name}长 {len(text)} 字，超出预算 {budget}，不能截断事实输入。"
             )

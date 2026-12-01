@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from presales.config import AppConfig
+from presales.domain.evidence import Evidence
 from presales.domain.section import FINANCE_KIND, SectionSpec
 from presales.runtime.sessions import ChapterSessions
 
@@ -32,6 +33,7 @@ class RunContext:
     engine: Path
     lessons_text: str = ""
     image_generator: Callable[[str], tuple[bytes, dict[str, Any]]] | None = None
+    evidence: Evidence | None = None
 
     @property
     def logs(self) -> Path:

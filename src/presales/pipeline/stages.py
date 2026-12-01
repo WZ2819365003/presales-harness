@@ -29,6 +29,7 @@ from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
 from presales.domain import pricing as pricing_rules
 from presales.domain.pricing import TokenPrice
+from presales.llm import mini_bridge
 from presales.llm.gateway import serve_gateway
 from presales.llm.local_ark import load_local_ark
 from presales.pipeline import materials
@@ -45,11 +46,12 @@ from presales.runtime.budget import (
 from presales.scenario import template
 from presales.settings import Settings
 from presales.storage import stage_store
+from presales.storage.context_store import load_evidence, sync_context
 from presales.storage.files import read_json, write_json
 from presales.storage.lessons_store import LessonsStore
 from presales.storage.object_store import open_store
 from presales.storage.run_queries import text_usage_history
-from presales.storage.run_sync import sync_run
+from presales.storage.run_sync import sync_model_calls, sync_run
 
 STAGES = ("write", "publish", "diagnose")
 BUDGET_HALTED = "budget_halted"
@@ -183,8 +185,8 @@ def _writer_pool(run: _Run, job: dict[str, Any]) -> Iterator[tuple[Any, Any]]:
         env = opencode.server_env(work, config_path, route)
         with opencode.OpencodeServer(run.deps.settings.opencode_binary, work, env) as server:
             pool = sessions.ChapterSessions(server, work, ledger, cap, config.context)
-            generator = local_ark.generate_image if local_ark else None
-            yield pool, (_metered(generator, ledger, meter) if generator else None)
+            generator = local_ark.generate_image if local_ark else mini_bridge.generate_image
+            yield pool, _metered(generator, ledger, meter)
 
 
 def _meter(run: _Run, job: dict[str, Any]) -> BudgetMeter:
@@ -221,10 +223,14 @@ def _stage_write(run: _Run) -> dict[str, Any]:
     paths = run.paths(job)
     prepared = materials.prepare(work, job, run.event, paths.engine)
     store = LessonsStore(paths.lessons, config.lessons)
+    # 事实以数据库为准；运行目录里的 facts.json 是快照，两边对不上就报错
+    with run.deps.db() as session:
+        evidence = load_evidence(session, run.run_id, run.files.run_dir / "input/facts.json")
     with _writer_pool(run, job) as (pool, generator):
         ctx = RunContext(
-            work, job, run.event, pool, config, paths.engine, image_generator=generator
-        )
+            work, job, run.event, pool, config, paths.engine,
+            image_generator=generator, evidence=evidence,
+        )  # fmt: skip
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
         work / _CHECKPOINT,
@@ -293,10 +299,11 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
     """
     pending = pending_stages(deps, run_id)
     run = _Run(run_id, RunFiles(run_dir), deps)
+    if run.files.load()["status"] in TERMINAL:
+        return None
     if not pending:
         # 全部阶段已完成但收尾被打断（如 Worker 恰好在收尾时被杀）：补做收尾
-        if run.files.load()["status"] != DELIVERED:
-            _finish(run, run_dir)
+        _finish(run, run_dir)
         return None
     stage = pending[0]
     with deps.db.begin() as session:
@@ -317,6 +324,7 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
             stage_store.end_stage(
                 session, run_id, stage, _now(), {"error": message, "budget": True}
             )
+        _sync_paused_calls(run)
         run.set_status(BUDGET_HALTED, error=message, retry_phase=stage)
         run.event("预算", f"{message}；已停在{stage}阶段。", message)
         run.event(END_LABEL, "运行因预算暂停：提高预算后 retry 会从检查点接着跑。")
@@ -326,6 +334,7 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         observability.log.error("stage_failed", error=message[:500])
         with deps.db.begin() as session:
             stage_store.end_stage(session, run_id, stage, _now(), {"error": message})
+        _sync_paused_calls(run)
         run.set_status(FAILED, error=message, retry_phase=stage)
         run.event("失败", f"{stage}阶段失败，可从检查点续跑。", message)
         run.event(END_LABEL, "运行暂停：修好原因后 retry 会从这个阶段接着跑。")
@@ -341,15 +350,38 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
     return None
 
 
+def _sync_paused_calls(run: _Run) -> None:
+    """暂停时同步本地调用账本，供 compare 比较失败轮次的费用。"""
+    job = run.files.load()
+    price = token_prices(run.deps.config).get(job["writer"])
+    try:
+        with run.deps.db.begin() as session:
+            sync_model_calls(
+                session, run.run_id, run.files.work / "logs",
+                datetime.fromisoformat(job["created"]), price,
+            )  # fmt: skip
+            sync_context(session, run.run_id, run.files.run_dir)
+    except Exception:  # noqa: BLE001 - 保留原始失败原因和本地账本，后续同步仍可补录
+        observability.log.error("paused_calls_sync_failed", run_id=run.run_id)
+
+
 def _finish(run: _Run, run_dir: Path) -> None:
     """收尾：先把运行目录同步进账本，再标记已交付。顺序不能反：
 
     状态一旦是 delivered，就不会再有阶段去补同步；所以同步成功之前状态必须还不是 delivered。
     收尾可以重复执行（同步是覆盖式的）。
     """
-    with run.deps.db.begin() as session:
-        sync_run(session, run_dir, open_store(run.deps.settings), token_prices(run.deps.config))
-    run.set_status(DELIVERED)
+    try:
+        _register_run(run.deps, run_dir)
+        run.set_status(DELIVERED, retry_phase=None, error=None)
+    except Exception as error:  # noqa: BLE001 - 失败时允许只续跑收尾
+        message = _redact(str(error) or type(error).__name__)[:6600]
+        observability.log.error("final_sync_failed", error=message[:500])
+        _sync_paused_calls(run)
+        run.set_status(FAILED, error=message, retry_phase="finish")
+        run.event("失败", "交付归档失败，可从收尾续跑。", message)
+        run.event(END_LABEL, "运行暂停：修好归档问题后可续跑。")
+        raise StageFailedError(message) from error
     run.event(END_LABEL, "运行完成，Word 已交付并已写入账本。")
 
 
@@ -425,13 +457,20 @@ def estimate_cost(
     return pricing_rules.estimate_run(length, unit, new_images, pricing.image_yuan, basis=basis)
 
 
-def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str, Any]:
+def create_run(
+    deps: StageDeps,
+    new: NewRun,
+    stamp: dict[str, Any],
+    *,
+    prepare_input: Callable[[Path], None] | None = None,
+) -> dict[str, Any]:
     """校验情景、建运行目录、写 status.json、登记进账本，状态为 queued。
 
     Args:
         deps: 外部依赖。
         new: 新运行入参。
         stamp: 可复现字段（代码版本、配置指纹）。
+        prepare_input: 附件确认时先落盘输入；同一预留编号允许恢复未完成的登记。
 
     Returns:
         运行状态（即 status.json 内容）。
@@ -440,6 +479,12 @@ def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str,
         materials.InvalidPayloadError: 情景不完整或越界。
         FileNotFoundError: 录制来源不存在。
     """
+    run_dir = deps.settings.projects_dir / new.run_id
+    files = RunFiles(run_dir)
+    if prepare_input is not None and files.path.is_file():
+        # 输入和初始状态都已落盘，上一次可能只剩账本登记未完成。
+        _register_run(deps, run_dir)
+        return files.load()
     scenario = dict(new.scenario)
     if new.replay is not None:
         scenario["figure_mode"] = "placeholder"  # 回放不花钱：配图只画占位图
@@ -462,8 +507,7 @@ def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str,
         "parent_run": new.parent_run,
         "budget_yuan": new.budget_yuan,
     }
-    run_dir = deps.settings.projects_dir / new.run_id
-    run_dir.mkdir(parents=True, mode=0o700)
+    run_dir.mkdir(parents=True, mode=0o700, exist_ok=prepare_input is not None)
     if new.replay is not None:
         source = new.replay.path
         rows = replay.load(source) if source.is_file() else replay.from_run_traces(source)
@@ -477,10 +521,16 @@ def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str,
         guess = estimate_cost(deps, writer, job["length"], job["figure_mode"])
     job["estimate"] = {"yuan": guess.total_yuan, "text": guess.text_yuan,
                        "images": guess.image_yuan, "basis": guess.basis}  # fmt: skip
-    write_json(run_dir / "status.json", {k: v for k, v in job.items() if v is not None})
+    if prepare_input is not None:
+        prepare_input(run_dir)
+    write_json(files.path, {k: v for k, v in job.items() if v is not None})
+    _register_run(deps, run_dir)
+    return files.load()
+
+
+def _register_run(deps: StageDeps, run_dir: Path) -> None:
     with deps.db.begin() as session:
         sync_run(session, run_dir, open_store(deps.settings), token_prices(deps.config))
-    return RunFiles(run_dir).load()
 
 
 def requeue_failed(

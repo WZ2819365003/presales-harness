@@ -120,6 +120,8 @@ def watch(api_url: str, run_id: str) -> str:
             if not line.startswith("data: "):
                 continue
             entry = json.loads(line[6:])
+            if "label" not in entry:
+                continue  # SSE 的 complete 控制事件
             print(f"[{entry['label']}] {entry['message']}", flush=True)
             if entry["label"] == _END:
                 final = entry["message"]

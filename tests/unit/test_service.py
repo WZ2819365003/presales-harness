@@ -1,14 +1,18 @@
 """API + Worker：真实 FastAPI 与 Dramatiq Worker 线程；中间人、事件总线用内存版，阶段函数用替身。"""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from dramatiq import Worker
 from dramatiq.brokers.stub import StubBroker
+from dramatiq.middleware import TimeLimitExceeded
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 from tests.support.runs import make_deps, scenario
 
-from presales.pipeline import stages
+from presales.llm.mini_bridge import MiniBridgeError
+from presales.pipeline import intake_flow, stages
 from presales.service.api import Services, create_app
 from presales.service.bus import MemoryBus
 from presales.service.worker import MemoryLocks, RunBusyError, make_actor
@@ -47,7 +51,7 @@ def _events(client, run_id):
     with client.stream("GET", f"/api/runs/{run_id}/events") as response:
         assert response.headers["content-type"].startswith("text/event-stream")
         lines = [line for line in response.iter_lines() if line.startswith("data: ")]
-    return [json.loads(line[6:]) for line in lines]
+    return [entry for line in lines if "label" in (entry := json.loads(line[6:]))]
 
 
 def test_submit_runs_through_worker_and_streams_progress(service):
@@ -77,7 +81,7 @@ def test_submit_runs_through_worker_and_streams_progress(service):
 def _events_after(client, run_id, seq):
     with client.stream("GET", f"/api/runs/{run_id}/events?after={seq}") as response:
         lines = [line for line in response.iter_lines() if line.startswith("data: ")]
-    return [json.loads(line[6:]) for line in lines]
+    return [entry for line in lines if "label" in (entry := json.loads(line[6:]))]
 
 
 def test_bad_requests_are_rejected(service):
@@ -97,6 +101,21 @@ def test_retry_only_for_failed_runs(service):
     broker.join("runs")
     worker.join()
     assert client.post(f"/api/runs/{run_id}/retry").status_code == 409
+
+
+def test_stream_completes_after_all_attempt_events(service, tmp_path):
+    client, broker, worker, _ = service
+    run_id = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
+    broker.join("runs")
+    worker.join()
+    files = stages.RunFiles(tmp_path / "projects" / run_id)
+    files.append_event("续跑", "第二次排队")
+    files.append_event(stages.END_LABEL, "第二次写作完成")
+    with client.stream("GET", f"/api/runs/{run_id}/events") as response:
+        lines = list(response.iter_lines())
+    first_end = next(i for i, line in enumerate(lines) if "运行完成，Word" in line)
+    second_end = next(i for i, line in enumerate(lines) if "第二次写作完成" in line)
+    assert first_end < second_end < lines.index("event: complete")
 
 
 def test_second_holder_of_a_run_lock_is_told_busy(service):
@@ -197,6 +216,86 @@ def test_intake_upload_draft_edit_confirm_becomes_a_run(tmp_path, monkeypatch):
         assert (attached / "intake.json").is_file()
         again = client.post(f"/api/intakes/{intake['id']}/draft", json={"simulated_reply": fixed})
         assert again.status_code == 409, "已确认的整理单不能再整理"
+    finally:
+        worker.stop()
+        broker.close()
+
+
+def test_confirm_reuses_run_id_and_queues_only_after_attachments(tmp_path, monkeypatch):
+    from tests.support.intake_reply import reply
+    from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
+
+    from presales.intake.models import Block
+
+    deps = make_deps(tmp_path)
+    deps.settings.intakes_dir = tmp_path / "intakes"
+    attachments = [("交底.docx", docx_bytes()), ("汇报.pptx", pptx_bytes()),
+                   ("参数.xlsx", xlsx_bytes())]  # fmt: skip
+    state = intake_flow.create(
+        deps.settings, deps.config, "虚构场景，工期待尽调核定。", attachments
+    )
+    intake_id = state["id"]
+    answer = reply([Block.model_validate(b) for b in state["blocks"]], correct=True)
+    intake_flow.draft(
+        deps.settings, deps.config, intake_id, intake_flow.IntakeModel(simulated_reply=answer)
+    )
+    enqueued = []
+    attempted = []
+
+    def enqueue(run_id):
+        target = deps.settings.projects_dir / run_id / "input"
+        assert (target / "intake.json").is_file()
+        assert (target / "attachments/汇报.pptx").is_file()
+        attempted.append(run_id)
+        if len(attempted) == 1:
+            raise RedisConnectionError("offline failure")
+        enqueued.append(run_id)
+
+    def copy_failure(*args, **kwargs):
+        raise OSError("offline failure")
+
+    url = f"/api/intakes/{intake_id}/confirm"
+    with TestClient(create_app(Services(deps, MemoryBus(), enqueue))) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(intake_flow.shutil, "copytree", copy_failure)
+            assert client.post(url, json={}).status_code == 503
+        pending = intake_flow.load(deps.settings, intake_id)["pending_run"]
+        assert not attempted
+        assert not (deps.settings.projects_dir / pending / "status.json").exists()
+        assert client.post(url, json={}).status_code == 503
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(lambda _: client.post(url, json={}), range(2))
+        assert first.status_code == second.status_code == 202
+        assert first.json()["id"] == second.json()["id"] == pending
+        assert client.get(f"/api/intakes/{intake_id}").json()["status"] == "confirmed"
+    assert attempted == [pending, pending]
+    assert enqueued == [pending]
+
+
+@pytest.mark.parametrize(
+    "error_type, message", [(MiniBridgeError, "Mini"), (TimeLimitExceeded, "超时")]
+)
+def test_worker_failure_marks_intake_failed_and_allows_restart(
+    tmp_path, monkeypatch, error_type, message
+):
+    client, broker, worker, _ = _intake_service(tmp_path, monkeypatch)
+    calls = []
+
+    def unavailable(*args):
+        calls.append(1)
+        raise error_type("Mini 未配置模型（离线测试）")
+
+    monkeypatch.setattr(intake_flow, "_asker", unavailable)
+    try:
+        intake = client.post("/api/intakes", data={"text": "虚构测试交底"}).json()
+        url = f"/api/intakes/{intake['id']}"
+        for _ in range(2):
+            assert client.post(f"{url}/draft", json={}).status_code == 202
+            broker.join("intakes")
+            worker.join()
+            state = client.get(url).json()
+            assert state["status"] == "failed" and message in state["error"]
+        assert len(calls) == 2
     finally:
         worker.stop()
         broker.close()

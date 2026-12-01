@@ -7,18 +7,20 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from presales.domain.text import FIGURE_MARK
 from presales.figures import images
+from presales.llm.mini_bridge import ImageConnectionError
 from presales.storage.files import write_json
 
 IMAGE_STYLE = "横向企业售前技术示意图，白底，蓝色为主、橙色只作强调，扁平矢量信息图风格，留白充足。"
 IMAGE_TAIL = "图中只用正确的简体中文短标签，不写数字、日期、金额和品牌，不画人物照片，文字不变形。"
 INLINE_STYLE = "范式二 流程与关系图"
-_RETRIES = 2
+_RETRY_DELAYS = (2, 6)
 _WORKERS = 4
 _CAPTION_CHARS = 64
 
@@ -30,6 +32,8 @@ class FigurePlacementError(RuntimeError):
 
 
 def _how(data: dict[str, Any]) -> str:
+    if data.get("reused_from_run"):
+        return "复用本轮已生成的图，未重新调用模型"
     if data.get("placeholder"):
         return "生成本地占位图，未调用豆包"
     if data.get("reused_from_cache"):
@@ -46,21 +50,30 @@ def render_technical(
     generator: images.ImageGenerator | None = None,
 ) -> dict[str, Any]:
     """技术图位：代码直接生图（或复用缓存、或占位），不让主代理跑一轮模型只为调用工具。"""
-    data = images.render(work, slot, cache, generator=generator)
+    data = _render_with_retry(work, slot, event, cache, generator)
     event("生图", f"{slot} {_how(data)}")
     return data
 
 
 def _render_with_retry(
-    work: Path, slot: str, cache: images.CacheLike, generator: images.ImageGenerator | None
+    work: Path,
+    slot: str,
+    event: EventFn,
+    cache: images.CacheLike,
+    generator: images.ImageGenerator | None,
 ) -> dict[str, Any]:
-    for attempt in range(1, _RETRIES + 1):
+    for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
             return images.render(work, slot, cache, generator=generator)
-        except (images.FigureError, OSError, RuntimeError, ValueError) as error:
-            if attempt == _RETRIES:
+        except (ImageConnectionError, ConnectionError, TimeoutError) as error:
+            if attempt == len(_RETRY_DELAYS):
                 raise FigurePlacementError(f"插图 {slot} 生成失败：{error}") from error
-    raise FigurePlacementError(f"插图 {slot} 生成失败")  # pragma: no cover
+            delay = _RETRY_DELAYS[attempt]
+            event("生图重试", f"图位 {slot} 连接失败，{delay} 秒后自动重试。")
+            time.sleep(delay)
+        except (images.FigureError, RuntimeError, ValueError) as error:
+            raise FigurePlacementError(f"插图 {slot} 生成失败：{error}") from error
+    raise AssertionError("生图重试循环未返回")  # pragma: no cover
 
 
 def render_marked(
@@ -93,16 +106,13 @@ def render_marked(
     results: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=_WORKERS) as pool:
         futures = {
-            slot: pool.submit(_render_with_retry, work, slot, cache, generator)
+            slot: pool.submit(_render_with_retry, work, slot, event, cache, generator)
             for _, slot, _, _ in marks
         }
         for slot, future in futures.items():
             data = future.result()
             results[slot] = data
-            how = (
-                "复用缓存" if data.get("reused_from_cache") else f"由 {data.get('model', '')} 生成"
-            )
-            event("生图", f"插图 {slot}「{data['caption']}」{how}")
+            event("生图", f"插图 {slot}「{data['caption']}」{_how(data)}")
     placed = {}
     for key, slot, caption, scene in marks:
         data = results[slot]

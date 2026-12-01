@@ -12,6 +12,7 @@
 | db upgrade / db import | 建表或升级账本数据库 / 导入运行目录 | 不花 |
 | compare | 对比多轮运行的得分、篇幅、图表数、调用量 | 不花 |
 | store setup / fetch | 写对象存储保留期规则 / 按编号取齐全部产物 | 不花 |
+| context | 查看一轮每节拿到的事实、没用上的事实和原文 | 不花 |
 | serve / worker | 启动队列版 API / 后台 Worker（需要 Redis、PostgreSQL） | 不花 |
 | run | 经队列跑一轮；--replay 用录制回放 | 回放不花，真实运行花 |
 | intake preview | 本地预览附件提取与分层 | 不花 |
@@ -89,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         "replay": commands.replay_run,
     }
     try:
-        if args.command in ("db", "compare", "store", "fetch"):
+        if args.command in ("db", "compare", "store", "fetch", "context"):
             return ledger.run(args, settings, config)
         if args.command in ("serve", "worker", "run", "intake"):
             return queue.dispatch(args, settings, config)

@@ -13,6 +13,7 @@ runs/<运行编号>/input/，和这轮运行绑在一起，可追溯。
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 from collections.abc import Callable, Iterator
@@ -22,14 +23,24 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from presales import observability
 from presales.config import AppConfig
-from presales.domain.run_id import is_intake_id, new_intake_id
+from presales.domain.run_id import is_intake_id, new_intake_id, new_run_id
 from presales.intake import extract
 from presales.intake.layers import Role, clean_role, group_sources
 from presales.intake.models import Block, Draft
-from presales.intake.normalize import INTAKE_SYSTEM, IntakeError, normalize, to_scenario, verify
+from presales.intake.normalize import (
+    INTAKE_SYSTEM,
+    IntakeError,
+    build_evidence,
+    normalize,
+    to_scenario,
+    verify,
+)
 from presales.llm.gateway import serve_gateway
 from presales.llm.local_ark import load_local_ark
+from presales.llm.mini_bridge import MiniBridgeError
+from presales.llm.public_references import financial_references
 from presales.runtime import opencode, replay, sessions
 from presales.settings import Settings
 from presales.storage.files import read_json, write_json
@@ -87,11 +98,27 @@ def _save(settings: Settings, state: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
+@contextmanager
+def _lock(settings: Settings, intake_id: str) -> Iterator[None]:
+    with (intake_dir(settings, intake_id) / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def _safe_name(name: str) -> str:
     base = Path(name).name.strip() or "附件"
     if base.startswith(".") or len(base) > _SAFE_NAME_CHARS:
         raise extract.ExtractError(f"附件名不合法：{name[:40]}")
     return base
+
+
+def _archive_markdown(folder: Path, blocks: list[Block]) -> None:
+    """保存按位置编号的原文，各行保持原样以便回溯。"""
+    lines = ["# 原文归档"]
+    for block in blocks:
+        lines.append(f"\n## {block.id} · {block.file} · {block.locator}\n")
+        lines.extend(f"> {line}" for line in block.text.splitlines())
+    (folder / "原文.md").write_text("\n".join(lines) + "\n")
 
 
 def create(
@@ -120,7 +147,8 @@ def create(
     for name, data in files:
         (folder / "attachments" / name).write_bytes(data)
     if text.strip():
-        (folder / "attachments" / "文本栏.txt").write_text(text)
+        (folder / "文本栏.md").write_text(text)
+    _archive_markdown(folder, blocks)
     state = {
         "id": intake_id,
         "created": _now().isoformat(timespec="seconds"),
@@ -134,25 +162,38 @@ def create(
 
 def set_roles(settings: Settings, intake_id: str, roles: dict[str, str]) -> dict[str, Any]:
     """用户改资料角色（整理前改才影响整理时给模型哪一层）。"""
-    state = load(settings, intake_id)
-    known = state["roles"]
-    for file, role in roles.items():
-        if file in known:
-            known[file] = clean_role(role)
-    return _save(settings, state)
+    with _lock(settings, intake_id):
+        state = load(settings, intake_id)
+        if state["status"] in (DRAFTING, CONFIRMED) or state.get("pending_run"):
+            raise IntakeStateError("资料角色须在开始整理前修改。")
+        known = state["roles"]
+        for file, role in roles.items():
+            if file in known:
+                known[file] = clean_role(role)
+        return _save(settings, state)
 
 
-def begin_drafting(settings: Settings, intake_id: str) -> dict[str, Any]:
+def begin_drafting(
+    settings: Settings, intake_id: str, enqueue: Callable[[], None]
+) -> dict[str, Any]:
     """标记为整理中（排队前调用）。
 
     Raises:
-        IntakeStateError: 已确认的整理单不能重新整理。
+        IntakeStateError: 已开始整理或确认的整理单不能重复入队。
     """
-    state = load(settings, intake_id)
-    if state["status"] == CONFIRMED:
-        raise IntakeStateError("已确认的整理单不能重新整理。")
-    state.update(status=DRAFTING, error=None)
-    return _save(settings, state)
+    with _lock(settings, intake_id):
+        state = load(settings, intake_id)
+        if state["status"] in (CONFIRMED, DRAFTING) or state.get("pending_run"):
+            raise IntakeStateError("正在整理或已进入确认的整理单不能重新整理。")
+        state.update(status=DRAFTING, error=None)
+        _save(settings, state)
+        try:
+            enqueue()
+        except Exception:  # noqa: BLE001 - 队列提交失败时恢复操作入口
+            state.update(status=FAILED, error="整理任务未成功入队，请重试。")
+            _save(settings, state)
+            raise
+        return state
 
 
 @contextmanager
@@ -184,25 +225,61 @@ def draft(
     settings: Settings, config: AppConfig, intake_id: str, model: IntakeModel
 ) -> dict[str, Any]:
     """② 整理：按层编译原文 → 模型整理 → 代码核对。失败时状态记为 failed。"""
-    state = load(settings, intake_id)
-    work = settings.intakes_dir / intake_id / "work"
-    (work / "logs").mkdir(parents=True, exist_ok=True)
-    blocks = [Block.model_validate(b) for b in state["blocks"]]
-    roles: dict[str, Role] = {f: clean_role(r) for f, r in state["roles"].items()}
+    with _lock(settings, intake_id):
+        state = load(settings, intake_id)
+        if state["status"] not in (DRAFTING, EXTRACTED):
+            return state
+        return _draft(settings, config, state, model)
+
+
+def fail_drafting(settings: Settings, intake_id: str, message: str) -> None:
+    """把被 Worker 中断的整理恢复为可重试状态。"""
+    with _lock(settings, intake_id):
+        state = load(settings, intake_id)
+        if state["status"] == DRAFTING:
+            state.update(status=FAILED, error=message)
+            _save(settings, state)
+
+
+def _draft(
+    settings: Settings, config: AppConfig, state: dict[str, Any], model: IntakeModel
+) -> dict[str, Any]:
     try:
+        work = settings.intakes_dir / state["id"] / "work"
+        (work / "logs").mkdir(parents=True, exist_ok=True)
+        blocks = [Block.model_validate(b) for b in state["blocks"]]
+        roles: dict[str, Role] = {f: clean_role(r) for f, r in state["roles"].items()}
         with _asker(settings, config, work, model) as ask:
             result, compiled = normalize(blocks, ask, config.intake.max_context_chars, roles)
-    except (IntakeError, opencode.OpencodeStartError, sessions.AgentCallError) as error:
-        state.update(status=FAILED, error=str(error)[:2000])
+        missing = {k for k, p in result.financial.items() if p.status == "待确认"}
+        references = []
+        if missing and model.cassette is None and model.simulated_reply is None:
+            references = financial_references(missing)
+        state.update(
+            status=DRAFTED,
+            error=None,
+            draft=result.model_dump(),
+            context={"layers": compiled.manifest, "chars": compiled.chars},
+            simulated=model.simulated_reply is not None,
+            financial_references=references,
+        )
         return _save(settings, state)
-    state.update(
-        status=DRAFTED,
-        error=None,
-        draft=result.model_dump(),
-        context={"layers": compiled.manifest, "chars": compiled.chars},
-        simulated=model.simulated_reply is not None,
-    )
-    return _save(settings, state)
+    except Exception as error:  # noqa: BLE001 - 后台异常也必须恢复整理入口
+        observability.log.warning("intake_draft_failed", error_type=type(error).__name__)
+        expected = (
+            IntakeError,
+            opencode.OpencodeStartError,
+            sessions.AgentCallError,
+            MiniBridgeError,
+        )
+        message = (
+            str(error) if isinstance(error, expected) else f"整理失败（{type(error).__name__}）"
+        )
+        ark = load_local_ark()
+        if ark and ark.key:
+            message = message.replace(ark.key, "[密钥已隐藏]")
+        state.update(status=FAILED, error=message[:2000])
+        return _save(settings, state)
 
 
 def update_draft(settings: Settings, intake_id: str, edited: Draft) -> dict[str, Any]:
@@ -211,36 +288,58 @@ def update_draft(settings: Settings, intake_id: str, edited: Draft) -> dict[str,
     Raises:
         IntakeStateError: 还没整理出草稿，或已确认。
     """
-    state = load(settings, intake_id)
-    if state["status"] not in (DRAFTED,):
-        raise IntakeStateError("先整理出草稿才能修改。")
-    blocks = [Block.model_validate(b) for b in state["blocks"]]
-    state["draft"] = verify(edited, blocks).model_dump()
-    return _save(settings, state)
+    with _lock(settings, intake_id):
+        state = load(settings, intake_id)
+        pending = state.get("pending_run")
+        prepared = pending and (settings.projects_dir / pending / "status.json").is_file()
+        if state["status"] != DRAFTED or prepared:
+            raise IntakeStateError("先整理出草稿，并在确认执行前修改。")
+        blocks = [Block.model_validate(b) for b in state["blocks"]]
+        state["draft"] = verify(edited, blocks).model_dump()
+        return _save(settings, state)
 
 
-def scenario_of(settings: Settings, intake_id: str) -> dict[str, Any]:
-    """确认前预览：草稿转成情景。
+def confirm(
+    settings: Settings,
+    intake_id: str,
+    prepare: Callable[[dict[str, Any], str, Callable[[Path], None]], None],
+    enqueue: Callable[[str], None],
+) -> str:
+    """每份整理单预留一个运行编号，输入落盘并登记后才入队。"""
+    with _lock(settings, intake_id):
+        state = load(settings, intake_id)
+        if state["status"] == CONFIRMED:
+            return state["run_id"]
+        if state["status"] != DRAFTED:
+            raise IntakeStateError("先整理出草稿，并处理完待确认的条目。")
+        draft = Draft.model_validate(state["draft"])
+        scenario = to_scenario(draft)
+        run_id = state.get("pending_run") or new_run_id(_now(), os.urandom(10))
+        if not state.get("run_prepared"):
+            state["pending_run"] = run_id
+            _save(settings, state)
+            confirmed = {k: v for k, v in state.items() if k not in ("pending_run", "run_prepared")}
+            confirmed.update(status=CONFIRMED, run_id=run_id)
 
-    Raises:
-        IntakeStateError: 还没有草稿。
-        IntakeError: 还有待确认的条目。
-    """
-    state = load(settings, intake_id)
-    if state["status"] != DRAFTED:
-        raise IntakeStateError("先整理出草稿，并处理完待确认的条目。")
-    return to_scenario(Draft.model_validate(state["draft"]))
+            def attach(run_dir: Path) -> None:
+                source = settings.intakes_dir / intake_id
+                target = run_dir / "input"
+                shutil.copytree(source / "attachments", target / "attachments", dirs_exist_ok=True)
+                if (source / "文本栏.md").is_file():
+                    shutil.copy2(source / "文本栏.md", target / "文本栏.md")
+                _archive_markdown(target, [Block.model_validate(b) for b in state["blocks"]])
+                write_json(target / "intake.json", confirmed)
+                write_json(target / "facts.json", build_evidence(draft).model_dump(mode="json"))
 
-
-def attach_to_run(settings: Settings, intake_id: str, run_dir: Path, run_id: str) -> None:
-    """确认后：原件和整理单拷进运行目录 input/，整理单记下它变成了哪轮运行。"""
-    source = settings.intakes_dir / intake_id
-    target = run_dir / "input"
-    shutil.copytree(source / "attachments", target / "attachments", dirs_exist_ok=True)
-    state = load(settings, intake_id)
-    state.update(status=CONFIRMED, run_id=run_id)
-    _save(settings, state)
-    write_json(target / "intake.json", state)
+            prepare(scenario, run_id, attach)
+            state["run_prepared"] = True
+            _save(settings, state)
+        enqueue(run_id)
+        state.pop("pending_run", None)
+        state.pop("run_prepared", None)
+        state.update(status=CONFIRMED, run_id=run_id)
+        _save(settings, state)
+        return run_id
 
 
 def recent(settings: Settings, limit: int = 30) -> list[dict[str, Any]]:

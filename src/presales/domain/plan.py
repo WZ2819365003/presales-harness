@@ -264,10 +264,16 @@ def is_allocation_only(errors: Sequence[str]) -> bool:
     return all(e.startswith("各叙述节单元合计") for e in errors)
 
 
-def division(plan: Plan, key: str, headings: Mapping[str, str]) -> str:
+def division(
+    plan: Plan, key: str, headings: Mapping[str, str], *, explicit_refs: bool = False
+) -> str:
     """一个小节在写作消息里看到的全文分工。"""
     own = [p for p in plan["要点"] if p["主述"] == key]
-    others = [p for p in plan["要点"] if p["主述"] != key]
+    others = [
+        p
+        for p in plan["要点"]
+        if p["主述"] != key and (not explicit_refs or key in p.get("指回", ()))
+    ]
     row = plan["各节"][key]
     lines = ["本节主述（须完整展开）：", *(f"- {p['id']} {p['内容']}" for p in own)]
     lines += ["本节须展开到可执行程度：", *(f"- {x}" for x in row["须展开"])]

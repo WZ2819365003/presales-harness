@@ -87,3 +87,23 @@ def test_crash_in_second_wave_resumes_from_wave_checkpoint(tmp_path, monkeypatch
     assert written and all(k.endswith("2") for k in written), "续跑只写第二批"
     resumed = json.loads((run_dir / "workspace/logs/checkpoint-write.json").read_text())
     assert resumed["sections"] == whole["sections"], "续写结果与一口气写完逐字相同"
+
+
+def test_images_failure_after_writing_reuses_final_drafts(tmp_path, monkeypatch):
+    from presales.agents import writer
+    from presales.figures import placement
+
+    deps, run_id, run_dir = _replayed_run(tmp_path, "image-fail")
+
+    def unavailable(*args, **kwargs):
+        raise placement.FigurePlacementError("模拟插图失败")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(placement, "render_marked", unavailable)
+        with pytest.raises(stages.StageFailedError, match="模拟插图失败"):
+            stages.run_next_stage(deps, run_id, run_dir)
+    saved = json.loads((run_dir / "workspace/logs/checkpoint-waves.json").read_text())
+    assert saved["complete"] and len(saved["bodies"]) == 8
+    monkeypatch.setattr(writer, "write_section", lambda *a, **kw: pytest.fail("正文不应重写"))
+    stages.requeue_failed(deps, run_id, run_dir)
+    assert stages.run_next_stage(deps, run_id, run_dir) == "publish"

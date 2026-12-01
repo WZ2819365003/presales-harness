@@ -15,6 +15,7 @@ from presales.agents.prompts import WRITER_SYSTEM
 from presales.config import AppConfig
 from presales.domain import length as length_rules
 from presales.domain import plan as plan_rules
+from presales.domain.evidence import SectionEvidence, compile_sections
 from presales.domain.scenario import FINANCIAL_FIELDS
 from presales.figures import images, placement
 from presales.finance import report
@@ -257,6 +258,7 @@ def write_waves(
     )
     resume = _resume_waves(ctx)
     value = resume["plan"] if resume else planner.make_plan(ctx, sections, budget)
+    evidence = _section_evidence(ctx, value, headings, resume)
     need = _figure_need(ctx, floor, value, budget)
     waves: dict[int, list[str]] = {}
     for key in materials:
@@ -273,7 +275,10 @@ def write_waves(
                 spec = _section_spec(key, materials[key], value, budget, need.get(key, 0))
                 done = [bodies[k] for k in sorted(bodies) if k[0] == key[0]]
                 others = [cards[k] for k in sorted(cards) if k[0] != key[0]]
+                # 全部事实都看得到之后，分工也给完整版：每个要点由哪节主述、哪些节指回
                 extra = {"分工": plan_rules.division(value, key, headings)}
+                if key in evidence:
+                    extra["小节事实"] = evidence[key].text
                 if others:
                     extra["定稿摘要"] = plan_rules.board_text(others)
                 jobs[key] = pool.submit(writer.write_section, ctx, spec, done, extra)
@@ -283,9 +288,31 @@ def write_waves(
             planner.save_cards(ctx.work, cards)
             ctx.event("状态板", f"第 {order} 批 {len(jobs)} 节定稿，摘要卡已更新")
             finished_waves.append(order)
-            if order != max(waves):
-                _save_waves(ctx, value, (bodies, cards), finished_waves)
+            _save_waves(ctx, value, (bodies, cards), finished_waves, complete=order == max(waves))
     return bodies
+
+
+def _section_evidence(
+    ctx: RunContext, plan: plan_rules.Plan, headings: Mapping[str, str], resume: dict | None
+) -> dict[str, SectionEvidence]:
+    if ctx.evidence is None:
+        return {}
+    topics = {
+        key: heading
+        + "。"
+        + "。".join(point["内容"] for point in plan["要点"] if point["主述"] == key)
+        + "。"
+        + "。".join(plan["各节"][key]["须展开"])
+        for key, heading in headings.items()
+    }
+    records = compile_sections(ctx.evidence, topics)
+    contents = {key: record.model_dump() for key, record in records.items()}
+    path = ctx.logs / "section-context.json"
+    if resume and path.is_file() and read_json(path) != contents:
+        raise RuntimeError("小节事实清单与续跑检查点不一致。")
+    write_json(path, contents)
+    ctx.event("上下文", f"{len(ctx.evidence.facts)} 条事实按证据编号分发到 {len(records)} 节。")
+    return records
 
 
 WAVE_CHECKPOINT = "logs/checkpoint-waves.json"
@@ -296,8 +323,10 @@ def _save_waves(
     value: Mapping[str, Any],
     written: tuple[dict[str, str], dict[str, dict[str, Any]]],
     done: list[int],
+    *,
+    complete: bool = False,
 ) -> None:
-    """写作阶段内唯一的检查点：一批写完（最后一批除外）后保存，零额外调用。
+    """每批定稿后保存。最后一批完成后，续跑可直接复用正文与插图提示词。
 
     存的是续写下一批所需的全部状态：规划、已定稿正文与摘要卡、会话编号、已发过的一次性槽位、
     注入的经验原文，以及每个会话此刻的消息条数（续跑时用来判断会话是否干净）。
@@ -313,11 +342,13 @@ def _save_waves(
             "waves_done": done,
             "sessions": dict(pool.sessions),
             "sent": {k: sorted(v) for k, v in pool.sent.items()},
-            "messages": pool.message_counts(),
+            "messages": {} if complete else pool.message_counts(),
+            "complete": complete,
             "lessons_text": ctx.lessons_text,
         },
     )
-    ctx.event("检查点", f"已完成第 {', '.join(map(str, done))} 批，续跑可从下一批接着写")
+    next_step = "续跑直接继续配图" if complete else "续跑可从下一批接着写"
+    ctx.event("检查点", f"已完成第 {', '.join(map(str, done))} 批，{next_step}")
 
 
 def _resume_waves(ctx: RunContext) -> dict[str, Any] | None:
@@ -332,7 +363,7 @@ def _resume_waves(ctx: RunContext) -> dict[str, Any] | None:
     pool = ctx.sessions
     pool.sessions = dict(saved["sessions"])
     pool.sent = {k: set(v) for k, v in saved["sent"].items()}
-    if pool.message_counts() != saved["messages"]:
+    if not saved.get("complete") and pool.message_counts() != saved["messages"]:
         pool.sessions, pool.sent = {}, {}
         path.unlink()
         ctx.event("检查点", "会话里有检查点之后的半截对话，丢弃检查点，写作阶段整段重写")
