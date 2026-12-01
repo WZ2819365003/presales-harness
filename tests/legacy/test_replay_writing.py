@@ -19,7 +19,7 @@ from materials import replay, workflow
 
 CASSETTE = Path("tests/cassettes/biopharma-20k.jsonl")
 GOLDEN = Path("tests/cassettes/biopharma-20k.golden.json")
-SCENARIO = Path("materials/examples/biopharma.json")
+SCENARIO = Path("config/scenarios/biopharma.json")
 
 pytestmark = pytest.mark.replay
 

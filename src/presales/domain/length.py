@@ -14,7 +14,7 @@ from typing import Any
 from presales.config import FigureConfig, LengthConfig
 
 Ruler = Mapping[str, Any]
-"""篇幅标尺：materials/assets/篇幅标尺.json 的内容。"""
+"""篇幅标尺：config/篇幅标尺.json 的内容。"""
 
 _SAMPLE_SIZE = re.compile(r"\*\*体量\*\*：(\d+)字")
 _FULL_REPORT_CHARS = 7000

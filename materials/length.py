@@ -17,7 +17,7 @@ TOLERANCE = _LEN.tolerance
 LEAD = _LEN.lead_chars
 FIXED_FIGURES = _FIG.fixed
 FIGURE_FLOOR_FACTOR = _FIG.floor_factor
-RULER = Path(__file__).resolve().parent / "assets/篇幅标尺.json"
+RULER = Path(__file__).resolve().parents[1] / "config/篇幅标尺.json"
 
 
 def ruler() -> dict:

@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = parse_qs(urlsplit(self.path).query).get("name", ["cold-chain"])[0]
                 if name not in ("cold-chain", "biopharma"):
                     raise FileNotFoundError(name)
-                self.json(json.loads((Path(__file__).parent / f"materials/examples/{name}.json").read_text()))
+                self.json(json.loads((Path(__file__).parent / f"config/scenarios/{name}.json").read_text()))
             elif path == "/api/providers":
                 self.json({k:{"label":m[0], "ready":bool(os.environ.get(m[3]))} for k,m in runtime.MODELS.items()})
             elif path == "/api/projects":
