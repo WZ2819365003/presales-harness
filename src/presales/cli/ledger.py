@@ -75,6 +75,8 @@ def import_runs(args: argparse.Namespace, settings: Settings, config: AppConfig)
                 results = sync_all(session, settings.projects_dir, store, token_prices(config))
     finally:
         engine.dispose()
+    if not results:
+        print(f"{settings.projects_dir} 下还没有运行目录，先经队列跑一轮（presales run --replay）")
     for result in results:
         detail = "，".join(f"{k} {v}" for k, v in result.counts.items())
         verb = "导入" if result.created else "刷新"

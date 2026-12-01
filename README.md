@@ -6,10 +6,26 @@
 
 规范见 `docs/开发规范.md`，技术选型记录见 `docs/决策/`。
 
-第一次准备：
+先装好：uv、Docker、Node 24。LibreOffice 只在上传旧格式（.doc/.ppt/.xls）附件时需要；OpenCode 只在真实运行时需要（见下文）。
+
+`vendor/harness` 是 Harness 快照（阶段闸门、出 Word 的脚本，以及 `assets/` 下的案例和写法知识库），作为代码的一部分随仓库提交，不需要另外获取。
+
+第一次准备（在仓库根目录执行）：
 
 ```bash
 uv sync
+```
+
+```bash
+npm --prefix vendor/harness ci
+```
+
+```bash
+npm --prefix frontend ci
+```
+
+```bash
+npm --prefix frontend run build
 ```
 
 ```bash
@@ -21,6 +37,10 @@ docker compose up -d
 ```
 
 ```bash
+uv run presales db upgrade
+```
+
+```bash
 uv run pre-commit install
 ```
 
@@ -28,15 +48,28 @@ uv run pre-commit install
 uv run presales doctor
 ```
 
-`doctor` 逐项检查 Python 3.12、PostgreSQL、Redis、对象存储（SeaweedFS）、Harness 快照、OpenCode、Node 与 LibreOffice。中间件只绑定本机 127.0.0.1，数据存在 Docker 数据卷里。
+`doctor` 逐项检查 Python 3.12、PostgreSQL、Redis、对象存储（SeaweedFS）、Harness 快照（知识库逐文件与导出戳记核对）、Harness 的 Node 依赖、OpenCode、Node 与 LibreOffice。中间件只绑定本机 127.0.0.1，数据存在 Docker 数据卷里。
 
-改完代码、合并之前：
+两个容易踩的坑：
+
+- `docker compose up -d` 要在主检出目录里执行。在另一个检出或 git worktree 里执行，会把容器重建成挂那个目录的配置文件；那个目录删掉后容器重启就会出错。数据在 Docker 数据卷里，不受影响，回主目录再执行一次即可。
+- 在 git worktree 里 `pre-commit install` 写的是共享的 `.git/hooks`，所有检出都会生效。
+
+**OpenCode**（真实运行时写作代理的运行环境）：本项目验收用的是 `opencode v2.4.3`（macOS arm64，SHA-256 `2e6df47d81d3e578…`），npm 上没有这个版本。从已有环境把它拷到 `.runtime/bin/opencode`，或在 `.env` 里用 `PRESALES_OPENCODE_BINARY` 指向它；`doctor` 会核对版本和哈希。回放、测试、前端都不需要它，缺了只影响真实运行。
+
+### 最小冒烟（不花钱，不需要 OpenCode 和 API Key）
 
 ```bash
 scripts/check.sh
 ```
 
-它依次运行 Ruff、Pyright、分层依赖检查和全部测试。
+依次运行 Ruff、Pyright、分层依赖检查、全部测试和前端检查，任何一步失败即停。
+
+```bash
+uv run presales replay tests/cassettes/biopharma-20k.jsonl config/scenarios/biopharma.json --nearest --publish
+```
+
+用录制的模型回复离线跑完“规划 → 写作 → 插图（占位图）→ 装配 → 出 Word”，最后一行打印 Word 的路径。
 
 零成本回放：真实运行时，写作和规划调用会自动录进本轮的 `logs/cassette.jsonl`，之后可以不花钱重跑“规划 + 写作”。
 

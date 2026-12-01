@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -92,34 +94,73 @@ def check_object_store(settings: Settings) -> CheckResult:
     return CheckResult(name="对象存储", is_ok=is_ok, detail=detail)
 
 
+OPENCODE_VERSION = "2.4.3"
+OPENCODE_SHA256 = (
+    "2e6df47d81d3e5783a4d559ae9d502efe6f62c0a29a9497daa931106366c10f8"  # pragma: allowlist secret
+)
+"""经过验收的 OpenCode 二进制（macOS arm64）。npm 上没有这个版本，需从现有环境拷贝，用哈希核对。"""
+
+
 def check_vendor(settings: Settings) -> CheckResult:
-    """检查原 Harness 快照是否就位。"""
-    scripts = settings.vendor_harness_dir / "lib" / "scripts"
-    is_ok = scripts.is_dir()
-    hint = "vendor/harness 不在仓库里，需从原工作区拷入（见 docs/工程化方案.md 5.5）"
+    """检查 Harness 快照：脚本在、知识库与导出戳记逐文件一致。"""
+    root = settings.vendor_harness_dir
+    if not (root / "lib" / "scripts").is_dir():
+        return CheckResult(
+            name="Harness 快照",
+            is_ok=False,
+            detail=f"缺少 {root / 'lib' / 'scripts'}",
+            hint="vendor/harness 随仓库提交；git status 看是否误删，git checkout -- vendor 恢复",
+        )
+    stamp_path = root / "assets" / "KB_EXPORT_STAMP.json"
+    files = json.loads(stamp_path.read_text())["files"] if stamp_path.is_file() else {}
+    changed = [
+        name
+        for name, digest in files.items()
+        if not (root / name).is_file()
+        or hashlib.sha256((root / name).read_bytes()).hexdigest() != digest
+    ]
+    detail = (
+        f"{len(files)} 个知识库文件与导出戳记一致"
+        if not changed
+        else f"{len(changed)} 个文件与戳记不一致，如 {changed[0]}"
+    )
     return CheckResult(
-        name="Harness 快照", is_ok=is_ok, detail=str(settings.vendor_harness_dir), hint=hint
+        name="Harness 快照",
+        is_ok=not changed,
+        detail=detail,
+        hint="知识库被改动或不完整：git diff vendor/harness 查看，git checkout -- vendor 恢复",
+    )
+
+
+def check_harness_node(settings: Settings) -> CheckResult:
+    """检查 Harness 出 Word 用的 Node 依赖（docx）是否已安装。"""
+    module = settings.vendor_harness_dir / "node_modules" / "docx" / "package.json"
+    detail = f"docx {json.loads(module.read_text())['version']}" if module.is_file() else "未安装"
+    return CheckResult(
+        name="Harness Node 依赖",
+        is_ok=module.is_file(),
+        detail=detail,
+        hint="npm --prefix vendor/harness ci",
     )
 
 
 def check_opencode(settings: Settings) -> CheckResult:
-    """检查 OpenCode 可执行文件（写作运行时需要，自检时只看版本）。"""
+    """检查 OpenCode：版本与哈希要和验收过的一致。只有真实运行需要它，回放、测试不需要。"""
     binary = settings.opencode_binary
+    hint = (
+        f"真实运行才需要。npm 上没有 {OPENCODE_VERSION}，从现有环境拷贝验收过的二进制到 {binary}"
+        f"（SHA-256 {OPENCODE_SHA256[:16]}…），或用 PRESALES_OPENCODE_BINARY 指向它"
+    )
     if not binary.is_file():
         return CheckResult(
-            name="OpenCode",
-            is_ok=False,
-            detail=f"未找到 {binary}",
-            hint="放入 2.4.3 版本",
-            is_required=False,
+            name="OpenCode", is_ok=False, detail=f"未找到 {binary}", hint=hint, is_required=False
         )
     output = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10)
-    return CheckResult(
-        name="OpenCode",
-        is_ok=output.returncode == 0,
-        detail=output.stdout.strip(),
-        is_required=False,
-    )
+    version = output.stdout.strip()
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    is_ok = output.returncode == 0 and OPENCODE_VERSION in version and digest == OPENCODE_SHA256
+    detail = version if is_ok else f"{version or '无法运行'}，哈希 {digest[:16]}… 与验收版不同"
+    return CheckResult(name="OpenCode", is_ok=is_ok, detail=detail, hint=hint, is_required=False)
 
 
 def check_tool(name: str, command: str, hint: str) -> Callable[[Settings], CheckResult]:
@@ -149,6 +190,7 @@ CHECKS: list[Callable[[Settings], CheckResult]] = [
     check_redis,
     check_object_store,
     check_vendor,
+    check_harness_node,
     check_opencode,
     check_tool("Node", "node", "Word 生成需要 Node"),
     check_tool("LibreOffice", "soffice", "评分时检查分页需要，可选"),
@@ -173,7 +215,7 @@ def run_doctor(settings: Settings) -> int:
     results = [check(settings) for check in CHECKS]
     for result in results:
         mark = "✓" if result.is_ok else ("✗" if result.is_required else "!")
-        print(f"{mark} {_pad(result.name, 14)}{result.detail}")
+        print(f"{mark} {_pad(result.name, 18)}{result.detail}")
         if not result.is_ok and result.hint:
             print(f"  → {result.hint}")
     failed = [r.name for r in results if r.is_required and not r.is_ok]
