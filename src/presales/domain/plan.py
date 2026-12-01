@@ -43,6 +43,7 @@ ALIASES = {
     "exclude": "不写",
 }
 POINTS_RANGE = (8, 16)
+POINTS_HARD_MAX = 20  # 提示词要 8 至 16 个；略超不退回，免得模型为凑数删掉某节的要点
 EXPAND_RANGE = (2, 4)
 TITLE_CHARS = (2, 16)
 POINT_CHARS = (4, 60)
@@ -191,21 +192,29 @@ def _is_valid_point(point: Any, keys: Sequence[str]) -> bool:
 def _check_points(plan: Plan, keys: Sequence[str], texts: list[str]) -> list[str]:
     errors: list[str] = []
     points = plan.get("要点")
-    if not isinstance(points, list) or not POINTS_RANGE[0] <= len(points) <= POINTS_RANGE[1]:
-        errors.append("要点须为 8 至 16 个。")
+    if not isinstance(points, list) or not POINTS_RANGE[0] <= len(points) <= POINTS_HARD_MAX:
+        count = len(points) if isinstance(points, list) else 0
+        errors.append(
+            f"要点须为 8 至 16 个，这一版有 {count} 个。超出时合并同一小节主述的相近要点。"
+        )
         points = points if isinstance(points, list) else []
-    owners = set()
     for point in points:
         if not _is_valid_point(point, keys):
             errors.append(f"要点格式无效：{str(point)[:80]}")
             continue
         point["指回"] = [k for k in point.get("指回") or [] if k in keys and k != point["主述"]]
-        owners.add(point["主述"])
         texts.append(point["内容"])
-    missing = [k for k in keys if k not in owners]
-    if points and missing:
-        errors.append(f"小节 {'、'.join(missing)} 没有主述任何要点。")
     return errors
+
+
+def orphans(plan: Plan, keys: Sequence[str]) -> list[str]:
+    """没有主述任何要点的小节。
+
+    只作提示，不退回模型：要点上限内模型常漏掉测算类小节，补上又超数、删掉又漏，
+    三次重试都在这里打转。漏掉的小节照「须展开」写，由代码改派要点又常派错。
+    """
+    owners = {p["主述"] for p in plan.get("要点") or [] if _is_valid_point(p, keys)}
+    return [k for k in keys if k not in owners]
 
 
 def _check_sections(plan: Plan, keys: Sequence[str], texts: list[str]) -> list[str]:
@@ -275,7 +284,11 @@ def division(
         if p["主述"] != key and (not explicit_refs or key in p.get("指回", ()))
     ]
     row = plan["各节"][key]
-    lines = ["本节主述（须完整展开）：", *(f"- {p['id']} {p['内容']}" for p in own)]
+    lines = (
+        ["本节主述（须完整展开）：", *(f"- {p['id']} {p['内容']}" for p in own)]
+        if own
+        else ["本节没有单独主述的要点，按下列须展开项写。"]
+    )
     lines += ["本节须展开到可执行程度：", *(f"- {x}" for x in row["须展开"])]
     if others:
         lines.append("以下要点由其他小节主述，本节需要时最多一句指回，不展开：")

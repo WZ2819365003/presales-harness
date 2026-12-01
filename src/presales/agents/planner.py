@@ -59,6 +59,12 @@ def _parse(
     return value, plan.validate(value, brief, keys, budget)
 
 
+def _note_orphans(ctx: RunContext, value: Plan, keys: Sequence[str]) -> None:
+    missing = plan.orphans(value, keys)
+    if missing:
+        ctx.event("规划", f"小节 {'、'.join(missing)} 没有主述要点，按须展开项写")
+
+
 def _announce(ctx: RunContext, value: Plan, budget: UnitBudget) -> None:
     rules = budget.rules
     alloc = {k: len(v) for k, v in value["单元"].items()}
@@ -94,12 +100,14 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
         reply, _ = ctx.sessions.ask(PLAN_SESSION, f"规划-{attempt}", slots, agent="planner")
         value, errors = _parse(reply, brief, keys, budget)
         if not errors:
+            _note_orphans(ctx, value, keys)
             _save_board(ctx.work, value, budget)
             _announce(ctx, value, budget)
             return value
         if attempt == MAX_ATTEMPTS and value and plan.is_allocation_only(errors):
             # 篇幅总量只作建议：结构合格、只差总量时按规划接受，不让整轮失败。
             ctx.event("规划", "单元总量与篇幅目标仍有偏差，按规划接受", "\n".join(errors))
+            _note_orphans(ctx, value, keys)
             _save_board(ctx.work, value, budget)
             return value
         ctx.event("规划", f"第 {attempt} 次规划未通过校验", "\n".join(errors))
