@@ -218,10 +218,17 @@ def verify(draft: Draft, blocks: Sequence[Block]) -> Draft:
     }
     resources = []
     for row in draft.resources:
+        cells = [c.strip() for c in row.cells]
+        if not any(cells):
+            continue  # 模型为凑满行数返回的空行，没有任何信息（2026-12-01 实跑发现）
         sources = _known(row.sources, by_id)
-        checked = _check_item(Item(text="｜".join(row.cells), sources=sources), by_id)
+        checked = _check_item(Item(text="｜".join(cells), sources=sources), by_id)
         status = row.status if row.status == "用户确认" else checked.status
-        resources.append(row.model_copy(update={"sources": sources, "status": status}))
+        if len(cells) != 3 or not all(cells):  # noqa: PLR2004 - 资源行固定三栏
+            status = "待确认"
+        resources.append(
+            row.model_copy(update={"cells": cells, "sources": sources, "status": status})
+        )
     return draft.model_copy(
         update={"financial": financial, "sections": sections, "resources": resources}
     )
