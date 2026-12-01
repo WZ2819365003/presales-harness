@@ -100,6 +100,32 @@ uv run presales score <运行编号>
 uv run presales diagnose <运行编号>
 ```
 
+### 队列版运行（P3）
+
+API 和 Worker 是两个独立进程：API 只登记和排队，Worker 按“写作 → 发布 → 诊断”三个阶段推进，每个阶段结束都在数据库里留检查点。Worker 被杀后重启，运行会从没做完的阶段接着跑（Redis 在约 60 秒心跳超时后重新投递）；API 重启不影响正在跑的运行。进度用 SSE 实时推送。
+
+先起中间件和两个进程（各开一个终端）：
+
+```bash
+docker compose up -d
+```
+
+```bash
+uv run presales serve
+```
+
+```bash
+uv run presales worker
+```
+
+用录制回放跑一轮（不花钱，配图为占位图）：
+
+```bash
+uv run presales run config/scenarios/biopharma.json --replay tests/cassettes/biopharma-20k.jsonl --length 20000 --watch
+```
+
+去掉 `--replay` 就是真实运行（调用模型 API，花钱）。`--replay` 也可以写一个历史运行编号，用它的调用记录回放；`--experiment 标签` 之后可以 `uv run presales compare --experiment 标签`。接口：`POST /api/runs`、`GET /api/runs`、`GET /api/runs/{编号}`、`POST /api/runs/{编号}/retry`、`GET /api/runs/{编号}/events`（SSE）、`GET /api/runs/{编号}/download`。旧网页（`./start.sh`）暂时仍走 `app.py`。
+
 ### 运行账本（P2，不花钱）
 
 每轮运行的事件、小节、模型调用、评分和 Word 都可以导入 PostgreSQL，之后用一条命令横向对比：

@@ -1,0 +1,169 @@
+"""后台 Worker：一条消息推进一轮运行的一个阶段，做完再给自己发下一条。
+
+可靠性靠三件事：
+1. 消息处理完才确认；Worker 被杀后，Redis 中间人在心跳超时后把未确认的消息重新投递。
+2. 阶段检查点在数据库里：重新投递时跳过已完成的阶段，只重跑没做完的那一段。
+3. 每轮运行一把带过期时间的锁：同一轮不会被两个 Worker 同时推进；持锁的 Worker 死了，锁自动过期。
+
+阶段失败不自动重试（真实运行会花钱），记成 failed 等人工 retry；只有“这轮正被别人推进”才稍后重试。
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any, Protocol
+
+import dramatiq
+import redis
+from dramatiq.broker import Broker
+from dramatiq.message import Message
+
+from presales.config import load_config
+from presales.domain.run_id import is_run_dir_name
+from presales.pipeline.stages import StageDeps, StageFailedError, run_next_stage
+from presales.service.bus import RedisBus
+from presales.settings import Settings, load_settings
+from presales.storage.ledger_db import make_engine, make_sessions
+
+QUEUE = "runs"
+ACTOR = "advance_run"
+LOCK_SECONDS = 45
+_BUSY_RETRIES = 40
+_STAGE_TIME_LIMIT_MS = 3 * 60 * 60 * 1000
+_BUSY_BACKOFF_MS = 5_000
+
+
+class RunBusyError(RuntimeError):
+    """这轮运行正被另一个 Worker 推进。"""
+
+
+class RunLocks(Protocol):
+    """每轮运行一把锁。"""
+
+    def hold(self, run_id: str) -> Any:
+        """拿锁的上下文管理器；拿不到抛 RunBusyError。"""
+        ...
+
+
+class RedisLocks:
+    """Redis 锁：带过期时间，后台线程定期续期；持锁进程死了锁会自动过期。"""
+
+    def __init__(self, client: redis.Redis) -> None:
+        """绑定 Redis 客户端。"""
+        self._client = client
+
+    @contextmanager
+    def hold(self, run_id: str) -> Iterator[None]:
+        """拿锁并在持有期间续期。"""
+        lock = self._client.lock(f"presales:lock:run:{run_id}", timeout=LOCK_SECONDS)
+        if not lock.acquire(blocking=False):
+            raise RunBusyError(run_id)
+        stop = threading.Event()
+
+        def renew() -> None:
+            while not stop.wait(LOCK_SECONDS / 3):
+                lock.reacquire()
+
+        keeper = threading.Thread(target=renew, daemon=True)
+        keeper.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            keeper.join()
+            lock.release()
+
+
+class MemoryLocks:
+    """进程内锁，测试用。"""
+
+    def __init__(self) -> None:
+        """创建空锁表。"""
+        self._held: set[str] = set()
+        self._guard = threading.Lock()
+
+    @contextmanager
+    def hold(self, run_id: str) -> Iterator[None]:
+        """拿锁。"""
+        with self._guard:
+            if run_id in self._held:
+                raise RunBusyError(run_id)
+            self._held.add(run_id)
+        try:
+            yield
+        finally:
+            with self._guard:
+                self._held.discard(run_id)
+
+
+def _retry_when(retries: int, error: Exception) -> bool:
+    return isinstance(error, RunBusyError) and retries < _BUSY_RETRIES
+
+
+def make_actor(broker: Broker, deps: StageDeps, locks: RunLocks) -> dramatiq.Actor:
+    """在指定中间人上声明“推进一轮运行”的任务。"""
+
+    def advance_run(run_id: str) -> None:
+        if not is_run_dir_name(run_id):
+            return
+        with locks.hold(run_id):
+            try:
+                following = run_next_stage(deps, run_id, deps.settings.projects_dir / run_id)
+            except StageFailedError:
+                return
+        if following is not None:
+            actor.send(run_id)
+
+    actor = dramatiq.Actor(
+        advance_run,
+        broker=broker,
+        actor_name=ACTOR,
+        queue_name=QUEUE,
+        priority=0,
+        options={
+            "retry_when": _retry_when,
+            "min_backoff": _BUSY_BACKOFF_MS,
+            "max_backoff": _BUSY_BACKOFF_MS * 6,
+            "time_limit": _STAGE_TIME_LIMIT_MS,
+        },
+    )
+    return actor
+
+
+def enqueuer(broker: Broker) -> Callable[[str], None]:
+    """给 API 用的“排队”函数：不声明任务本身，只把消息放进队列。"""
+    broker.declare_queue(QUEUE)
+
+    def enqueue(run_id: str) -> None:
+        message: Message = Message(
+            queue_name=QUEUE, actor_name=ACTOR, args=(run_id,), kwargs={}, options={}
+        )
+        broker.enqueue(message)
+
+    return enqueue
+
+
+def default_deps(settings: Settings, client: redis.Redis) -> StageDeps:
+    """按本机配置组装编排依赖（数据库、事件总线）。"""
+    engine = make_engine(settings.database_url)
+    return StageDeps(settings, load_config(), make_sessions(engine), RedisBus(client).publish)
+
+
+def redis_broker(settings: Settings) -> Broker:
+    """Redis 中间人：心跳 60 秒；每次取消息都顺带检查有没有死掉的 Worker 留下的消息。"""
+    from dramatiq.brokers.redis import MAINTENANCE_SCALE, RedisBroker  # noqa: PLC0415
+
+    return RedisBroker(
+        url=settings.redis_url,
+        namespace="presales",
+        heartbeat_timeout=60_000,
+        maintenance_chance=MAINTENANCE_SCALE,
+    )
+
+
+def settings_and_client() -> tuple[Settings, redis.Redis]:
+    """本机配置与 Redis 客户端。"""
+    settings = load_settings()
+    return settings, redis.Redis.from_url(settings.redis_url)

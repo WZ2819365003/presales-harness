@@ -11,6 +11,8 @@
 | replay | 用录制离线重跑，可一直跑到出 Word | 不花 |
 | db upgrade / db import | 建表或升级账本数据库 / 导入运行目录 | 不花 |
 | compare | 对比多轮运行的得分、篇幅、图表数、调用量 | 不花 |
+| serve / worker | 启动队列版 API / 后台 Worker（需要 Redis、PostgreSQL） | 不花 |
+| run | 经队列跑一轮；--replay 用录制回放 | 回放不花，真实运行花 |
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import sys
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from presales.cli import commands, ledger
+from presales.cli import commands, ledger, queue
 from presales.cli.app_client import AppError
 from presales.cli.doctor import run_doctor
 from presales.config import load_config
@@ -66,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--publish", action="store_true", help="继续插图（占位图）、装配、钩子并发布 Word"
     )
     ledger.add_parsers(sub)
+    queue.add_parsers(sub)
     return parser
 
 
@@ -86,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in ("db", "compare"):
             return ledger.run(args, settings)
+        if args.command in ("serve", "worker", "run"):
+            return queue.dispatch(args, settings)
         if args.command in simple:
             return simple[args.command](args, settings)
         return with_config[args.command](args, settings, config)

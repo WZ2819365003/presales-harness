@@ -1,0 +1,390 @@
+"""阶段化编排：一轮运行 = 写作 → 发布 → 诊断，每个阶段结束都留检查点。
+
+- 每次只执行“第一个还没完成的阶段”，执行完告诉调用方下一个阶段是什么。
+  队列 Worker 就靠这个一段一段往前推；Worker 中途被杀，重新投递后从未完成的阶段接着跑。
+- 写作阶段的产出（项目配置、锁定参数、带图位的正文、图片登记）存进
+  workspace/logs/checkpoint-write.json，发布阶段只读这个文件，不需要模型。
+- 运行可以带 replay（录制回放）：写作阶段用录制代替真实模型，配图用占位图，不花钱。
+
+本模块只做编排，不改写作时的上下文拼装（会话、槽位、预算都沿用 materials 与 runtime）。
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.orm import sessionmaker
+
+from presales.agents.context import RunContext
+from presales.config import AppConfig
+from presales.llm.gateway import serve_gateway
+from presales.llm.local_ark import load_local_ark
+from presales.pipeline import materials
+from presales.publish import assemble
+from presales.report import diagnose
+from presales.runtime import opencode, replay, sessions
+from presales.scenario import template
+from presales.settings import Settings
+from presales.storage import stage_store
+from presales.storage.files import read_json, write_json
+from presales.storage.lessons_store import LessonsStore
+from presales.storage.object_store import open_store
+from presales.storage.run_sync import sync_run
+
+STAGES = ("write", "publish", "diagnose")
+STAGE_STATUS = {"write": "writing", "publish": "publishing", "diagnose": "diagnosing"}
+QUEUED, DELIVERED, FAILED = "queued", "delivered", "failed"
+TERMINAL = (DELIVERED, FAILED)
+END_LABEL = "结束"
+REPLAY_CASSETTE = "replay-cassette.jsonl"
+_CHECKPOINT = "logs/checkpoint-write.json"
+_FILE_LOCKS: dict[str, threading.Lock] = {}
+_FILE_LOCKS_GUARD = threading.Lock()
+
+EventSink = Callable[[str, dict[str, Any]], None]
+"""把一条事件推给订阅者：sink(运行编号, 事件)。"""
+
+
+class StageFailedError(RuntimeError):
+    """阶段失败，已记录到运行状态和阶段检查点，等人工 retry。"""
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+class RunFiles:
+    """运行目录里的 status.json：同一进程内多线程写入时加锁，写入是原子替换。"""
+
+    def __init__(self, run_dir: Path) -> None:
+        """绑定运行目录。"""
+        self.run_dir = run_dir
+        self.path = run_dir / "status.json"
+        with _FILE_LOCKS_GUARD:
+            self._lock = _FILE_LOCKS.setdefault(str(run_dir), threading.Lock())
+
+    @property
+    def work(self) -> Path:
+        """流水线工作目录。"""
+        return self.run_dir / "workspace"
+
+    def load(self) -> dict[str, Any]:
+        """读取运行状态。"""
+        return read_json(self.path)
+
+    def update(self, **fields: Any) -> dict[str, Any]:
+        """改几个字段并保存，返回改后的状态。值为 None 的字段会被删掉。"""
+        with self._lock:
+            job = self.load()
+            for key, value in fields.items():
+                if value is None:
+                    job.pop(key, None)
+                else:
+                    job[key] = value
+            write_json(self.path, job)
+            return job
+
+    def append_event(self, label: str, message: str, detail: str = "") -> dict[str, Any]:
+        """追加事件并返回它（带顺序号 seq，从 0 开始）。"""
+        with self._lock:
+            job = self.load()
+            entry: dict[str, Any] = {"label": label, "message": message, "time": _now().isoformat()}
+            if detail:
+                entry["detail"] = detail[:10000]
+            entry["seq"] = len(job["events"])
+            job["events"].append(entry)
+            write_json(self.path, job)
+            return entry
+
+
+@dataclass(frozen=True)
+class StageDeps:
+    """编排需要的外部依赖。"""
+
+    settings: Settings
+    config: AppConfig
+    db: sessionmaker
+    sink: EventSink
+
+
+@dataclass(frozen=True)
+class _Run:
+    """正在执行的一轮。"""
+
+    run_id: str
+    files: RunFiles
+    deps: StageDeps
+
+    def event(self, label: str, message: str, detail: str = "") -> None:
+        entry = self.files.append_event(label, message, detail)
+        with self.deps.db.begin() as session:
+            stage_store.add_event(session, self.run_id, _now(), label, message)
+        self.deps.sink(self.run_id, entry)
+
+    def set_status(self, status: str, **fields: Any) -> None:
+        self.files.update(status=status, **fields)
+        with self.deps.db.begin() as session:
+            stage_store.set_status(session, self.run_id, status)
+
+    def paths(self, job: dict[str, Any]) -> materials.Paths:
+        paths = materials.paths_from(self.deps.settings)
+        if job.get("replay") is None:
+            return paths
+        # 回放不读写真实经验库，避免录制数据污染跨运行经验
+        return materials.Paths(
+            paths.engine, paths.ruler, paths.image_cache, self.files.run_dir / "lessons.json"
+        )
+
+
+@contextmanager
+def _writer_pool(run: _Run, job: dict[str, Any]) -> Iterator[tuple[Any, Any]]:
+    """写作用的会话池：回放时查录制，真实运行时起网关和 OpenCode。
+
+    Yields:
+        (会话池, 生图函数或 None)。
+    """
+    work, config = run.files.work, run.deps.config
+    cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
+    ledger = sessions.Ledger(work)
+    if job.get("replay") is not None:
+        rows = replay.load(run.files.run_dir / REPLAY_CASSETTE)
+        pool = replay.ReplaySessions(work, ledger, cap, config.context, rows)
+        pool.nearest = bool(job["replay"].get("nearest", True))
+        yield pool, None
+        return
+    local_ark = load_local_ark() if job["writer"] == "doubao" else None
+    with serve_gateway(local_ark=local_ark) as gateway:
+        route = opencode.ModelRoute(gateway.url, gateway.token)
+        config_path = opencode.write_config(work, route, job["writer"], materials.AGENTS)
+        env = opencode.server_env(work, config_path, route)
+        with opencode.OpencodeServer(run.deps.settings.opencode_binary, work, env) as server:
+            pool = sessions.ChapterSessions(server, work, ledger, cap, config.context)
+            yield pool, (local_ark.generate_image if local_ark else None)
+
+
+def _stage_write(run: _Run) -> dict[str, Any]:
+    job = run.files.load()
+    work, config = run.files.work, run.deps.config
+    paths = run.paths(job)
+    prepared = materials.prepare(work, job, run.event, paths.engine)
+    store = LessonsStore(paths.lessons, config.lessons)
+    with _writer_pool(run, job) as (pool, generator):
+        ctx = RunContext(
+            work, job, run.event, pool, config, paths.engine, image_generator=generator
+        )
+        written = materials.write_all(ctx, store, paths, prepared)
+    write_json(
+        work / _CHECKPOINT,
+        {
+            "project_config": prepared.project_config,
+            "locked": prepared.locked,
+            "sections": written.sections,
+            "figures": written.figures,
+        },
+    )
+    return {"file": f"workspace/{_CHECKPOINT}", "sections": len(written.sections)}
+
+
+def _stage_publish(run: _Run) -> dict[str, Any]:
+    job = run.files.load()
+    work = run.files.work
+    saved = read_json(work / _CHECKPOINT)
+    parts = assemble.Assembly(
+        saved["project_config"], saved["locked"], saved["sections"], saved["figures"]
+    )
+    approved = assemble.finalize(work, job, parts)
+    result = assemble.publish(work, saved["project_config"], approved, saved["figures"], run.event)
+    paths = run.paths(job)
+    materials.learn(LessonsStore(paths.lessons, run.deps.config.lessons), work, run.event)
+    run.files.update(**result)
+    return {"word": f"交付/{result['filename']}", "figures": result["figure_count"]}
+
+
+def _stage_diagnose(run: _Run) -> dict[str, Any]:
+    report = diagnose.write(run.files.run_dir, run.deps.config.diagnose.shingle_chars)
+    return {"report": str(report.relative_to(run.files.run_dir))}
+
+
+_STAGE_FUNCS: dict[str, Callable[[_Run], dict[str, Any]]] = {
+    "write": _stage_write,
+    "publish": _stage_publish,
+    "diagnose": _stage_diagnose,
+}
+
+
+def _redact(message: str) -> str:
+    ark = load_local_ark()
+    return message.replace(ark.key, "[密钥已隐藏]") if ark and ark.key else message
+
+
+def pending_stages(deps: StageDeps, run_id: str) -> list[str]:
+    """还没完成的阶段，按执行顺序。"""
+    with deps.db() as session:
+        states = stage_store.stage_states(session, run_id)
+    return [s for s in STAGES if s not in states or states[s].status != stage_store.DONE]
+
+
+def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
+    """执行第一个未完成的阶段。
+
+    Args:
+        deps: 外部依赖。
+        run_id: 运行编号。
+        run_dir: 运行目录。
+
+    Returns:
+        下一个要执行的阶段名；全部完成时返回 None。
+
+    Raises:
+        StageFailedError: 阶段失败（已记录状态、事件和检查点）。
+    """
+    pending = pending_stages(deps, run_id)
+    run = _Run(run_id, RunFiles(run_dir), deps)
+    if not pending:
+        # 全部阶段已完成但收尾被打断（如 Worker 恰好在收尾时被杀）：补做收尾
+        if run.files.load()["status"] != DELIVERED:
+            _finish(run, run_dir)
+        return None
+    stage = pending[0]
+    with deps.db.begin() as session:
+        attempt = stage_store.begin_stage(session, run_id, stage, _now())
+    run.set_status(STAGE_STATUS[stage], error=None)
+    run.event("阶段", f"开始{stage}阶段（第 {attempt} 次）")
+    try:
+        checkpoint = _STAGE_FUNCS[stage](run)
+    except Exception as error:  # noqa: BLE001 - 任何失败都要落进检查点，再交给人工续跑
+        message = _redact(str(error) or type(error).__name__)[:6600]
+        with deps.db.begin() as session:
+            stage_store.end_stage(session, run_id, stage, _now(), {"error": message})
+        run.set_status(FAILED, error=message, retry_phase=stage)
+        run.event("失败", f"{stage}阶段失败，可从检查点续跑。", message)
+        run.event(END_LABEL, "运行暂停：修好原因后 retry 会从这个阶段接着跑。")
+        raise StageFailedError(message) from error
+    with deps.db.begin() as session:
+        stage_store.end_stage(session, run_id, stage, _now(), checkpoint)
+    run.event("阶段", f"{stage}阶段完成")
+    if len(pending) > 1:
+        return pending[1]
+    _finish(run, run_dir)
+    return None
+
+
+def _finish(run: _Run, run_dir: Path) -> None:
+    """收尾：先把运行目录同步进账本，再标记已交付。顺序不能反：
+
+    状态一旦是 delivered，就不会再有阶段去补同步；所以同步成功之前状态必须还不是 delivered。
+    收尾可以重复执行（同步是覆盖式的）。
+    """
+    with run.deps.db.begin() as session:
+        sync_run(session, run_dir, open_store(run.deps.settings))
+    run.set_status(DELIVERED)
+    run.event(END_LABEL, "运行完成，Word 已交付并已写入账本。")
+
+
+@dataclass(frozen=True)
+class ReplaySource:
+    """录制来源：录制文件路径，或一个历史运行目录（从它的调用记录还原录制）。"""
+
+    path: Path
+    nearest: bool = True
+
+
+@dataclass(frozen=True)
+class NewRun:
+    """一轮新运行的入参。scenario 是情景 JSON（名称、客户、交底、测算参数等）。"""
+
+    scenario: dict[str, Any]
+    run_id: str
+    replay: ReplaySource | None = None
+    experiment: str | None = None
+    parent_run: str | None = None
+
+
+_TEXT_LIMITS = (
+    ("name", 60, "项目名称"),
+    ("customer", 100, "客户名称"),
+    ("brief", 12000, "客户交底"),
+)
+
+
+def _required_text(scenario: dict[str, Any]) -> dict[str, str]:
+    fields = {}
+    for key, size, label in _TEXT_LIMITS:
+        value = scenario.get(key)
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > size:
+            raise materials.InvalidPayloadError(f"{label}须填写，最多 {size} 个字符。")
+        fields[key] = value.strip()
+    return fields
+
+
+def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str, Any]:
+    """校验情景、建运行目录、写 status.json、登记进账本，状态为 queued。
+
+    Args:
+        deps: 外部依赖。
+        new: 新运行入参。
+        stamp: 可复现字段（代码版本、配置指纹）。
+
+    Returns:
+        运行状态（即 status.json 内容）。
+
+    Raises:
+        materials.InvalidPayloadError: 情景不完整或越界。
+        FileNotFoundError: 录制来源不存在。
+    """
+    scenario = dict(new.scenario)
+    if new.replay is not None:
+        scenario["figure_mode"] = "placeholder"  # 回放不花钱：配图只画占位图
+    writer = scenario.get("writer") or "doubao"
+    if writer not in ("doubao", "deepseek"):
+        raise materials.InvalidPayloadError("写作模型须为 doubao 或 deepseek。")
+    job: dict[str, Any] = {
+        "id": new.run_id,
+        "created": _now().isoformat(timespec="seconds"),
+        "events": [],
+        **stamp,
+        **_required_text(scenario),
+        **materials.validate_payload(scenario, deps.config),
+        "chapter": "四章售前决策方案",
+        "workflow": "materials",
+        "writer": writer,
+        "reviewer": writer,
+        "status": QUEUED,
+        "experiment": new.experiment,
+        "parent_run": new.parent_run,
+    }
+    run_dir = deps.settings.projects_dir / new.run_id
+    run_dir.mkdir(parents=True, mode=0o700)
+    if new.replay is not None:
+        source = new.replay.path
+        rows = replay.load(source) if source.is_file() else replay.from_run_traces(source)
+        if not rows:
+            raise FileNotFoundError(f"录制来源里没有可回放的调用：{source}")
+        replay.save(rows, run_dir / REPLAY_CASSETTE)
+        job["replay"] = {"nearest": new.replay.nearest, "source": source.name}
+    write_json(run_dir / "status.json", {k: v for k, v in job.items() if v is not None})
+    with deps.db.begin() as session:
+        sync_run(session, run_dir, open_store(deps.settings))
+    return RunFiles(run_dir).load()
+
+
+def requeue_failed(deps: StageDeps, run_id: str, run_dir: Path) -> dict[str, Any]:
+    """把失败的运行重新排队（从失败的阶段续跑）。
+
+    Raises:
+        ValueError: 运行不在失败状态。
+    """
+    files = RunFiles(run_dir)
+    if files.load()["status"] != FAILED:
+        raise ValueError("只有失败的运行可以续跑。")
+    run = _Run(run_id, files, deps)
+    run.set_status(QUEUED, error=None)
+    pending = pending_stages(deps, run_id)
+    run.event("续跑", f"重新排队，从{pending[0] if pending else '收尾'}阶段继续。")
+    return files.load()
