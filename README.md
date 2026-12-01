@@ -69,7 +69,7 @@ scripts/check.sh
 uv run presales replay tests/cassettes/biopharma-20k.jsonl config/scenarios/biopharma.json --nearest --publish
 ```
 
-用录制的模型回复离线跑完“规划 → 写作 → 插图（占位图）→ 装配 → 出 Word”，最后一行打印 Word 的路径。
+用录制的模型回复离线跑完“规划 → 写作 → 插图（占位图）→ 装配 → 出 Word”，最后两行是汇总和 Word 的路径。过程中会看到“发布 p3 已完成，退出码 1”这类行：那是 Harness 里只提示、不拦截的闸门（例如契约文件相对基线有变动）给出的警告，不影响出件；真正拦截时命令会失败退出，不会打印 Word 路径。
 
 零成本回放：真实运行时，写作和规划调用会自动录进本轮的 `logs/cassette.jsonl`，之后可以用上面最小冒烟里的 `presales replay` 不花钱重跑。第一个参数可以是录制文件，也可以是历史运行编号。默认是严格回放，缺少录制时直接报错，不会去调用真实 API。`--nearest` 只用于没有保存请求的历史录制：缺失的调用用同一节最近一次回复顶上，并计数显示。测试不调用任何模型 API。新代码写在 `src/presales/`，旧代码迁移前不纳入检查（见 `docs/决策/0003-旧代码迁移前不纳入检查.md`）。
 
