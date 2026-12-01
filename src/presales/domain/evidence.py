@@ -14,6 +14,9 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel, Field
 
+CUSTOMER_TEXT = "客户原文.md"
+"""附件输入的运行里，整理模型读到的客户原文（存于运行的 input/ 下）。评分以它为准核对事实。"""
+
 _DEFAULT_OWNER = {"现状": "11", "目标": "12", "边界": "21", "待确认事项": "41"}
 _SHARED_BOUNDARIES = (
     "只读",
