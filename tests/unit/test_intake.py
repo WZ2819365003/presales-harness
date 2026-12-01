@@ -186,3 +186,22 @@ def test_uncited_passages_are_listed_for_the_user(blocks):
     assert not cited & {b.id for b in left}
     roles = {b.file: "历史案例" for b in blocks}
     assert uncited_blocks(draft, blocks, roles) == [], "历史案例不列"
+
+
+def test_blank_resource_rows_are_dropped_and_partial_ones_flagged(blocks):
+    from presales.intake.models import ResourceRow
+
+    draft, _ = normalize(blocks, lambda label, message: reply(blocks, correct=True), 40000)
+    padded = draft.model_copy(
+        update={
+            "resources": [
+                *draft.resources,
+                ResourceRow(cells=["", "", ""], sources=["S004"]),
+                ResourceRow(cells=["  ", "", " "], sources=["S004"]),
+                ResourceRow(cells=["丙站", "", "待核"], sources=["S004"]),
+            ]
+        }
+    )
+    checked = verify(padded, blocks)
+    assert len(checked.resources) == len(draft.resources) + 1, "全空行被丢掉"
+    assert checked.resources[-1].status == "待确认", "缺栏目的行要人工确认"
