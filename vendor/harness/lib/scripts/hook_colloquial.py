@@ -50,7 +50,10 @@ def main() -> int:
         [sys.executable, str(CHECKER), str(path)],
         capture_output=True, text=True, cwd=str(ROOT),
     )
-    if proc.returncode == 0:
+    # 闸协议（assets/contracts/闸协议.md）：0 通过 / 1 提示 / 2 阻断。只有阻断才拦，
+    # 与本文件开头的说明一致。之前任何非零都拦，提示级命中（如「先看」）在出件时被当成阻断
+    # （2026-12-01 真实运行发现：写作闸放行了提示级，出件钩子却拦停）。
+    if proc.returncode in (0, 1):
         return 0
 
     out = (proc.stdout or "").strip() or (proc.stderr or "").strip()
