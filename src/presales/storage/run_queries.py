@@ -37,6 +37,7 @@ class CompareRow:
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0
+    cost_yuan: float | None = None
 
 
 def find_run(session: Session, ref: str) -> Run:
@@ -90,8 +91,10 @@ def compare(session: Session, refs: list[str], experiment: str | None = None) ->
                 func.coalesce(func.sum(ModelCall.input_tokens), 0),
                 func.coalesce(func.sum(ModelCall.output_tokens), 0),
                 func.coalesce(func.sum(ModelCall.cache_read_tokens), 0),
+                func.sum(ModelCall.cost_estimate),
             ).where(ModelCall.run_id == run.id)
         ).one()
+        cost = usage[4]
         rows.append(
             CompareRow(
                 run_id=run.id,
@@ -108,6 +111,7 @@ def compare(session: Session, refs: list[str], experiment: str | None = None) ->
                 input_tokens=usage[1],
                 output_tokens=usage[2],
                 cache_read_tokens=usage[3],
+                cost_yuan=None if cost is None else round(float(cost), 2),
             )
         )
     return rows
@@ -154,3 +158,40 @@ def fetch_artifacts(session: Session, store: ObjectStore, ref: str, dest: Path) 
         target.write_bytes(data)
         saved.append(target)
     return Fetched(run.id, saved, missing)
+
+
+@dataclass(frozen=True)
+class TextUsage:
+    """一轮真实运行的文字用量（不含回放、不含生图），用来推历史单价。"""
+
+    run_id: str
+    body_chars: int
+    input_tokens: int
+    cache_read_tokens: int
+    output_tokens: int
+
+
+def text_usage_history(session: Session, writer: str, limit: int = 20) -> list[TextUsage]:
+    """同一写作模型最近几轮真实运行的文字用量。"""
+    runs = session.scalars(
+        select(Run)
+        .where(Run.writer_model == writer, Run.body_chars.is_not(None))
+        .order_by(Run.created_at.desc())
+        .limit(limit)
+    ).all()
+    rows = []
+    for run in runs:
+        usage = session.execute(
+            select(
+                func.coalesce(func.sum(ModelCall.input_tokens), 0),
+                func.coalesce(func.sum(ModelCall.cache_read_tokens), 0),
+                func.coalesce(func.sum(ModelCall.output_tokens), 0),
+            ).where(
+                ModelCall.run_id == run.id,
+                ModelCall.replayed.is_(False),
+                ModelCall.role != "image",
+            )
+        ).one()
+        if usage[2] > 0 and run.body_chars:
+            rows.append(TextUsage(run.id, run.body_chars, usage[0], usage[1], usage[2]))
+    return rows

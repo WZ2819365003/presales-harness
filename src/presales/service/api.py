@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from presales import observability
 from presales.domain.run_id import is_run_dir_name, new_run_id
 from presales.pipeline import materials
 from presales.pipeline.stages import (
@@ -29,9 +30,11 @@ from presales.pipeline.stages import (
     RunFiles,
     StageDeps,
     create_run,
+    estimate_cost,
     requeue_failed,
 )
 from presales.provenance import stamp
+from presales.runtime.sessions import Ledger
 from presales.service.bus import EventBus
 from presales.settings import PROJECT_ROOT
 from presales.storage import stage_store
@@ -68,6 +71,21 @@ class RunIn(BaseModel):
     experiment: str | None = Field(default=None, max_length=80)
     parent_run: str | None = None
     replay: ReplayIn | None = None
+    budget_yuan: float | None = Field(default=None, gt=0, le=1000)
+
+
+class EstimateIn(BaseModel):
+    """提交前预估费用。"""
+
+    length: int = Field(ge=1000, le=60000)
+    writer: Literal["doubao", "deepseek"] = "doubao"
+    images: Literal["cache-first", "cache-only", "generate", "placeholder"] = "cache-first"
+
+
+class RetryIn(BaseModel):
+    """续跑；因预算暂停时要给更高的 budget_yuan。"""
+
+    budget_yuan: float | None = Field(default=None, gt=0, le=1000)
 
 
 def _replay_source(services: Services, replay: ReplayIn) -> ReplaySource:
@@ -142,13 +160,25 @@ def create_app(services: Services) -> FastAPI:
             replay,
             body.experiment,
             body.parent_run,
+            body.budget_yuan,
         )
         try:
             job = create_run(deps, new, stamp(deps.config))
         except materials.InvalidPayloadError as error:
             raise HTTPException(400, str(error)) from error
         services.enqueue(job["id"])
-        return {"id": job["id"], "status": job["status"]}
+        return {"id": job["id"], "status": job["status"], "estimate": job.get("estimate")}
+
+    @app.post("/api/runs/estimate")
+    def estimate(body: EstimateIn) -> dict[str, Any]:
+        guess = estimate_cost(deps, body.writer, body.length, body.images)
+        return {
+            "yuan": guess.total_yuan,
+            "text": guess.text_yuan,
+            "images": guess.image_yuan,
+            "basis": guess.basis,
+            "budget_per_run": deps.config.budget.per_run_yuan,
+        }
 
     @app.get("/api/runs")
     def list_runs() -> list[dict[str, Any]]:
@@ -168,7 +198,13 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/runs/{run_id}")
     def detail(run_id: str) -> dict[str, Any]:
-        job = RunFiles(_run_dir(services, run_id)).load()
+        run_dir = _run_dir(services, run_id)
+        job = RunFiles(run_dir).load()
+        job["cost"] = {
+            "estimate": (job.get("estimate") or {}).get("yuan"),
+            "spent": Ledger(run_dir / "workspace").spent(),
+            "budget": job.get("budget_yuan") or deps.config.budget.per_run_yuan,
+        }
         with deps.db() as session:
             states = stage_store.stage_states(session, run_id)
             job["stages"] = [
@@ -183,9 +219,10 @@ def create_app(services: Services) -> FastAPI:
         return job
 
     @app.post("/api/runs/{run_id}/retry", status_code=202)
-    def retry(run_id: str) -> dict[str, Any]:
+    def retry(run_id: str, body: RetryIn | None = None) -> dict[str, Any]:
+        budget = body.budget_yuan if body else None
         try:
-            job = requeue_failed(deps, run_id, _run_dir(services, run_id))
+            job = requeue_failed(deps, run_id, _run_dir(services, run_id), budget)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         services.enqueue(run_id)
@@ -227,5 +264,6 @@ def create_default_app() -> FastAPI:
     )
 
     settings, client = settings_and_client()
+    observability.configure(settings, "presales-api")
     deps = default_deps(settings, client)
     return create_app(Services(deps, RedisBus(client), enqueuer(redis_broker(settings))))

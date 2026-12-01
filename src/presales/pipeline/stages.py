@@ -11,36 +11,52 @@
 
 from __future__ import annotations
 
+import statistics
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import sessionmaker
 
+from presales import observability
 from presales.agents.context import RunContext
-from presales.config import AppConfig
+from presales.config import AppConfig, token_prices
+from presales.domain import length as length_rules
+from presales.domain import pricing as pricing_rules
+from presales.domain.pricing import TokenPrice
 from presales.llm.gateway import serve_gateway
 from presales.llm.local_ark import load_local_ark
 from presales.pipeline import materials
 from presales.publish import assemble
 from presales.report import diagnose
 from presales.runtime import opencode, replay, sessions
+from presales.runtime.budget import (
+    BudgetExceededError,
+    BudgetMeter,
+    DailySpend,
+    Limits,
+    MemoryDailySpend,
+)
 from presales.scenario import template
 from presales.settings import Settings
 from presales.storage import stage_store
 from presales.storage.files import read_json, write_json
 from presales.storage.lessons_store import LessonsStore
 from presales.storage.object_store import open_store
+from presales.storage.run_queries import text_usage_history
 from presales.storage.run_sync import sync_run
 
 STAGES = ("write", "publish", "diagnose")
+BUDGET_HALTED = "budget_halted"
 STAGE_STATUS = {"write": "writing", "publish": "publishing", "diagnose": "diagnosing"}
 QUEUED, DELIVERED, FAILED = "queued", "delivered", "failed"
-TERMINAL = (DELIVERED, FAILED)
+TERMINAL = (DELIVERED, FAILED, BUDGET_HALTED)
+RETRYABLE = (FAILED, BUDGET_HALTED)
 END_LABEL = "结束"
 REPLAY_CASSETTE = "replay-cassette.jsonl"
 _CHECKPOINT = "logs/checkpoint-write.json"
@@ -111,6 +127,7 @@ class StageDeps:
     config: AppConfig
     db: sessionmaker
     sink: EventSink
+    daily: DailySpend = field(default_factory=MemoryDailySpend)
 
 
 @dataclass(frozen=True)
@@ -151,7 +168,8 @@ def _writer_pool(run: _Run, job: dict[str, Any]) -> Iterator[tuple[Any, Any]]:
     """
     work, config = run.files.work, run.deps.config
     cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
-    ledger = sessions.Ledger(work)
+    meter = _meter(run, job)
+    ledger = sessions.Ledger(work, meter)
     if job.get("replay") is not None:
         rows = replay.load(run.files.run_dir / REPLAY_CASSETTE)
         pool = replay.ReplaySessions(work, ledger, cap, config.context, rows)
@@ -165,7 +183,36 @@ def _writer_pool(run: _Run, job: dict[str, Any]) -> Iterator[tuple[Any, Any]]:
         env = opencode.server_env(work, config_path, route)
         with opencode.OpencodeServer(run.deps.settings.opencode_binary, work, env) as server:
             pool = sessions.ChapterSessions(server, work, ledger, cap, config.context)
-            yield pool, (local_ark.generate_image if local_ark else None)
+            generator = local_ark.generate_image if local_ark else None
+            yield pool, (_metered(generator, ledger, meter) if generator else None)
+
+
+def _meter(run: _Run, job: dict[str, Any]) -> BudgetMeter:
+    """这一轮的计费表：按写作模型取单价，已花的从账本累加（续跑不重复计）。"""
+    pricing, budget = run.deps.config.pricing, run.deps.config.budget
+    model = pricing.models[job["writer"]]
+    price = TokenPrice(model.input, model.cache_read, model.output)
+    limits = Limits(float(job.get("budget_yuan") or budget.per_run_yuan), budget.per_day_yuan)
+    spent = sessions.Ledger(run.files.work).spent()
+    return BudgetMeter((price, pricing.image_yuan), limits, run.deps.daily, spent)
+
+
+def _metered(generator: Any, ledger: sessions.Ledger, meter: BudgetMeter) -> Any:
+    """给生图函数套上记账：每生成一张记一行（role=image），超预算就停。缓存命中不经过这里。"""
+    counter = iter(range(1, 10_000))
+
+    def generate(prompt: str) -> tuple[bytes, dict[str, Any]]:
+        started = time.time()
+        data, meta = generator(prompt)
+        ledger.record(
+            call=f"生图-{next(counter)}", role="image", chapter=None, session=None,
+            continued=False, slots={}, message_chars=len(prompt), tokens={}, tools=[],
+            seconds=round(time.time() - started, 1), exit=0, replayed=False,
+            cost=meter.image_price,
+        )  # fmt: skip
+        return data, meta
+
+    return generate
 
 
 def _stage_write(run: _Run) -> dict[str, Any]:
@@ -256,10 +303,27 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         attempt = stage_store.begin_stage(session, run_id, stage, _now())
     run.set_status(STAGE_STATUS[stage], error=None)
     run.event("阶段", f"开始{stage}阶段（第 {attempt} 次）")
+    observability.bind_run(run_id=run_id, stage=stage, attempt=attempt)
+    observability.log.info("stage_started")
+    started = time.time()
+    attributes = {"presales.run_id": run_id, "presales.stage": stage, "presales.attempt": attempt}
     try:
-        checkpoint = _STAGE_FUNCS[stage](run)
+        with observability.tracer.start_as_current_span(f"stage {stage}", attributes=attributes):
+            checkpoint = _STAGE_FUNCS[stage](run)
+    except BudgetExceededError as error:
+        message = str(error)
+        observability.log.warning("budget_halted", reason=message)
+        with deps.db.begin() as session:
+            stage_store.end_stage(
+                session, run_id, stage, _now(), {"error": message, "budget": True}
+            )
+        run.set_status(BUDGET_HALTED, error=message, retry_phase=stage)
+        run.event("预算", f"{message}；已停在{stage}阶段。", message)
+        run.event(END_LABEL, "运行因预算暂停：提高预算后 retry 会从检查点接着跑。")
+        raise StageFailedError(message) from error
     except Exception as error:  # noqa: BLE001 - 任何失败都要落进检查点，再交给人工续跑
         message = _redact(str(error) or type(error).__name__)[:6600]
+        observability.log.error("stage_failed", error=message[:500])
         with deps.db.begin() as session:
             stage_store.end_stage(session, run_id, stage, _now(), {"error": message})
         run.set_status(FAILED, error=message, retry_phase=stage)
@@ -268,6 +332,8 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         raise StageFailedError(message) from error
     with deps.db.begin() as session:
         stage_store.end_stage(session, run_id, stage, _now(), checkpoint)
+    spent = sessions.Ledger(run.files.work).spent()
+    observability.log.info("stage_finished", seconds=round(time.time() - started, 1), spent=spent)
     run.event("阶段", f"{stage}阶段完成")
     if len(pending) > 1:
         return pending[1]
@@ -282,7 +348,7 @@ def _finish(run: _Run, run_dir: Path) -> None:
     收尾可以重复执行（同步是覆盖式的）。
     """
     with run.deps.db.begin() as session:
-        sync_run(session, run_dir, open_store(run.deps.settings))
+        sync_run(session, run_dir, open_store(run.deps.settings), token_prices(run.deps.config))
     run.set_status(DELIVERED)
     run.event(END_LABEL, "运行完成，Word 已交付并已写入账本。")
 
@@ -304,6 +370,7 @@ class NewRun:
     replay: ReplaySource | None = None
     experiment: str | None = None
     parent_run: str | None = None
+    budget_yuan: float | None = None
 
 
 _TEXT_LIMITS = (
@@ -321,6 +388,41 @@ def _required_text(scenario: dict[str, Any]) -> dict[str, str]:
             raise materials.InvalidPayloadError(f"{label}须填写，最多 {size} 个字符。")
         fields[key] = value.strip()
     return fields
+
+
+def estimate_cost(
+    deps: StageDeps, writer: str, length: int, figure_mode: str
+) -> pricing_rules.Estimate:
+    """提交前预估一轮的费用：文字按同模型历史真实运行的每千字中位费用，图按图下限里要新生成的张数。"""
+    pricing = deps.config.pricing
+    model = pricing.models[writer]
+    price = TokenPrice(model.input, model.cache_read, model.output)
+    with deps.db() as session:
+        history = text_usage_history(session, writer)
+    per_kchar = [
+        pricing_rules.call_cost(
+            price,
+            {"input": h.input_tokens, "cache_read": h.cache_read_tokens, "output": h.output_tokens},
+        )
+        / h.body_chars
+        * 1000
+        for h in history
+    ]
+    if per_kchar:
+        unit = statistics.median(per_kchar)
+        basis = f"按 {len(per_kchar)} 轮 {writer} 真实运行的每千字中位费用 {unit:.3f} 元"
+    else:
+        unit = pricing.fallback_yuan_per_kchar
+        basis = f"没有 {writer} 的历史真实运行，按兜底每千字 {unit:.3f} 元"
+    figures = deps.config.figures
+    ruler = read_json(deps.settings.length_ruler)
+    new_images = 0
+    if figure_mode in ("cache-first", "generate"):
+        new_images = max(0, length_rules.figure_floor(length, ruler, figures) - figures.fixed)
+        basis += f"；新生成图约 {new_images} 张 × {pricing.image_yuan:.2f} 元"
+    if not (model.verified and pricing.image_verified):
+        basis += f"（价目表未全部核对，核对日期 {pricing.checked}）"
+    return pricing_rules.estimate_run(length, unit, new_images, pricing.image_yuan, basis=basis)
 
 
 def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str, Any]:
@@ -358,6 +460,7 @@ def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str,
         "status": QUEUED,
         "experiment": new.experiment,
         "parent_run": new.parent_run,
+        "budget_yuan": new.budget_yuan,
     }
     run_dir = deps.settings.projects_dir / new.run_id
     run_dir.mkdir(parents=True, mode=0o700)
@@ -368,22 +471,39 @@ def create_run(deps: StageDeps, new: NewRun, stamp: dict[str, Any]) -> dict[str,
             raise FileNotFoundError(f"录制来源里没有可回放的调用：{source}")
         replay.save(rows, run_dir / REPLAY_CASSETTE)
         job["replay"] = {"nearest": new.replay.nearest, "source": source.name}
+    if new.replay is not None:
+        guess = pricing_rules.Estimate(0.0, 0.0, "录制回放：不调用任何模型")
+    else:
+        guess = estimate_cost(deps, writer, job["length"], job["figure_mode"])
+    job["estimate"] = {"yuan": guess.total_yuan, "text": guess.text_yuan,
+                       "images": guess.image_yuan, "basis": guess.basis}  # fmt: skip
     write_json(run_dir / "status.json", {k: v for k, v in job.items() if v is not None})
     with deps.db.begin() as session:
-        sync_run(session, run_dir, open_store(deps.settings))
+        sync_run(session, run_dir, open_store(deps.settings), token_prices(deps.config))
     return RunFiles(run_dir).load()
 
 
-def requeue_failed(deps: StageDeps, run_id: str, run_dir: Path) -> dict[str, Any]:
-    """把失败的运行重新排队（从失败的阶段续跑）。
+def requeue_failed(
+    deps: StageDeps, run_id: str, run_dir: Path, budget_yuan: float | None = None
+) -> dict[str, Any]:
+    """把失败或因预算暂停的运行重新排队（从未完成的阶段续跑）。
+
+    Args:
+        deps: 外部依赖。
+        run_id: 运行编号。
+        run_dir: 运行目录。
+        budget_yuan: 新的单轮预算；因预算暂停的运行要提高它才能接着跑。
 
     Raises:
-        ValueError: 运行不在失败状态。
+        ValueError: 运行不在可续跑的状态。
     """
     files = RunFiles(run_dir)
-    if files.load()["status"] != FAILED:
-        raise ValueError("只有失败的运行可以续跑。")
+    if files.load()["status"] not in RETRYABLE:
+        raise ValueError("只有失败或因预算暂停的运行可以续跑。")
     run = _Run(run_id, files, deps)
+    if budget_yuan is not None:
+        files.update(budget_yuan=budget_yuan)
+        run.event("预算", f"单轮预算调整为 {budget_yuan:.2f} 元")
     run.set_status(QUEUED, error=None)
     pending = pending_stages(deps, run_id)
     run.event("续跑", f"重新排队，从{pending[0] if pending else '收尾'}阶段继续。")

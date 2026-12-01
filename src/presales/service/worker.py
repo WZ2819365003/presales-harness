@@ -13,6 +13,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any, Protocol
 
 import dramatiq
@@ -20,6 +21,7 @@ import redis
 from dramatiq.broker import Broker
 from dramatiq.message import Message
 
+from presales import observability
 from presales.config import load_config
 from presales.domain.run_id import is_run_dir_name
 from presales.pipeline.stages import StageDeps, StageFailedError, run_next_stage
@@ -113,6 +115,8 @@ def make_actor(broker: Broker, deps: StageDeps, locks: RunLocks) -> dramatiq.Act
                 following = run_next_stage(deps, run_id, deps.settings.projects_dir / run_id)
             except StageFailedError:
                 return
+            finally:
+                observability.clear_run()
         if following is not None:
             actor.send(run_id)
 
@@ -145,10 +149,34 @@ def enqueuer(broker: Broker) -> Callable[[str], None]:
     return enqueue
 
 
+class RedisDailySpend:
+    """当天累计花费，跨 Worker 共享：键按日期分，三天后自动过期。"""
+
+    def __init__(self, client: redis.Redis) -> None:
+        """绑定 Redis 客户端。"""
+        self._client = client
+
+    def add(self, yuan: float) -> float:
+        """累加并返回当天累计。Redis 不可用时只返回这一笔（单轮预算照常生效）。"""
+        key = f"presales:spend:{datetime.now().astimezone():%Y%m%d}"
+        try:
+            total = float(self._client.incrbyfloat(key, yuan))  # pyright: ignore[reportArgumentType]
+            self._client.expire(key, 3 * 24 * 3600)
+        except redis.RedisError:
+            return yuan
+        return total
+
+
 def default_deps(settings: Settings, client: redis.Redis) -> StageDeps:
-    """按本机配置组装编排依赖（数据库、事件总线）。"""
+    """按本机配置组装编排依赖（数据库、事件总线、当天花费计数）。"""
     engine = make_engine(settings.database_url)
-    return StageDeps(settings, load_config(), make_sessions(engine), RedisBus(client).publish)
+    return StageDeps(
+        settings,
+        load_config(),
+        make_sessions(engine),
+        RedisBus(client).publish,
+        RedisDailySpend(client),
+    )
 
 
 def redis_broker(settings: Settings) -> Broker:

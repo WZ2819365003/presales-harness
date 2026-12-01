@@ -63,3 +63,26 @@ scoring:
 retention:                   # 对象存储保留期（天），presales store setup 写成存储服务的生命周期规则
   log_days: 30               # logs/{编号}/：调用账本、录制、检查点、运行状态
   image_cache_days: 180      # cache/images/：跨运行图片缓存
+
+pricing:                     # 价目表：元 / 百万 token、元 / 张。只用于估算和熔断，实际扣费以供应商账单为准
+  checked: "2026-12-01"      # 上次核对日期；改价后同步更新
+  models:
+    doubao:                  # doubao-seed-2.1-pro。输入、输出取自官方发布报道；缓存价只有第三方来源
+      input: 6.0
+      cache_read: 1.2
+      output: 30.0
+      verified: false
+      source: "豆包 2.1 Pro 发布报道（2026-06）：输入 6 元、输出 30 元；缓存 1.2 元为第三方转述"
+    deepseek:                # 各方报价不一致，且常调价：用前请到 api-docs.deepseek.com 核对
+      input: 2.0
+      cache_read: 0.5
+      output: 8.0
+      verified: false
+      source: "未核实的兜底值"
+  image_yuan: 0.3            # 每张图。只找到海外美元价（约 0.045 美元），国内价待核对
+  image_verified: false
+  fallback_yuan_per_kchar: 0.06   # 没有历史真实运行可参考时，每千字文字费用的兜底估计
+
+budget:                      # 超过就停（budget_halted），提高预算后 retry 从检查点续跑
+  per_run_yuan: 5.0
+  per_day_yuan: 20.0

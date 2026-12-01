@@ -103,3 +103,17 @@ def test_second_holder_of_a_run_lock_is_told_busy(service):
     _, _, _, locks = service
     with locks.hold("RUN-x"), pytest.raises(RunBusyError), locks.hold("RUN-x"):
         pass
+
+
+def test_estimate_endpoint_and_cost_in_detail(service):
+    client, broker, worker, _ = service
+    guess = client.post("/api/runs/estimate", json={"length": 20000, "writer": "doubao"}).json()
+    assert guess["yuan"] > 0 and guess["budget_per_run"] > 0
+    assert client.post("/api/runs/estimate", json={"length": 10}).status_code == 422
+
+    created = client.post("/api/runs", json={"scenario": scenario(), "budget_yuan": 3.0}).json()
+    assert created["estimate"]["yuan"] > 0
+    broker.join("runs")
+    worker.join()
+    cost = client.get(f"/api/runs/{created['id']}").json()["cost"]
+    assert cost["budget"] == 3.0 and cost["spent"] == 0

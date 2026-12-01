@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 import pipeline
 import mini_gateway
 import runtime
-from presales.config import default_config
+from presales.config import default_config, token_prices
 from presales.domain.run_id import is_run_dir_name, new_run_id
 from presales.llm.local_ark import LocalArk, load_local_ark
 from presales.provenance import stamp
@@ -143,7 +143,7 @@ def worker(job_id, phase):
         job.pop("error", None)
         job.update(result)
         save(job)
-    print(sync_to_ledger(load_settings(), root(job_id)), flush=True)
+    print(sync_to_ledger(load_settings(), root(job_id), token_prices(default_config())), flush=True)
 
 
 def action(job_id, operation, payload):

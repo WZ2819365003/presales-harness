@@ -133,3 +133,89 @@ def test_requeue_refuses_non_failed_run(env):
     deps, _, _, run_dir = env
     with pytest.raises(ValueError, match="失败"):
         stages.requeue_failed(deps, RUN_ID, run_dir)
+
+
+def test_budget_overrun_halts_and_raised_budget_resumes(env, monkeypatch):
+    from presales.runtime.budget import BudgetExceededError
+
+    deps, calls, _, run_dir = env
+    original = stages._STAGE_FUNCS["write"]
+
+    def overspend(run):
+        raise BudgetExceededError("本轮已花约 5.20 元，超过单轮预算 5.00 元")
+
+    monkeypatch.setitem(stages._STAGE_FUNCS, "write", overspend)
+    with pytest.raises(stages.StageFailedError):
+        stages.run_next_stage(deps, RUN_ID, run_dir)
+    job = stages.RunFiles(run_dir).load()
+    assert job["status"] == "budget_halted"
+    with deps.db() as session:
+        checkpoint = stage_store.stage_states(session, RUN_ID)["write"].checkpoint
+        assert checkpoint is not None and checkpoint["budget"] is True
+
+    monkeypatch.setitem(stages._STAGE_FUNCS, "write", original)
+    stages.requeue_failed(deps, RUN_ID, run_dir, budget_yuan=8.0)
+    assert stages.RunFiles(run_dir).load()["budget_yuan"] == 8.0
+    _advance_all(deps, run_dir)
+    assert stages.RunFiles(run_dir).load()["status"] == "delivered"
+
+
+def test_meter_uses_run_budget_and_counts_previous_spend(env):
+    from presales.runtime.sessions import Ledger
+
+    deps, _, _, run_dir = env
+    stages.RunFiles(run_dir).update(budget_yuan=3.5)
+    Ledger(run_dir / "workspace").record(call="写-1", role="writer", tokens={}, cost=1.25)
+    run = stages._Run(RUN_ID, stages.RunFiles(run_dir), deps)
+
+    meter = stages._meter(run, stages.RunFiles(run_dir).load())
+
+    assert (meter.limits.per_run, meter.spent) == (3.5, 1.25)
+    assert meter.limits.per_day == deps.config.budget.per_day_yuan
+
+
+def test_new_run_carries_an_estimate(env):
+    _, _, _, run_dir = env
+    guess = stages.RunFiles(run_dir).load()["estimate"]
+    assert guess["yuan"] > 0
+    assert "兜底" in guess["basis"], "临时账本里没有历史真实运行，用兜底单价"
+
+
+def test_estimate_uses_history_of_real_runs(env):
+    from presales.storage.ledger_db import ModelCall
+
+    deps, _, _, _ = env
+    with deps.db.begin() as session:
+        run = session.get(Run, RUN_ID)
+        run.body_chars = 10_000
+        session.add(ModelCall(
+            run_id=RUN_ID, at=stages._now(), label="写", role="writer", slots={},
+            message_chars=1, input_tokens=100_000, cache_read_tokens=0, output_tokens=10_000,
+        ))  # fmt: skip
+
+    guess = stages.estimate_cost(deps, "doubao", 20_000, "placeholder")
+
+    assert "1 轮 doubao 真实运行" in guess.basis
+    assert guess.text_yuan == pytest.approx(0.9 / 10 * 20, abs=0.01)  # 0.9 元 / 万字 → 2 万字
+    assert guess.image_yuan == 0, "占位图不花钱"
+
+
+def test_each_stage_emits_a_span(env):
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+    deps, _, _, run_dir = env
+    _advance_all(deps, run_dir)
+
+    spans = {s.name: s for s in exporter.get_finished_spans()}
+    if not spans:
+        pytest.skip("本进程已设置过别的 TracerProvider")
+    assert {"stage write", "stage publish", "stage diagnose"} <= set(spans)
+    attributes = spans["stage write"].attributes
+    assert attributes is not None and attributes["presales.run_id"] == RUN_ID
