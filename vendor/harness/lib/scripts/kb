@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# 知识库抽取harness 的转发壳：本 harness 不依赖它的代码，只在同一 harness_project/ 下按相对路径调用。
+# 离线快照在 assets/知识库/（profiles/<体裁>/card.md）；没有知识库 harness 时照样可读。
+KB="$(cd "$(dirname "$0")/../.." && pwd)/../知识库抽取harness/kb"
+if [ ! -x "$KB" ]; then
+  echo "✗ 找不到知识库抽取harness（$KB）。离线快照：assets/知识库/profiles/<体裁>/card.md" >&2
+  exit 2
+fi
+exec "$KB" "$@"

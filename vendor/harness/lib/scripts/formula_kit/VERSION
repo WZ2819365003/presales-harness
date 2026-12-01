@@ -1,0 +1,72 @@
+0.2.0
+
+变更记录
+- 0.1.0  来源：通用专利 Harness 的公式四件（check_formula_sanity.py / hooks/formula_checker.py + hooks 插件框架 / check_numeric_consistency.py）与售前重写的输入层；七类失效模式、语法残骸自动修复、分段覆盖启发式、AST 白名单求值等判据一条未改，注释里的"为什么"原样保留。
+- 0.1.0  输入层统一：`[FORMULA:]` 单行标记、```formula 围栏、行内 `$…$` 三种源码形态进同一个 Corpus；单位表合并正文三形态（`$P$（kW）`／「单位为」／参数表）与围栏符号说明行；围栏未闭合报执行错误；行号映射保留（跨文件拼接后仍能定位到 文件:行）。
+- 0.1.0  协议适配：退出码 patent(0/1) / three(0/1/2)，执行错误取最坏码；台账与草稿路径全部参数注入（去 load_config/_paths）；去掉对 hooks 插件包的依赖，语法闸委托 sanity 改为直接 import 调用（不再解析 stdout）；新增 unknown_command 提示级判据（清单缺失即跳过）。
+- 0.1.1  `syntax --fix` 修后重扫、循环修到无可修项（≤5 轮）再算退出码：伴生项与同一行多残骸曾让修好的那一趟照样返 2（投标接线实测）。
+- 0.1.2  `symbol_two_definitions` 不再把数值代入式当第二个定义：右端无字母符号即判为同一定义的数值展开。工程文件惯例是「符号式＋紧跟代入式」（某综合能源认可稿第六章六式皆然），原判据会把规范写法判成违规；某能源未被拦只因其 R₁ 带 Unicode 下标、左端正则匹配不上，属侥幸。
+
+── 0.2.0（2026-09-20）：目录对齐 harness 框架 + 渲染器四处缺陷 + 视觉回归闸 ──
+起因：用户在真稿里踩到「嵌套重音渲成一串空心圆圈 ◌」（只能改写公式绕开），
+连带查出渲染器另三处同类缺陷。**根因是同一个**——渲染器"解析失败降级不崩"，
+于是所有失败都变成成稿里的乱码，而 159 条测试只断言 XML 有没有痕迹、从不看渲出来长什么样。
+
+- 0.2.0  [结构] 对齐 harness 框架（参照 通用售前方案Harness / 数据挖掘harness / 写作模块 0.3.0）：
+         顶层只留 README.md / VERSION / package.json / sync.py / fk 与六个目录——
+         skills/（五个 SKILL.md）、lib/（formula_kit、render、scripts、tests）、
+         assets/（presets、原件_专利版）、docs/、projects/、logs/。
+         根目录 `formula.js` 与 `formula_kit/` 保留**薄转发**（0.4.0 移除）；
+         `__pycache__`/`.pytest_cache`/`node_modules` 进 .gitignore。
+         **副本布局不变**：sync 仍写到消费方期望的 lib/scripts/formula_kit/ 平铺一层——
+         源仓的层级是给人看的，副本的层级是三个消费方的接线契约，不能一起动。
+- 0.2.0  [回灌补丁①] n 元算符（\sum/\int/\prod/\bigcup/\bigcap）上下限俱全、后接 `\left(` 时
+         被作用式为空 → Σ 后吐一个占位方块 □、被求和式被甩出求和号。
+         从写作模块 0.2.0 回灌 `normalizeLeftRight`：分析前把 `\left…\right` 改写成普通分组。
+         写作模块侧的待办文件与差异声明已删，两边同源。
+- 0.2.0  [P0·嵌套重音] `\overline{\log\dfrac{\hat b}{b}}` 渲成一串空心圆圈 ◌。
+         根因：重音用 **Unicode 组合字符**拼进 MathRun 的文本——单个拉丁字母碰巧能合成，
+         但组合符落在 `(` `/` 这类无法合成的字符上时，字体用虚位圆圈兜底。
+         改用原生 OMML：重音走 `m:acc`（重音符作 m:chr 属性）、顶线底线走 `m:bar`（pos=top/bot），
+         整个被修饰式当一个基，字体不参与合成，嵌套也不串味。
+- 0.2.0  [重音丢失] `\hat b`（不带花括号）的帽子**静默消失**。根因：token 流是
+         `cmd:hat` `sp` `ch:b`，`parseGroup` 把那个 `sp` 当成整个组消费掉了。
+         新增 `parseGroupOrAtom`（先跳空白再取组/原子），重音与顶线都改用它。
+- 0.2.0  [重音加在希腊字母] `\hat{\sigma}` 渲出游离的 `^`（多数字体没有 σ+U+0302 的合成字形）。
+         随 m:acc 一并修好。
+- 0.2.0  [重音丢失·bar/vec] `\bar x`、`\vec v` 与 `\hat b` 同源：不带花括号时重音全丢。
+         同由 parseGroupOrAtom 修好（0.1.2 实测三者都只剩基字母）。
+- 0.2.0  [顶线逐字母] `\overline{SOC}` 在 0.1.2 下是**三个字母各画一道短线**（逐字符拼 U+0305），
+         不是一条横跨的线。改走 m:bar 后整块一条线；`\overline{分式}` 也因此不再出 ◌。
+- 0.2.0  [字形] 新增 FONT_STYLE 表 → `m:rPr` 的 `m:scr`（字体族）与 `m:sty`（正/斜/粗）；
+         `\mathrm` 另加 `m:nor`。**逐条实测的行为差异**（LibreOffice，本机无 Word）：
+           · `\mathrm{RMSPE}`：0.1.2 斜体 → 0.2.0 **正体**，确有改善；
+           · `\mathcal{D}`：两版**都是普通斜体**，LibreOffice 忽略 m:scr，**没有花体**；
+           · `\mathbf{A}` / `\mathbb{E}`：同上，两版渲染无差别。
+         即 OMML 变正确了，但只有 `\mathrm` 在 LibreOffice 下看得出来。Word 未验证。
+         对照图：docs/基准渲染/对照_字形_修复前_0.1.2.png 与 对照_字形_修复后_0.2.0.png。
+         ⚠️ 订正：0.1.2 的 README 说这两个命令"只被识别、不改字形"——对 `\mathcal` 属实，
+         对 `\mathrm` 也属实（0.1.2 下确为斜体），但没说清改完之后渲染端认不认。
+- 0.2.0  [数字上标断字] `0.0642^{2}` 渲成 `0.064 2²`。根因：`TRAIL_IDENT_RE` 只认字母开头的
+         标识符，数字退化成 `buf.slice(-1)`。新增 `TRAIL_NUM_RE` 与 `trailingToken()`。
+- 0.2.0  [fail-loud] `parseFormula` 返回 `problems`（parse_error / unknown_command / empty_slot），
+         新增 `diagnose()`（连渲染后才暴露的空槽位与占位符一起查）与
+         `node lib/render/formula.js --check <文件…>`：**非零退出并指出「文件:行 + 源码」**，
+         默认开启，`--allow-degrade` 是显式旁路。语义与写作模块渲染器侧一致。
+- 0.2.0  [视觉回归闸] 新增 lib/tests/test_render_visual.py（8 条）：19 条样稿覆盖 13 个环境与
+         全部已修缺陷 → docx → soffice 转 PDF → pdftotext 取**文本层**，断言不出现
+         □ ◌ ⬚、反斜杠命令、`^{`/`_{`、begincases 这类残骸，并反向断言该出现的真的在；
+         基准 PNG 刷进 docs/基准渲染/。本机缺 soffice/pdftotext 则 skip（README 写明）。
+         ⚠️ 组合重音符那条判据**只能在 XML 层判**：LibreOffice 把 m:acc 抽成"基+组合符"，
+         正确实现在 pdftotext 里也会出现 U+0304——首版写在 PDF 层，一跑就假阳性。
+- 0.2.0  [测试] 159 → 170 条（3.9 / 3.12 双绿）。两条原本钉死"组合字符重音"旧行为的用例
+         改成断言原生 m:acc / m:bar，并补 `\hat b` 无花括号、重音加希腊字母、
+         `\overline{分式}` 无 ◌ 三条新回归。
+- 0.2.0  [文档] 0.1.x 时期的质量评估、分工与进展记录移到 docs/历史评估与分工_0.1.x.md；
+         README 改为五节形态（质量评估表逐件写明好在哪/瑕疵/这次改了什么）；
+         projects/README.md 新增「消费方版本现状」：售前与投标停在 0.1.1、源 0.2.0、
+         sync --check 返 2 —— **这是 0.1.2 发布后从未同步的旧账**（副本 sanity.py 与源差的
+         11 行正是 0.1.2 那条「代入式不是第二个定义」的修正，源侧该文件本次未改动），
+         升级需走消费方自己的契约指纹与闸清单验收，本模块不单方面动。
+- 0.2.0  [回灌收尾] 写作模块的副本升到 0.2.0、差异归零、docs/回灌公式模块_待办.md 删除；
+         它的 test_sync 从"允许声明过的差异"改回"逐字节一致"（写作模块 0.3.1）。

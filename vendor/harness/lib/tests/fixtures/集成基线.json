@@ -1,0 +1,75 @@
+{
+ "说明": "集成回归基线（对着锚点项目 20260806_新能源云计算中心算电协同 测出）。改动让某个闸多报或少报，测试会指出来；确认无误后跑 --accept 更新。",
+ "结构": {
+  "章数": 9,
+  "图数": 40,
+  "表数": 25,
+  "公式数": 13
+ },
+ "闸": {
+  "check_case_reference": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_colloquial": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_colloquial_docx": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_contract_integrity": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_draft_sync": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_fact_safety": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_figure_coverage": {
+   "exit": 1,
+   "hits": 12
+  },
+  "check_formula_sanity": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_formula_syntax": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_granularity": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_layout": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_numbering": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_numeric_consistency": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_page_budget": {
+   "exit": 0,
+   "hits": 0
+  },
+  "check_report_style": {
+   "exit": 1,
+   "hits": 1
+  },
+  "harness_doctor": {
+   "exit": 0,
+   "hits": 0
+  }
+ }
+}

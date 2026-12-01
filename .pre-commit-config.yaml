@@ -28,6 +28,8 @@ repos:
         name: 大文件拦截（>1 MB）
         entry: uv run check-added-large-files --maxkb=1024
         language: system
+        # Harness 快照里的案例图片和原稿单个最大约 5 MB，作为知识库整体入库
+        exclude: ^vendor/harness/
       - id: check-yaml
         name: YAML 语法
         entry: uv run check-yaml

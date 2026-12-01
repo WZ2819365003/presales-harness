@@ -1,0 +1,20 @@
+{
+  "kind": "kb_vendor_stamp",
+  "schema_version": 1,
+  "target": "售前",
+  "kb_version": "0.1.1",
+  "vendored_at": "2026-10-01",
+  "files": {
+    "__init__.py": "2d015706a46db19ebd774778b8fb4e558293339986afea35a7111fc9dac6392b",
+    "density_shouqian.py": "4f9a00bce35b7dbc88347e56878d93d9d3b985a3a8b3be4f6d0a9ddad862805a",
+    "ooxml_doc.py": "89ed95b7bc03b0fd562b760ea3efd20d7dc8683df34751d98baffc43efb2dea6",
+    "slicer_shouqian.py": "2d952b593562c5d6da407bdd5633e816b7a19a4752a93fa857d49de62d736592"
+  },
+  "sources": {
+    "__init__.py": "generated",
+    "density_shouqian.py": "lib/aggregate/density_shouqian.py",
+    "ooxml_doc.py": "lib/parsers/ooxml_doc.py",
+    "slicer_shouqian.py": "lib/extract/slicer_shouqian.py"
+  },
+  "note": "由 知识库抽取harness `./kb vendor --to 售前` 生成；副本与源漂移时 `./kb vendor --to 售前 --check` 返 2。不要手改副本：改 KB 源再同步。"
+}

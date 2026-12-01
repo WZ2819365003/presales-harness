@@ -1,0 +1,29 @@
+{
+  "name": "presales-harness",
+  "version": "1.0.0",
+  "description": "通用售前方案 Harness —— 配置驱动生成售前解决方案报告 Word",
+  "private": true,
+  "scripts": {
+    "gen": "node lib/scripts/generate_docx.js",
+    "costmodel": "python3 lib/scripts/build_cost_model.py",
+    "ingest:docx": "python3 lib/scripts/docx_case_ingest.py",
+    "切片": "cd ../知识库抽取harness && ./kb 导出 --target 售前",
+    "取参": "python3 lib/scripts/fetch_reference.py",
+    "test": "python3 -m pytest lib/tests -q",
+    "生图": "python3 lib/scripts/gen_image.py",
+    "出件": "python3 lib/scripts/release.py",
+    "新建项目": "python3 lib/scripts/new_project.py",
+    "预检": "python3 lib/scripts/harness_doctor.py",
+    "阶段": "python3 lib/scripts/harness_run.py",
+    "配图基准": "python3 lib/scripts/build_figure_baseline.py",
+    "配图图谱": "python3 lib/scripts/figure_plan.py",
+    "配图缺口": "python3 lib/scripts/check_figure_coverage.py",
+    "量尺": "python3 lib/scripts/measure_against_anchor.py",
+    "知识库导出": "cd ../知识库抽取harness && ./kb 导出 --target 售前 --write",
+    "知识库核对": "cd ../知识库抽取harness && ./kb 导出 --target 售前 --check && ./kb vendor --to 售前 --check",
+    "知识库": "lib/scripts/kb"
+  },
+  "dependencies": {
+    "docx": "8.5.0"
+  }
+}

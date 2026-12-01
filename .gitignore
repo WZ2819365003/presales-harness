@@ -1,5 +1,9 @@
 .runtime/
-vendor/
+# vendor/harness 是 Harness 快照，作为代码的一部分入库（2026-12-01 决定）；
+# 只忽略它的依赖目录和原工作区工具的本地配置。
+/vendor/harness/node_modules/
+/vendor/harness/.claude/
+/vendor/harness/.codex/
 artifacts/
 __pycache__/
 .DS_Store
