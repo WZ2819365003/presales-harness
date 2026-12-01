@@ -119,11 +119,15 @@ root_package = "presales"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "分层：上层可以依赖下层，下层不能依赖上层"
+name = "分层：上层可以依赖下层，下层不能依赖上层；同一行的模块互不依赖"
 type = "layers"
 layers = [
   "presales.cli",
-  "presales.storage",
+  "presales.pipeline",
+  "presales.agents | presales.publish",
+  "presales.gates | presales.figures | presales.finance | presales.scenario",
+  "presales.runtime",
+  "presales.llm | presales.storage",
   "presales.domain",
 ]
 

@@ -1,0 +1,265 @@
+"""写作代理：按批起草一节、按检查意见定点修订、逐节写作循环。
+
+* 起草：先写二级标题、引子段和前几个单元，再在同一会话里接着写后续单元。
+* 定点修订：代码按检查意见定位到单元，只让模型重写这些单元，再拼回原稿。
+* 篇幅只作建议：低于目标一定比例时给一次扩写机会，之后不论字数都放行。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from presales.agents import prompts
+from presales.agents.context import RunContext, SectionSpec
+from presales.domain import messages, text
+from presales.gates.sections import banned_phrases, check_section
+from presales.llm.models import MODELS
+from presales.scenario.retrieval import get_contract
+from presales.storage.files import write_json
+
+_FENCE = re.compile(r"^\s*```(?:markdown|md)?\s*\n|\n```\s*$", re.I)
+_PER_UNIT = re.compile(r"每单元约 (\d+) 字")
+MAX_ATTEMPTS = 4
+WHOLE = "整节"
+
+
+class SectionFailedError(RuntimeError):
+    """多稿之后仍有阻断问题。"""
+
+
+def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
+    """一节第一稿的写作消息槽位。"""
+    fill, block = get_contract(ctx.engine, spec.kind)
+    return {
+        messages.HEAD: f"现在撰写：## {spec.heading}",
+        "小节目标": spec.scope,
+        "成稿要求": prompts.instructions(spec, ctx.config.length.lead_chars),
+        "经验": ctx.lessons_text,
+        "禁用词": banned_phrases(ctx.work),
+        "交底": ctx.job["brief"],
+        "样板": json.dumps(spec.profile, ensure_ascii=False) + "\n" + spec.card,
+        "契约": block + "\n" + fill,
+    }
+
+
+def _ask(
+    ctx: RunContext, spec: SectionSpec, label: str, slots: Mapping[str, str]
+) -> tuple[str, dict]:
+    return ctx.sessions.ask(spec.chapter, label, slots)
+
+
+def draft(
+    ctx: RunContext, spec: SectionSpec, attempt: int, slots: Mapping[str, str]
+) -> tuple[str, dict[str, Any]]:
+    """写一稿：多单元时分批，第一批带二级标题和引子段，后续批次在同一会话里接着写。"""
+    batch = ctx.config.writing.batch_units
+    request = dict(slots)
+    if spec.units:
+        request[messages.HEAD] += (
+            "。本次先返回 ## 标题行、引子段和以下单元，到最后一个列出的单元为止：\n"
+            + prompts.unit_list(spec.units, 0, batch)
+        )
+    raw, receipt = _ask(ctx, spec, f"材料-{spec.key}-{attempt}", request)
+    body = text.clean(raw, spec.heading)
+    for start in range(batch, len(spec.units), batch):
+        more, _ = _ask(
+            ctx,
+            spec,
+            f"材料-{spec.key}-{attempt}-续{start // batch}",
+            {
+                messages.HEAD: f"接着写 ## {spec.heading} 的以下单元，"
+                "只返回这些 ### 单元，不重复已写内容：\n"
+                + prompts.unit_list(spec.units, start, start + batch)
+            },
+        )
+        body = body.rstrip() + "\n\n" + text.clean(more, spec.heading, partial=True)
+    return text.clean(body, spec.heading, spec.titles), receipt
+
+
+def _revision_request(spec: SectionSpec, targets: Sequence[str], problems: Sequence[str]) -> str:
+    cover = {u["标题"]: u["覆盖"] for u in spec.units}
+    per = next((int(m.group(1)) for p in problems if (m := _PER_UNIT.search(p))), 0)
+    grow = f"，扩写到约 {per} 字" if per else ""
+    asks = [
+        f"引子段（连同 ## {spec.heading} 标题行返回）"
+        if t == text.LEAD
+        else f"### {t}（覆盖：{cover.get(t, '')}{grow}）"
+        for t in targets
+    ]
+    return (
+        f"上一稿 ## {spec.heading} 未通过检查。只重写下列部分，按顺序返回这些部分的完整内容，"
+        "引子段连同 ## 标题行、单元连同 ### 标题行，其余部分保持不变不要返回：\n" + "\n".join(asks)
+    )
+
+
+def merge_revision(spec: SectionSpec, body: str, reply: str, targets: Sequence[str]) -> str:
+    """把模型重写的块换回原稿；只采纳被要求重写的块，缺失的单元按规划顺序补入。"""
+    reply = _FENCE.sub("", reply.strip())
+    if not reply.startswith("## "):
+        reply = "## " + spec.heading + "\n\n" + reply
+    returned = dict(text.blocks(reply))
+    merged = []
+    for name, old in text.blocks(body):
+        new = returned.get(name)
+        if (
+            name == text.LEAD
+            and text.LEAD in targets
+            and returned.get(text.LEAD, "").strip() != "## " + spec.heading
+        ):
+            new = returned[text.LEAD]
+        merged.append((name, new if (new and name in targets) else old))
+    titles = spec.titles
+    if not titles or [n for n, _ in merged][1:] != titles:
+        have = dict(merged)
+        have.update({n: t for n, t in returned.items() if n in titles})
+        merged = [(text.LEAD, have.get(text.LEAD, ""))] + [
+            (t, have[t]) for t in titles if t in have
+        ]
+    return text.join(merged)
+
+
+def revise(
+    ctx: RunContext, spec: SectionSpec, attempt: int, body: str, problems: Sequence[str]
+) -> tuple[str, dict[str, Any], list[str]]:
+    """定点修订：只重写被定位到的块，代码换回原稿。定位不到时整节修改。
+
+    Returns:
+        (新正文, 回执, 重写了哪些块)
+    """
+    targets = text.locate(problems, body, spec.titles)
+    feedback = messages.compact_feedback(problems, ctx.config.context.budgets["退改"])
+    label = f"材料-{spec.key}-{attempt}"
+    if not targets:
+        head = f"上一稿 ## {spec.heading} 未通过检查。只改下列句子，其余保持原样，返回完整小节。"
+        raw, receipt = _ask(ctx, spec, label, {messages.HEAD: head, "退改": feedback})
+        return text.clean(raw, spec.heading, spec.titles), receipt, [WHOLE]
+    request = {messages.HEAD: _revision_request(spec, targets, problems), "退改": feedback}
+    raw, receipt = _ask(ctx, spec, label, request)
+    merged = merge_revision(spec, body, raw, targets)
+    return text.clean(merged, spec.heading, spec.titles), receipt, list(targets)
+
+
+def _cached_body(ctx: RunContext, spec: SectionSpec) -> tuple[str | None, list[str]]:
+    """续跑时复用已通过的稿；旧稿过不了现在的检查就返回其问题。"""
+    saved_path = ctx.logs / f"section-{spec.key}.json"
+    if not saved_path.is_file():
+        return None, []
+    body = json.loads(saved_path.read_text())["body"]
+    problems = check_section(ctx.work, spec, body, ctx.config.writing)
+    return (body, []) if not problems else (None, problems)
+
+
+def _first_attempt(ctx: RunContext, key: str) -> int:
+    done = [int(f.stem.rsplit("-", 1)[1]) for f in ctx.logs.glob(f"section-{key}-attempt-*.json")]
+    return max(done, default=0) + 1
+
+
+def _advice(ctx: RunContext, spec: SectionSpec, body: str) -> str | None:
+    rules = ctx.config.length
+    return text.length_advice(
+        body,
+        spec.target,
+        len(spec.units),
+        advice_ratio=rules.advice_ratio,
+        lead_chars=rules.lead_chars,
+    )
+
+
+def _log_attempt(ctx: RunContext, spec: SectionSpec, attempt: int, record: dict[str, Any]) -> None:
+    body = record.pop("body")
+    (ctx.logs / f"section-{spec.key}-attempt-{attempt}.md").write_text(body)
+    write_json(
+        ctx.logs / f"section-{spec.key}-attempt-{attempt}.json",
+        {
+            **record,
+            "target": spec.target,
+            "han": text.prose_han(body),
+            "units": spec.titles,
+            "figures_required": spec.figures,
+            "figures_marked": len(text.FIGURE_MARK.findall(body)),
+        },
+    )
+
+
+def write_section(
+    ctx: RunContext, spec: SectionSpec, done_in_chapter: Sequence[str], extra: Mapping[str, str]
+) -> str:
+    """写好一节：起草 → 检查 → 定点修订（至多四稿），通过后存档并返回正文。
+
+    Args:
+        ctx: 这一轮的环境。
+        spec: 这一节的要求。
+        done_in_chapter: 同章已定稿的小节正文（会话里没有时作为衔接材料）。
+        extra: 额外槽位，如全文分工、其他章摘要卡。
+
+    Raises:
+        SectionFailedError: 多稿后仍有阻断问题。
+    """
+    cached, cached_problems = _cached_body(ctx, spec)
+    if cached is not None:
+        return cached
+    if cached_problems:
+        ctx.event("退改", f"{spec.key} 旧稿在同口径草稿检查中退回", "\n".join(cached_problems))
+    slots = section_slots(ctx, spec)
+    if ctx.sessions.sessions.get(spec.chapter) in (None, "") and done_in_chapter:
+        slots["衔接"] = "\n\n".join(done_in_chapter)
+    slots.update(extra)
+    return _attempt_loop(ctx, spec, slots)
+
+
+def _attempt_loop(ctx: RunContext, spec: SectionSpec, slots: Mapping[str, str]) -> str:
+    model = MODELS[ctx.job["writer"]]
+    start = _first_attempt(ctx, spec.key)
+    body: str | None = None
+    problems: list[str] = []
+    expanded = False
+    for attempt in range(start, start + MAX_ATTEMPTS):
+        if body is None:
+            ctx.event(
+                "写作",
+                f"{model.label} 开始 {spec.key} {spec.heading} 第 {attempt} 稿"
+                f"（第 {spec.chapter} 章会话，"
+                f"{len(spec.units) or 1} 个单元，目标约 {spec.target or '—'} 字）",
+            )
+            body, receipt = draft(ctx, spec, attempt, slots)
+            touched = [WHOLE]
+        else:
+            body, receipt, touched = revise(ctx, spec, attempt, body, problems)
+            ctx.event("写作", f"{spec.key} 第 {attempt} 稿只重写：{'、'.join(touched)}")
+        problems = check_section(ctx.work, spec, body, ctx.config.writing)
+        advice = _advice(ctx, spec, body)
+        _log_attempt(
+            ctx,
+            spec,
+            attempt,
+            {"body": body, "receipt": receipt, "model": model.model_id, "problems": problems,
+             "advice": advice, "rewrote": touched},
+        )  # fmt: skip
+        if not problems and advice and not expanded and attempt < start + MAX_ATTEMPTS - 1:
+            expanded = True
+            problems = [advice]
+            ctx.event(
+                "篇幅",
+                f"{spec.key} 约 {text.prose_han(body)} 字，目标约 {spec.target} 字，按建议扩写一次",
+            )
+            continue
+        if not problems:
+            return _accept(ctx, spec, body, {"receipt": receipt, "attempt": attempt})
+        ctx.event("退改", f"{spec.key} 第 {attempt} 稿退回", "\n".join(problems))
+    raise SectionFailedError(
+        f"{spec.key} 多稿仍有阻断问题（标题、表、插图、口语或颗粒度），详见逐稿日志。"
+    )
+
+
+def _accept(ctx: RunContext, spec: SectionSpec, body: str, record: dict[str, Any]) -> str:
+    han = text.prose_han(body)
+    write_json(
+        ctx.logs / f"section-{spec.key}.json",
+        {"body": body, **record, "han": han, "target": spec.target},
+    )
+    note = f"（篇幅达成 {han / spec.target:.0%}）" if spec.target else ""
+    ctx.event("写作", f"{spec.key} 已通过逐节检查{note}")
+    return body

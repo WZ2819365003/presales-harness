@@ -25,47 +25,19 @@ class ReplaySessions(_replay.ReplaySessions):
         return super().ask(chapter, label, slots, agent=agent)
 
 
-def run_offline(scenario: dict, rows: list[dict], work: Path, *, length: int = 20000,
-                writer: str = "doubao", nearest: bool = False, lessons_store: Path | None = None,
-                publish: bool = False, figure_mode: str = "placeholder") -> dict:
-    """离线重跑：规划 + 两批写作；publish=True 时继续插图、装配、落盘钩子、发布 Word。
+def run_offline(scenario, rows, work, *, length=20000, writer="doubao", nearest=False,
+                lessons_store=None, publish=False, figure_mode="placeholder"):
+    """已迁到 presales.pipeline.offline.run_offline（P1）；返回旧格式的字典。"""
+    from dataclasses import replace
 
-    模型回复全部取自录制；配图默认用本地占位图。整个过程不调用任何模型或生图接口。
+    from presales.pipeline import materials as _materials
+    from presales.pipeline.offline import OfflineOptions, run_offline as _run
+    from presales.settings import load_settings
 
-    Returns:
-        {"sections"（写作完成时的正文）, "sessions", "events", "result"（发布结果，未发布时为 None）}
-    """
-    from benchmark import asset_pass, case
-    from materials import lessons, workflow
-
-    job = {**scenario, **workflow.validate({**scenario, "length": length, "figure_mode": figure_mode}),
-           "writer": writer}
-    events: list[tuple[str, str]] = []
-
-    def event(label, message, detail=""):
-        events.append((label, message))
-
-    original = lessons.STORE
+    paths = _materials.paths_from(load_settings())
     if lessons_store is not None:
-        lessons.STORE = lessons_store
-    result = None
-    try:
-        cfg, locked = workflow.setup(work, job)
-        cards = {}
-        for i, (_, units) in enumerate(case.CHAPTERS, 1):
-            for j, unit in enumerate(units, 1):
-                key = f"{i}{j}"
-                name, ref, kind, _ = unit
-                card, retrieval = asset_pass.asset_card(work, key, name, ref, kind)
-                cards[key] = (unit, case.case_profile(work, ref), card, retrieval)
-        sessions = ReplaySessions(work, context.Ledger(work), len(case.CHAPTERS) + 1, rows, nearest=nearest)
-        sections = workflow.write_waves(sessions, job, work, cards, event)
-        written = dict(sections)  # 插图回填与装配会就地改写正文，先留一份写作完成时的副本
-        if publish:
-            figures = {slot: workflow.do_figure(work, slot, event) for slot in sorted(workflow.TECHNICAL)}
-            figures.update(workflow.render_marked(work, sections, event))
-            approved = workflow.finalize(work, job, cfg, locked, sections, figures)
-            result = workflow.publish(work, cfg, approved, figures, event)
-    finally:
-        lessons.STORE = original
-    return {"sections": written, "sessions": sessions, "events": events, "result": result}
+        paths = replace(paths, lessons=lessons_store)
+    options = OfflineOptions(length, writer, nearest, publish, figure_mode)
+    result = _run(scenario, rows, work, (default_config(), paths), options)
+    return {"sections": result.sections, "sessions": result.sessions, "events": result.events,
+            "result": result.published}

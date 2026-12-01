@@ -1,0 +1,395 @@
+"""多章售前方案的流水线：校验输入 → 建项目 → 取材 → 规划 → 两批写作 → 配图 → 装配发布 → 学经验。"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from presales.agents import planner, writer
+from presales.agents.context import FINANCE_KIND, EventFn, RunContext, SectionSpec
+from presales.agents.prompts import WRITER_SYSTEM
+from presales.config import AppConfig
+from presales.domain import length as length_rules
+from presales.domain import plan as plan_rules
+from presales.figures import images, placement
+from presales.finance import report
+from presales.publish import assemble
+from presales.runtime import harness, opencode, sessions
+from presales.scenario import retrieval, template
+from presales.settings import Settings
+from presales.storage.files import read_json, write_json
+from presales.storage.lessons_store import LessonsStore
+
+FIELDS = {
+    "年迁移电量": (1, 100_000_000),
+    "综合价差": (0.001, 100),
+    "系统建设投资": (1, 100_000_000),
+    "固定年运营费": (0, 100_000_000),
+    "系统折旧年限": (1, 40),
+}
+_CAPTION_MAX, _PROMPT_MAX = 64, 2600
+_RESOURCE_ROWS, _RESOURCE_CELL_MAX = (1, 12), 120
+PLANNER_SESSIONS = 1
+
+
+class InvalidPayloadError(ValueError):
+    """提交的情景不完整或超出范围。"""
+
+
+@dataclass(frozen=True)
+class Paths:
+    """流水线用到的目录：Harness 快照、篇幅标尺、图片缓存、经验库。"""
+
+    engine: Path
+    ruler: Path
+    image_cache: Path
+    lessons: Path
+
+
+def paths_from(settings: Settings) -> Paths:
+    """从运行配置取流水线用到的目录。"""
+    return Paths(
+        settings.vendor_harness_dir,
+        settings.length_ruler,
+        settings.image_cache_dir,
+        settings.lessons_path,
+    )
+
+
+def _check_financial(financial: Any) -> None:
+    if not isinstance(financial, dict) or set(financial) != set(FIELDS):
+        raise InvalidPayloadError("请填写完整的试算参数。")
+    for key, (low, high) in FIELDS.items():
+        value = financial[key]
+        if type(value) not in (int, float) or not low <= value <= high:
+            raise InvalidPayloadError(f"{key}超出试算范围。")
+    if not isinstance(financial["系统折旧年限"], int):
+        raise InvalidPayloadError("折旧期须为整年。")
+
+
+def _check_images(found: Any, slots: set[str]) -> None:
+    if not isinstance(found, dict) or set(found) != slots:
+        raise InvalidPayloadError("请填写站区、架构与试点流程三个图位。")
+    for row in found.values():
+        ok = isinstance(row, dict) and all(
+            isinstance(row.get(k), str) and 1 <= len(row[k].strip()) <= n
+            for k, n in (("caption", _CAPTION_MAX), ("prompt", _PROMPT_MAX))
+        )
+        if not ok or re.search(r"[\[\]|\r\n]", row["caption"]):
+            raise InvalidPayloadError("图题与豆包提示词格式无效。")
+
+
+def _check_resources(resources: Any) -> None:
+    def is_cell(cell: Any) -> bool:
+        return (
+            isinstance(cell, str)
+            and 1 <= len(cell.strip()) <= _RESOURCE_CELL_MAX
+            and not re.search(r"[|\r\n]", cell)
+        )
+
+    ok = (
+        isinstance(resources, list)
+        and _RESOURCE_ROWS[0] <= len(resources) <= _RESOURCE_ROWS[1]
+        and all(
+            isinstance(row, list) and len(row) == 3 and all(map(is_cell, row)) for row in resources
+        )  # noqa: PLR2004
+    )
+    if not ok:
+        raise InvalidPayloadError("测算资源须提供名称、规模口径与确认依据。")
+
+
+def figure_mode(value: Any) -> str:
+    """校验配图模式；空值取默认。"""
+    if value in (None, ""):
+        return images.DEFAULT_MODE
+    if value not in images.MODES:
+        raise InvalidPayloadError("配图模式须为 cache-first、cache-only、generate 或 placeholder。")
+    return value
+
+
+def validate_payload(payload: Mapping[str, Any], config: AppConfig) -> dict[str, Any]:
+    """校验情景里的测算参数、技术图位、资源表、篇幅与配图模式，返回规整后的字段。
+
+    Raises:
+        InvalidPayloadError: 不完整或超出范围（篇幅越界时是 InvalidTargetError）。
+    """
+    _check_financial(payload.get("financial"))
+    _check_images(payload.get("images"), set(config.figures.technical_slots))
+    _check_resources(payload.get("resources"))
+    return {
+        **{key: payload[key] for key in ("financial", "images", "resources")},
+        "length": length_rules.validate_target(payload.get("length"), config.length),
+        "figure_mode": figure_mode(payload.get("figure_mode")),
+    }
+
+
+def _declare_figures(outline: Path) -> None:
+    """大纲里预声明每节的图表数：有固定图位的节 1 图 1 表，其余 0 图 1 表。"""
+    number = ""
+    lines = []
+    for line in outline.read_text().splitlines():
+        match = re.match(r"### (\d+)\.(\d+) ", line)
+        if match:
+            number = match[1] + match[2]
+        if line.startswith("图表："):
+            line = "图表：" + ("1 图 1 表" if number in retrieval.FIGURE_SLOTS else "0 图 1 表")
+        lines.append(line)
+    outline.write_text("\n".join(lines) + "\n")
+
+
+def setup_project(work: Path, job: Mapping[str, Any], engine: Path) -> tuple[dict, dict]:
+    """建项目并跑完 p0 至 p3a，返回 (项目配置, 锁定载荷)。"""
+    project_config, locked = template.prepare(work, job, engine)
+    project = work / "project"
+    for folder in ("素材库/AI生图", "中间件/模型包", "中间件/已审"):
+        (project / folder).mkdir(exist_ok=True, parents=True)
+    write_json(work / "figure-jobs.json", job["images"])
+    write_json(work / "figure-policy.json", {"mode": job.get("figure_mode", images.DEFAULT_MODE)})
+    _declare_figures(project / "预处理/大纲.md")
+    report.register_locked(work)
+    for name, args in (
+        ("harness_run.py", ("run", "p0")),
+        ("harness_run.py", ("run", "p1")),
+        ("figure_plan.py", ()),
+        ("harness_run.py", ("run", "p2")),
+        ("harness_run.py", ("run", "p3a")),
+    ):
+        harness.run_gate(work, name, *args)
+    return project_config, locked
+
+
+@dataclass(frozen=True)
+class SectionMaterial:
+    """一节写作前备好的材料：模板行、认可稿结构画像、写法提炼卡、召回登记。"""
+
+    unit: tuple[Any, ...]
+    profile: dict[str, Any]
+    card: str
+    retrieval: dict[str, Any]
+
+
+def collect_materials(work: Path) -> dict[str, SectionMaterial]:
+    """为每节召回写法样板、取认可稿结构画像。"""
+    materials = {}
+    for i, (_, units) in enumerate(template.CHAPTERS, 1):
+        for j, unit in enumerate(units, 1):
+            key = f"{i}{j}"
+            name, ref, kind, _ = unit
+            card, found = retrieval.asset_card(work, key, name, ref, kind)
+            materials[key] = SectionMaterial(unit, template.case_profile(work, ref), card, found)
+    write_json(work / "logs/retrieval.json", {k: v.retrieval for k, v in materials.items()})
+    return materials
+
+
+def _unit_sizes(
+    work: Path, materials: Mapping[str, SectionMaterial], config: AppConfig
+) -> dict[str, int]:
+    sizes = {}
+    for key, material in materials.items():
+        if material.unit[2] == FINANCE_KIND:
+            continue
+        card = work / "project/中间件/retrieval_log" / f"{key}.md"
+        text = card.read_text() if card.is_file() else None
+        sizes[key] = length_rules.unit_size_from_card(text, config.length)
+    return sizes
+
+
+def _section_spec(
+    key: str,
+    material: SectionMaterial,
+    value: plan_rules.Plan,
+    budget: plan_rules.UnitBudget,
+    figures: int,
+) -> SectionSpec:
+    heading, _, kind, scope = material.unit
+    narrative = key in budget.sizes
+    return SectionSpec(
+        key=key,
+        heading=heading,
+        kind=kind,
+        scope=scope,
+        profile=material.profile,
+        card=material.card,
+        target=(
+            length_rules.section_target(
+                len(value["单元"][key]), budget.sizes[key], budget.rules.lead_chars
+            )
+            if narrative
+            else None
+        ),
+        units=tuple(plan_rules.units_of(value, key)) if narrative else (),
+        figures=figures,
+    )
+
+
+def _figure_need(
+    ctx: RunContext, ruler: Mapping[str, Any], value: plan_rules.Plan, budget: plan_rules.UnitBudget
+) -> dict[str, int]:
+    figures = ctx.config.figures
+    floor = length_rules.figure_floor(budget.target, ruler, figures)
+    alloc = {k: len(value["单元"][k]) for k in budget.sizes}
+    need = length_rules.figure_plan(floor - figures.fixed, alloc, set(figures.technical_slots))
+    ctx.event(
+        "配图",
+        f"图下限 {floor} 张（固定 {figures.fixed} 张），"
+        f"各节需自行插图：{'、'.join(f'{k}×{n}' for k, n in need.items() if n) or '无'}",
+    )
+    write_json(
+        ctx.logs / "figure-floor.json", {"floor": floor, "fixed": figures.fixed, "need": need}
+    )
+    return need
+
+
+def write_waves(
+    ctx: RunContext, materials: Mapping[str, SectionMaterial], ruler: Mapping[str, Any]
+) -> dict[str, str]:
+    """先规划分工与篇幅，再分两批写：第一批写各章第一节，第二批带着第一批的摘要卡写各章其余小节。"""
+    sections = {key: m.unit for key, m in materials.items()}
+    headings = {key: u[0] for key, u in sections.items()}
+    budget = plan_rules.UnitBudget(
+        ctx.job.get("length") or ctx.config.length.default_target,
+        _unit_sizes(ctx.work, materials, ctx.config),
+        ctx.config.length,
+    )
+    value = planner.make_plan(ctx, sections, budget)
+    need = _figure_need(ctx, ruler, value, budget)
+    waves: dict[int, list[str]] = {}
+    for key in materials:
+        waves.setdefault(int(key[1:]), []).append(key)
+    bodies: dict[str, str] = {}
+    cards: dict[str, dict[str, Any]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(template.CHAPTERS)) as pool:
+        for order in sorted(waves):
+            jobs = {}
+            for key in waves[order]:
+                spec = _section_spec(key, materials[key], value, budget, need.get(key, 0))
+                done = [bodies[k] for k in sorted(bodies) if k[0] == key[0]]
+                others = [cards[k] for k in sorted(cards) if k[0] != key[0]]
+                extra = {"分工": plan_rules.division(value, key, headings)}
+                if others:
+                    extra["定稿摘要"] = plan_rules.board_text(others)
+                jobs[key] = pool.submit(writer.write_section, ctx, spec, done, extra)
+            for key, future in jobs.items():
+                bodies[key] = future.result()
+                cards[key] = plan_rules.card(key, headings[key], bodies[key], value)
+            planner.save_cards(ctx.work, cards)
+            ctx.event("状态板", f"第 {order} 批 {len(jobs)} 节定稿，摘要卡已更新")
+    return bodies
+
+
+AGENTS = {
+    "writer": opencode.AgentSpec("按任务资料撰写指定章节，只返回正文 Markdown。", WRITER_SYSTEM),
+    "planner": opencode.AgentSpec("统稿规划：分配要点到主述小节。", plan_rules.PLANNER_SYSTEM),
+}
+
+
+def inject_lessons(ctx: RunContext, store: LessonsStore) -> None:
+    """本轮开始时读一次往次经验，各节看到的经验一致。"""
+    text, keys = store.slot_text()
+    ctx.lessons_text = text
+    write_json(ctx.logs / "lessons-injected.json", {"keys": keys, "text": text})
+    if keys:
+        ctx.event("经验", f"向写作会话注入 {len(keys)} 条往次经验")
+
+
+@dataclass(frozen=True)
+class LiveRuntime:
+    """真实运行需要的东西：OpenCode 可执行文件与模型路由。"""
+
+    binary: Path
+    route: opencode.ModelRoute
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """建项目与取材的结果。"""
+
+    project_config: dict[str, Any]
+    locked: dict[str, Any]
+    materials: dict[str, SectionMaterial]
+
+
+def prepare(work: Path, job: Mapping[str, Any], event: EventFn, engine: Path) -> Prepared:
+    """建项目、跑前置闸门、为每节取材。"""
+    event("建档", "启动多章售前流程。")
+    project_config, locked = setup_project(work, job, engine)
+    materials = collect_materials(work)
+    total = sum(m.retrieval["样板数"] for m in materials.values())
+    event("取材", f"为 {len(materials)} 节召回 {total} 条写法样板")
+    return Prepared(project_config, locked, materials)
+
+
+@dataclass
+class Written:
+    """写作阶段的产出：写作完成时的正文快照、要插图的正文、全部图片登记。"""
+
+    snapshot: dict[str, str]
+    sections: dict[str, str]
+    figures: dict[str, dict[str, Any]]
+
+
+def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prepared) -> Written:
+    """注入经验 → 技术图位与两批写作并行 → 插图（就地把标记换成图片行）。"""
+    inject_lessons(ctx, store)
+    ruler = read_json(paths.ruler)
+    slots = sorted(ctx.config.figures.technical_slots)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(slots)) as pool:
+        technical = {
+            slot: pool.submit(
+                placement.render_technical, ctx.work, slot, ctx.event, paths.image_cache
+            )
+            for slot in slots
+        }
+        sections = write_waves(ctx, prepared.materials, ruler)
+        figures = {key: future.result() for key, future in technical.items()}
+    snapshot = dict(sections)
+    figures.update(placement.render_marked(ctx.work, sections, ctx.event, paths.image_cache))
+    opened = len([s for s in ctx.sessions.sessions.values() if s])
+    ctx.event("会话", f"模型会话 {opened} 个（上限 {ctx.sessions.cap}，含规划 1 个）")
+    return Written(snapshot, sections, figures)
+
+
+def publish_all(ctx: RunContext, prepared: Prepared, written: Written) -> dict[str, Any]:
+    """装配四章、跑写后钩子与 Harness 出件，交付 Word。"""
+    parts = assemble.Assembly(
+        prepared.project_config, prepared.locked, written.sections, written.figures
+    )
+    approved = assemble.finalize(ctx.work, ctx.job, parts)
+    return assemble.publish(ctx.work, prepared.project_config, approved, written.figures, ctx.event)
+
+
+def learn(store: LessonsStore, work: Path, event: EventFn) -> None:
+    """本轮结束后从退改里学习经验。"""
+    learned = store.learn_from_run(work, work.parent.name)
+    if not learned.get("跳过"):
+        event(
+            "经验",
+            f"从本轮退改学习：命中 {learned['命中']} 类，新增 {learned['新增']}，"
+            f"恢复 {learned['恢复']}，降级 {learned['降级']}",
+        )
+
+
+def execute(
+    work: Path,
+    job: Mapping[str, Any],
+    event: EventFn,
+    config: AppConfig,
+    deps: tuple[Paths, LiveRuntime],
+) -> dict[str, Any]:
+    """真实跑完整一轮（会调用模型 API），返回发布结果（Word 文件名等）。"""
+    paths, live = deps
+    prepared = prepare(work, job, event, paths.engine)
+    store = LessonsStore(paths.lessons, config.lessons)
+    config_path = opencode.write_config(work, live.route, job["writer"], AGENTS)
+    env = opencode.server_env(work, config_path, live.route)
+    cap = len(template.CHAPTERS) + PLANNER_SESSIONS
+    with opencode.OpencodeServer(live.binary, work, env) as server:
+        pool = sessions.ChapterSessions(server, work, sessions.Ledger(work), cap, config.context)
+        ctx = RunContext(work, job, event, pool, config, paths.engine)
+        result = publish_all(ctx, prepared, write_all(ctx, store, paths, prepared))
+    learn(store, work, event)
+    return result

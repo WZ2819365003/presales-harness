@@ -1,0 +1,110 @@
+"""逐节检查：先做代码层面的结构检查，再调用 Harness 的口语、颗粒度、报告体三道闸。
+
+只返回阻断问题；按目标字数的篇幅只是建议（presales.domain.text.length_advice），不在这里拦。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from presales.config import WritingConfig
+from presales.domain.section import SectionSpec
+from presales.domain.text import FIGURE_MARK, prose_han
+from presales.runtime import harness
+
+_HEADING = re.compile(r"(?m)^(#{1,6}) (.+?)[ \t]*$")
+_TABLE_RULE = re.compile(r"(?m)^\| *[-: ]+\|")
+_BLOCKING_COUNT = re.compile(r"阻断\s*([1-9]\d*)\s*处")
+_SELFREF_LINE = re.compile(r"(?<![成资])本(?:节(?![约省])|章|维度|小节|表|图)")
+_LINT_CHARS = 2000
+_HARNESS_CHECKS = (
+    ("check_colloquial.py", ()),
+    ("check_granularity.py", ("--strict",)),
+    ("check_report_style.py", ("--hook",)),
+)
+_FATAL = 2
+
+
+def banned_phrases(work: Path) -> str:
+    """口语词表里的阻断级词条，写作前告诉模型，减少事后退改。"""
+    path = work / "assets/contracts/口语词表.json"
+    if not path.is_file():
+        return ""
+    table = json.loads(path.read_text())
+    words = [
+        row["词"]
+        for rows in table.values()
+        if isinstance(rows, list)
+        for row in rows
+        if isinstance(row, dict) and row.get("级别") == "阻断" and row.get("词")
+    ]
+    return "、".join(dict.fromkeys(words))
+
+
+def _structure_problems(spec: SectionSpec, body: str, writing: WritingConfig) -> list[str]:
+    problems = []
+    have = len(FIGURE_MARK.findall(body))
+    if have < spec.figures:
+        problems.append(
+            f"需要插图：本小节至少插入 {spec.figures} 张示意图，现有 {have} 张。"
+            "在适合图示的单元里先写一句引出句（……如下图所示。），"
+            "下一行单独写 [FIGURE: 图题 | 画面描述]。"
+        )
+    found = _HEADING.findall(body.split("\n", 1)[-1])
+    if not body.startswith("## " + spec.heading + "\n") or found != [
+        ("###", t) for t in spec.titles
+    ]:
+        want = "、".join("### " + t for t in spec.titles) or "无"
+        problems.append(f"开篇必须是给定二级标题；三级标题须依次为：{want}；不得有其他标题。")
+    # 没有篇幅目标时才拦绝对下限；单元级的真实下限由颗粒度闸（认可稿标定）负责。
+    floor = writing.min_chars_finance if spec.is_finance else writing.min_chars_narrative
+    if not spec.target and prose_han(body) < floor:
+        problems.append(f"正文太短：约 {prose_han(body)} 字，低于下限 {floor} 字。")
+    if not spec.is_finance and not _TABLE_RULE.search(body):
+        problems.append("缺少必需的决策表。")
+    return problems
+
+
+def _is_blocking(check: str, returncode: int, output: str) -> bool:
+    if returncode >= _FATAL:
+        return True
+    # 口语闸的提示级命中（如「任何以」误中「何以」）不退改，只有阻断级才退改。
+    is_hard_hit = bool(_BLOCKING_COUNT.search(output)) or "❌" in output
+    return bool(returncode) and check == "check_colloquial.py" and is_hard_hit
+
+
+def _harness_problems(work: Path, key: str, body: str) -> list[str]:
+    folder = work / "logs/预检/草稿"
+    folder.mkdir(exist_ok=True, parents=True)
+    path = folder / f"{key}.md"
+    path.write_text(body)
+    problems = []
+    for check, args in _HARNESS_CHECKS:
+        result = harness.run_script(work, check, str(path), *args)
+        output = result.stdout + result.stderr
+        if not _is_blocking(check, result.returncode, output):
+            continue
+        message = output.replace(str(work) + "/", "")[-_LINT_CHARS:]
+        if "文档部件自指密度" in message:
+            lines = [
+                f"第 {i} 行：{line}"
+                for i, line in enumerate(body.splitlines(), 1)
+                if _SELFREF_LINE.search(line)
+            ]
+            message += "\n逐句改写以下命中行，改用业务对象作主语：\n" + "\n".join(lines)
+        problems.append(message)
+    return problems
+
+
+def check_section(work: Path, spec: SectionSpec, body: str, writing: WritingConfig) -> list[str]:
+    """逐节检查，返回阻断问题（空列表表示通过）。
+
+    Args:
+        work: 工作区（含 Harness 脚本）。
+        spec: 这一节的要求（标题、单元、插图数、篇幅目标）。
+        body: 正文。
+        writing: 写作参数（无篇幅目标时的绝对下限）。
+    """
+    return _structure_problems(spec, body, writing) + _harness_problems(work, spec.key, body)
