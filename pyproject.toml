@@ -125,7 +125,7 @@ layers = [
   "presales.cli",
   "presales.pipeline",
   "presales.agents | presales.publish",
-  "presales.gates | presales.figures | presales.finance | presales.scenario",
+  "presales.gates | presales.figures | presales.finance | presales.scenario | presales.report",
   "presales.runtime",
   "presales.llm | presales.storage",
   "presales.domain",

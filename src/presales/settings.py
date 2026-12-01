@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     length_ruler: Path = PROJECT_ROOT / "materials" / "assets" / "篇幅标尺.json"
     image_cache_dir: Path = PROJECT_ROOT / ".runtime" / "image-cache"
     lessons_path: Path = PROJECT_ROOT / ".runtime" / "lessons.json"
+    projects_dir: Path = PROJECT_ROOT / ".runtime" / "projects"
+    app_url: str = "http://127.0.0.1:8765"
 
 
 def load_settings() -> Settings:
