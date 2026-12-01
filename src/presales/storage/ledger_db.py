@@ -242,7 +242,11 @@ class ContextManifest(Base):
     fact_ids: Mapped[list[Any]]
     source_ids: Mapped[list[Any]]
     text_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    """本节主述事实（小节事实槽）的哈希。"""
     chars: Mapped[int] = mapped_column(Integer)
+    shared_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    """本章全部事实（交底槽）的哈希。"""
+    shared_chars: Mapped[int] = mapped_column(Integer, default=0)
 
 
 def make_engine(url: str) -> Engine:

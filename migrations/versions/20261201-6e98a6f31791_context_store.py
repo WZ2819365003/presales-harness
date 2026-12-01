@@ -1,8 +1,8 @@
 """context store
 
-Revision ID: a707735e96b3
+Revision ID: 6e98a6f31791
 Revises: 79e15440402d
-Create Date: 2026-12-01 21:40:13.718772
+Create Date: 2026-12-01 21:50:58.682483
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "a707735e96b3"  # pragma: allowlist secret
+revision: str = "6e98a6f31791"  # pragma: allowlist secret
 down_revision: str | Sequence[str] | None = "79e15440402d"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -30,12 +30,20 @@ def upgrade() -> None:
         sa.Column("source_ids", sa.JSON(), nullable=False),
         sa.Column("text_sha256", sa.String(length=64), nullable=False),
         sa.Column("chars", sa.Integer(), nullable=False),
+        sa.Column("shared_sha256", sa.String(length=64), nullable=True),
+        sa.Column("shared_chars", sa.Integer(), nullable=False),
         sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("run_id", "section"),
     )
     op.create_index(
         op.f("ix_context_manifests_run_id"), "context_manifests", ["run_id"], unique=False
+    )
+    op.create_index(
+        op.f("ix_context_manifests_shared_sha256"),
+        "context_manifests",
+        ["shared_sha256"],
+        unique=False,
     )
     op.create_index(
         op.f("ix_context_manifests_text_sha256"), "context_manifests", ["text_sha256"], unique=False
@@ -101,6 +109,7 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_documents_run_id"), table_name="documents")
     op.drop_table("documents")
     op.drop_index(op.f("ix_context_manifests_text_sha256"), table_name="context_manifests")
+    op.drop_index(op.f("ix_context_manifests_shared_sha256"), table_name="context_manifests")
     op.drop_index(op.f("ix_context_manifests_run_id"), table_name="context_manifests")
     op.drop_table("context_manifests")
     # ### end Alembic commands ###

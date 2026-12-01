@@ -173,3 +173,16 @@ def test_user_confirmed_values_are_kept_and_scenario_is_valid(blocks):
 def test_draft_round_trips_through_json(blocks):
     draft, _ = normalize(blocks, lambda label, message: reply(blocks), 40000)
     assert Draft.model_validate_json(draft.model_dump_json()) == draft
+
+
+def test_uncited_passages_are_listed_for_the_user(blocks):
+    from presales.intake.normalize import uncited_blocks
+
+    draft, _ = normalize(blocks, lambda label, message: reply(blocks, correct=True), 40000)
+    left = uncited_blocks(draft, blocks)
+    kinds = {b.kind for b in left}
+    assert left and kinds <= {"text", "table"}, "标题和备注不列"
+    cited = {s for items in draft.sections.values() for i in items for s in i.sources}
+    assert not cited & {b.id for b in left}
+    roles = {b.file: "历史案例" for b in blocks}
+    assert uncited_blocks(draft, blocks, roles) == [], "历史案例不列"

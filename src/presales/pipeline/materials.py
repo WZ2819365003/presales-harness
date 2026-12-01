@@ -275,11 +275,8 @@ def write_waves(
                 spec = _section_spec(key, materials[key], value, budget, need.get(key, 0))
                 done = [bodies[k] for k in sorted(bodies) if k[0] == key[0]]
                 others = [cards[k] for k in sorted(cards) if k[0] != key[0]]
-                extra = {
-                    "分工": plan_rules.division(
-                        value, key, headings, explicit_refs=ctx.evidence is not None
-                    )
-                }
+                # 全部事实都看得到之后，分工也给完整版：每个要点由哪节主述、哪些节指回
+                extra = {"分工": plan_rules.division(value, key, headings)}
                 if key in evidence:
                     extra["小节事实"] = evidence[key].text
                 if others:

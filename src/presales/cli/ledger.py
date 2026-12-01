@@ -194,7 +194,7 @@ def show_context(args: argparse.Namespace, settings: Settings) -> int:
     print(f"{run_id}：{len(facts)} 条事实")
     for section, ids in report.sections.items():
         print(f"  {section}  {len(ids):>3} 条  {report.chars[section]:>5} 字")
-    print(f"没有分给任何一节的事实：{'、'.join(report.unrouted_facts) or '无'}")
+    print(f"没有哪节主述的事实（多为各节共用的边界）：{'、'.join(report.unrouted_facts) or '无'}")
     print(f"没有被任何事实引用的原文：{len(report.unused_sources)} 段")
     return 0
 

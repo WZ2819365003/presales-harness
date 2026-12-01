@@ -336,3 +336,22 @@ def build_evidence(draft: Draft) -> Evidence:
 def draft_json(draft: Draft) -> str:
     """草稿的 JSON 文本（存盘、给网页用）。"""
     return json.dumps(draft.model_dump(), ensure_ascii=False, indent=2)
+
+
+def uncited_blocks(
+    draft: Draft, blocks: Sequence[Block], roles: Mapping[str, str] | None = None
+) -> list[Block]:
+    """还没有被任何条目、参数或资源引用的正文和表格（标题、备注、历史案例不算）。
+
+    确认页把它们列出来，让用户决定要不要补成事实。整理时模型容易漏掉责任分工、
+    暂停恢复条件这类流程性句子（2026-12-01 盲评发现），靠这一步兜住。
+    """
+    cited = {s for items in draft.sections.values() for i in items for s in i.sources}
+    cited |= {s for p in draft.financial.values() for s in p.sources}
+    cited |= {s for r in draft.resources for s in r.sources}
+    roles = roles or {}
+    return [
+        b
+        for b in blocks
+        if b.kind in ("text", "table") and b.id not in cited and roles.get(b.file) != "历史案例"
+    ]

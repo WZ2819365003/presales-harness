@@ -57,9 +57,10 @@ def test_financial_facts_only_reach_the_finance_chapter():
     assert holders == {"31", "32"}
 
 
-def test_shared_boundaries_reach_every_section():
+def test_shared_boundaries_reach_every_section_but_not_focus_lists():
     routed = compile_sections(_facts(), TOPICS)
-    assert all("F002" in r.fact_ids for r in routed.values())
+    assert all("[F002]" in r.shared_text for r in routed.values()), "共享边界在本章全部事实里"
+    assert all("F002" not in r.fact_ids for r in routed.values()), "主述清单不重复列共享边界"
 
 
 def test_resources_go_to_current_state_and_unmatched_facts_fall_back_to_default():
@@ -71,14 +72,27 @@ def test_resources_go_to_current_state_and_unmatched_facts_fall_back_to_default(
 def test_every_fact_reaches_at_least_one_section():
     routed = compile_sections(_facts(), TOPICS)
     seen = {f for r in routed.values() for f in r.fact_ids}
+    seen |= {f.id for f in _facts().facts for r in routed.values() if f"[{f.id}]" in r.shared_text}
     assert seen == {f.id for f in _facts().facts}
+
+
+def test_finance_lines_keep_the_original_definition():
+    fact = Fact(
+        id="F009",
+        kind="测算",
+        text="年迁移电量",
+        value=780000,
+        unit="kWh",
+        quote="年迁移电量 | 780000 | kWh | 试算基线，不代表保底电量",
+    )
+    assert "不代表保底电量" in fact.line(), "口径限定语跟着数值走"
 
 
 def test_routing_is_deterministic_and_hashed():
     first, again = compile_sections(_facts(), TOPICS), compile_sections(_facts(), TOPICS)
     assert {k: r.sha256 for k, r in first.items()} == {k: r.sha256 for k, r in again.items()}
-    line = next(r.text for r in first.values() if "F005" in r.fact_ids)
-    assert "用户确认" in line, "用户确认的事实在上下文里标明"
+    shared = next(r.shared_text for r in first.values() if "[F005]" in r.shared_text)
+    assert "用户确认" in shared, "用户确认的事实在上下文里标明"
     assert "480000 kWh" in first["31"].text and "S007" in first["31"].source_ids
 
 
@@ -88,7 +102,7 @@ def test_section_facts_are_never_truncated():
     with pytest.raises(FactInputTooLongError):
         compose({"_head": "写", "小节事实": too_long}, set(), context)
     message, ledger = compose({"_head": "写", "小节事实": "- [F001] 事实"}, set(), context)
-    assert "本节已核验的项目事实" in message and ledger["小节事实"] > 0
+    assert "本节主述的已核验事实" in message and ledger["小节事实"] > 0
 
 
 def test_confirmed_draft_freezes_into_numbered_facts():
@@ -111,3 +125,29 @@ def test_confirmed_draft_freezes_into_numbered_facts():
     assert (finance.value, finance.unit, finance.quote) == (480000, "kWh", "48 万 kWh")
     assert evidence.facts[1].confirmed_by_user and not evidence.facts[0].confirmed_by_user
     assert Evidence.model_validate(json.loads(evidence.model_dump_json())) == evidence
+
+
+def test_every_section_sees_all_facts_of_its_chapter():
+    from presales.domain.evidence import chapter_text
+
+    routed = compile_sections(_facts(), TOPICS)
+    for key, record in routed.items():
+        for fact in _facts().facts:
+            if fact.kind != "测算":
+                assert f"[{fact.id}]" in record.shared_text, f"{key} 看不到 {fact.id}"
+    assert routed["11"].shared_text == chapter_text(_facts(), "1")
+
+
+def test_financial_values_only_in_chapter_three():
+    from presales.domain.evidence import chapter_text
+
+    assert "480000 kWh" in chapter_text(_facts(), "3")
+    other = chapter_text(_facts(), "1")
+    assert "年迁移电量" in other and "480000" not in other, "非测算章只列参数名"
+
+
+def test_focus_and_shared_slots_are_hashed_separately():
+    routed = compile_sections(_facts(), TOPICS)
+    assert routed["11"].shared_sha256 == routed["12"].shared_sha256, "同章两节看到同一份全量事实"
+    assert routed["11"].shared_sha256 != routed["31"].shared_sha256, "测算章的全量事实带数值"
+    assert routed["11"].sha256 != routed["12"].sha256

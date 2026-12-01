@@ -123,6 +123,8 @@ def test_sync_fills_context_tables_and_is_idempotent(run_dir, session, tmp_path)
         for t in (Document, SourceBlock, FactRow, ContextManifest)
     }
     assert counts == {"documents": 3, "source_blocks": 4, "facts": 3, "context_manifests": 3}
+    manifest = session.scalar(select(ContextManifest).where(ContextManifest.section == "31"))
+    assert manifest.shared_sha256 and manifest.shared_chars > manifest.chars, "两个槽位都记下了"
     doc = session.scalar(select(Document).where(Document.file == "参数.xlsx"))
     assert (doc.role, doc.layer, doc.blocks) == ("测算表", "L2", 1)
 
@@ -153,7 +155,7 @@ def test_report_finds_unused_facts_and_sources(run_dir, session, tmp_path):
     report = context_report(session, RUN_ID)
     assert set(report.sections) == {"11", "31", "41"}
     assert "F003" in report.sections["31"] and "F003" not in report.sections["11"]
-    assert report.unrouted_facts == []
+    assert report.unrouted_facts == ["F002"], "共享边界不进任何主述清单，只在本章全部事实里"
     assert report.unused_sources == ["S001"], "文本栏那段没有被任何事实引用"
 
 

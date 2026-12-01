@@ -25,8 +25,8 @@ from presales import observability
 from presales.domain.length import scale_view
 from presales.domain.run_id import is_run_dir_name, new_run_id
 from presales.intake import extract
-from presales.intake.models import Draft
-from presales.intake.normalize import IntakeError
+from presales.intake.models import Block, Draft
+from presales.intake.normalize import IntakeError, uncited_blocks
 from presales.pipeline import intake_flow, materials
 from presales.pipeline.stages import (
     END_LABEL,
@@ -178,10 +178,14 @@ def _intake(deps: StageDeps, intake_id: str) -> dict[str, Any]:
 
 
 def _intake_view(state: dict[str, Any]) -> dict[str, Any]:
-    """给网页看的整理单：加上还待确认的条目。"""
+    """给网页看的整理单：加上还待确认的条目，以及还没变成事实的原文段落编号。"""
     draft = state.get("draft")
-    pending = Draft.model_validate(draft).open_items() if draft else []
-    return {**state, "open_items": pending}
+    if not draft:
+        return {**state, "open_items": [], "uncited": []}
+    parsed = Draft.model_validate(draft)
+    blocks = [Block.model_validate(b) for b in state["blocks"]]
+    uncited = [b.id for b in uncited_blocks(parsed, blocks, state.get("roles"))]
+    return {**state, "open_items": parsed.open_items(), "uncited": uncited}
 
 
 def create_app(services: Services) -> FastAPI:

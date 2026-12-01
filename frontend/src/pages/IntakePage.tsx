@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   api,
   loadOptions,
+  type Block,
   type Draft,
   type Intake,
   type Item,
@@ -320,6 +321,27 @@ function Review(props: {
             </section>
           ))}
 
+          {!locked && (intake.uncited?.length ?? 0) > 0 && (
+            <Uncited
+              blocks={intake.blocks.filter((b) => intake.uncited?.includes(b.id))}
+              taken={new Set(Object.values(draft.sections).flatMap((items) => items.flatMap((i) => i.sources)))}
+              focus={focus}
+              setFocus={setFocus}
+              onAdd={(section, block) =>
+                change({
+                  ...draft,
+                  sections: {
+                    ...draft.sections,
+                    [section]: [
+                      ...(draft.sections[section] ?? []),
+                      { text: block.text, sources: [block.id], status: "用户确认", note: "" },
+                    ],
+                  },
+                })
+              }
+            />
+          )}
+
           <section>
             <h2>测算资源</h2>
             {draft.resources.map((row, i) => (
@@ -416,5 +438,49 @@ function Review(props: {
         </div>
       )}
     </>
+  );
+}
+
+/** 还没变成事实的原文：整理时模型容易漏掉责任分工、暂停恢复条件这类句子，这里让用户决定要不要补进交底。 */
+function Uncited(props: {
+  blocks: Block[];
+  taken: Set<string>;
+  focus: Focus;
+  setFocus: (f: Focus) => void;
+  onAdd: (section: string, block: Block) => void;
+}) {
+  const { blocks, taken, focus, setFocus, onAdd } = props;
+  const [target, setTarget] = useState<Record<string, string>>({});
+  const open = blocks.filter((b) => !taken.has(b.id));
+  if (open.length === 0) return null;
+  return (
+    <section>
+      <h2>还没进交底的原文</h2>
+      <p className="hint">
+        这些段落没有被任何条目引用。确实相关的，选一个栏目加进去（原样加入，记为已人工确认）；无关的不用管。
+      </p>
+      {open.map((block) => (
+        <div key={block.id} className="entry">
+          <div>{block.text.length > 160 ? block.text.slice(0, 160) + "……" : block.text}</div>
+          <div className="meta">
+            <SourceChips ids={[block.id]} values={[]} focus={focus} onFocus={setFocus} />
+            <span className="hint">{block.file}</span>
+            <select
+              aria-label={`${block.id} 加到哪个栏目`}
+              value={target[block.id] ?? "边界"}
+              onChange={(e) => setTarget({ ...target, [block.id]: e.target.value })}
+              style={{ width: "auto" }}
+            >
+              {SECTIONS.map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <button type="button" className="link" onClick={() => onAdd(target[block.id] ?? "边界", block)}>
+              加进交底
+            </button>
+          </div>
+        </div>
+      ))}
+    </section>
   );
 }

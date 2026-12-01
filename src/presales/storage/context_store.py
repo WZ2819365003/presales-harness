@@ -99,6 +99,8 @@ def _manifests(run_id: str, sections: dict[str, Any]) -> list[ContextManifest]:
             source_ids=list(row.get("source_ids") or []),
             text_sha256=row["sha256"],
             chars=len(row.get("text") or ""),
+            shared_sha256=row.get("shared_sha256") or None,
+            shared_chars=len(row.get("shared_text") or ""),
         )
         for key, row in sections.items()
     ]
@@ -164,7 +166,10 @@ def load_evidence(session: Session, run_id: str, snapshot: Path | None = None) -
 
 @dataclass(frozen=True)
 class ContextReport:
-    """一轮的上下文情况：每节拿到了什么，哪些事实和原文没有任何一节用到。"""
+    """一轮的上下文情况：每节主述了哪些事实，哪些事实没有节主述，哪些原文没被任何事实引用。
+
+    每节都能看到本章全部事实，这里的“主述”指分进本节重点清单的那部分。
+    """
 
     sections: dict[str, list[str]]
     chars: dict[str, int]

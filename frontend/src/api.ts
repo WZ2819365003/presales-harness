@@ -33,6 +33,7 @@ export type Intake = {
   draft?: Draft;
   context?: { layers: Record<string, Layer>; chars: number };
   open_items: string[];
+  uncited?: string[];
   simulated?: boolean;
   error?: string | null;
   financial_references?: { title: string; url: string; summary: string }[];
