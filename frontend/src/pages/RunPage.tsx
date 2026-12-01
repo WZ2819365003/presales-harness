@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type RunDetail, type RunEvent } from "../api";
+import { AgentProgress } from "../components/AgentProgress";
 import { Badge } from "../components/Badge";
 import { usePoll } from "../components/usePoll";
 
@@ -22,21 +23,22 @@ export function RunPage({ id }: { id: string }) {
     id,
   );
   const [events, setEvents] = useState<RunEvent[]>([]);
+  const [streamEpoch, setStreamEpoch] = useState(0);
 
   // 实时进度：先收历史，再接实时；断线后浏览器带着最后的序号自动续上。
+  useEffect(() => setEvents([]), [id]);
   useEffect(() => {
-    setEvents([]);
     const source = new EventSource(`/api/runs/${id}/events`);
     source.addEventListener("progress", (message) => {
       const entry = JSON.parse((message as MessageEvent).data) as RunEvent;
       setEvents((old) => (old.some((e) => e.seq === entry.seq) ? old : [...old, entry]));
-      if (entry.label === "结束") {
-        source.close();
-        void refresh();
-      }
+    });
+    source.addEventListener("complete", () => {
+      source.close();
+      void refresh();
     });
     return () => source.close();
-  }, [id, refresh]);
+  }, [id, refresh, streamEpoch]);
 
   if (error && !data) return <div className="alert error">{error}</div>;
   if (!data) return <p className="empty">正在读取运行……</p>;
@@ -77,6 +79,7 @@ export function RunPage({ id }: { id: string }) {
           );
         })}
       </ol>
+      <AgentProgress run={data} events={events} />
       <div className="run-grid">
         <div>
           <h2 style={{ marginBottom: 8 }}>进度</h2>
@@ -101,7 +104,12 @@ export function RunPage({ id }: { id: string }) {
               </a>
             </div>
           )}
-          {RETRYABLE.includes(data.status) && <Retry run={data} onDone={refresh} />}
+          {RETRYABLE.includes(data.status) && (
+            <Retry run={data} onDone={() => {
+              setStreamEpoch((epoch) => epoch + 1);
+              void refresh();
+            }} />
+          )}
         </aside>
       </div>
     </>

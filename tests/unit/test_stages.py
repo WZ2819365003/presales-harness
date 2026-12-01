@@ -1,14 +1,21 @@
 """阶段编排：顺序推进、失败留检查点、续跑跳过已完成阶段、中途被杀的阶段重跑。阶段函数用替身，不花钱。"""
 
+from contextlib import nullcontext
 from datetime import datetime
 
 import pytest
 from tests.support.runs import Sink, make_deps, scenario
 
 from presales.domain.run_id import new_run_id
+from presales.figures import images
+from presales.llm.gateway import Gateway
 from presales.pipeline import materials, stages
+from presales.runtime.budget import BudgetExceededError
+from presales.runtime.sessions import Ledger
 from presales.storage import stage_store
+from presales.storage.files import write_json
 from presales.storage.ledger_db import Run
+from presales.storage.run_queries import compare
 
 RUN_ID = new_run_id(datetime.now().astimezone(), b"\x01" * 10)
 STAMP = {"git_commit": "test", "config_hash": "0" * 64}
@@ -133,6 +140,87 @@ def test_requeue_refuses_non_failed_run(env):
     deps, _, _, run_dir = env
     with pytest.raises(ValueError, match="失败"):
         stages.requeue_failed(deps, RUN_ID, run_dir)
+
+
+def test_archive_failure_can_retry_just_finish(env, monkeypatch):
+    deps, calls, _, run_dir = env
+    stages.run_next_stage(deps, RUN_ID, run_dir)
+    stages.run_next_stage(deps, RUN_ID, run_dir)
+
+    def unavailable(*args):
+        raise OSError("对象存储暂不可用")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(stages, "sync_run", unavailable)
+        with pytest.raises(stages.StageFailedError, match="对象存储"):
+            stages.run_next_stage(deps, RUN_ID, run_dir)
+    job = stages.RunFiles(run_dir).load()
+    assert (job["status"], job["retry_phase"]) == ("failed", "finish")
+    assert stages.pending_stages(deps, RUN_ID) == []
+    assert stages.run_next_stage(deps, RUN_ID, run_dir) is None  # 重复投递不会擅自续跑
+    stages.requeue_failed(deps, RUN_ID, run_dir)
+    assert stages.run_next_stage(deps, RUN_ID, run_dir) is None
+    job = stages.RunFiles(run_dir).load()
+    assert job["status"] == "delivered" and "retry_phase" not in job
+    assert calls == ["write", "publish", "diagnose"]
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, BudgetExceededError])
+def test_paused_run_syncs_cost_without_object_storage(env, monkeypatch, error_type):
+    deps, _, _, run_dir = env
+    old_write = stages._STAGE_FUNCS["write"]
+
+    def pause(run):
+        Ledger(run.files.work).record(call="写-1", role="writer", tokens={"output": 100}, cost=0.5)
+        raise error_type("测试暂停")
+
+    with monkeypatch.context() as patch:
+        patch.setitem(stages._STAGE_FUNCS, "write", pause)
+        patch.setattr(stages, "open_store", lambda _: pytest.fail("暂停账本不依赖对象存储"))
+        with pytest.raises(stages.StageFailedError, match="测试暂停"):
+            stages.run_next_stage(deps, RUN_ID, run_dir)
+    with deps.db() as session:
+        row = compare(session, [RUN_ID])[0]
+        assert (row.calls, row.cost_yuan) == (1, 0.5)
+
+    monkeypatch.setitem(stages._STAGE_FUNCS, "write", old_write)
+    stages.requeue_failed(deps, RUN_ID, run_dir, budget_yuan=8)
+    _advance_all(deps, run_dir)
+    with deps.db() as session:
+        row = compare(session, [RUN_ID])[0]
+        assert (row.calls, row.cost_yuan) == (1, 0.5)
+
+
+@pytest.mark.parametrize("writer", ["doubao", "deepseek"])
+def test_mini_images_are_metered_when_local_ark_is_unavailable(env, monkeypatch, writer):
+    deps, _, _, run_dir = env
+    run = stages._Run(RUN_ID, stages.RunFiles(run_dir), deps)
+    work = run.files.work
+    work.mkdir(exist_ok=True)
+    write_json(work / "figure-jobs.json", {"11": {"caption": "离线图", "prompt": "离线图"}})
+    write_json(work / "figure-policy.json", {"mode": "generate"})
+    monkeypatch.setattr(stages, "load_local_ark", lambda: None)
+    gateway = Gateway("http://127.0.0.1", "")
+    monkeypatch.setattr(stages, "serve_gateway", lambda **_: nullcontext(gateway))
+    monkeypatch.setattr(stages.opencode, "write_config", lambda *args: None)
+    monkeypatch.setattr(stages.opencode, "server_env", lambda *args: None)
+    monkeypatch.setattr(stages.opencode, "OpencodeServer", lambda *args: nullcontext(None))
+    png = images.placeholder_png("离线图", "11")
+    generated = []
+
+    def fake(prompt):
+        generated.append(prompt)
+        return png, {"model": "fake Mini"}
+
+    monkeypatch.setattr(stages.mini_bridge, "generate_image", fake)
+    with (
+        stages._writer_pool(run, {"writer": writer, "budget_yuan": 0.01}) as (_, generator),
+        pytest.raises(BudgetExceededError, match="单轮预算"),
+    ):
+        images.render(work, "11", run_dir / "cache", generator=generator)
+    assert generated == ["离线图"]
+    assert Ledger(work).spent() == deps.config.pricing.image_yuan
+    assert deps.daily.total == deps.config.pricing.image_yuan
 
 
 def test_budget_overrun_halts_and_raised_budget_resumes(env, monkeypatch):

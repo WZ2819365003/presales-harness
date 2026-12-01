@@ -6,6 +6,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from typing import Any
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -101,9 +102,9 @@ class LocalArk:
                 )
         except HTTPError as error:
             message = self._error(error)["message"]
-            raise mini_bridge.MiniBridgeError(f"豆包生图 HTTP {error.code}：{message}") from None
-        except OSError:
-            raise mini_bridge.MiniBridgeError("本机无法连接方舟生图接口。") from None
+            raise mini_bridge.image_http_error(error.code, message) from None
+        except (OSError, HTTPException):
+            raise mini_bridge.ImageConnectionError("本机无法连接方舟生图接口。") from None
 
 
 def load_local_ark() -> LocalArk | None:

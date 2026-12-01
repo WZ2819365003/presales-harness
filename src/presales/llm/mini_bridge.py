@@ -136,6 +136,16 @@ class MiniBridgeError(RuntimeError):
     """Mac mini 转发失败。"""
 
 
+class ImageConnectionError(MiniBridgeError):
+    """生图连接或暂时的上游异常，可以有限重试。"""
+
+
+def image_http_error(status: int, message: str) -> MiniBridgeError:
+    """将暂时性 HTTP 错误和需要修复的请求错误区分开。"""
+    kind = ImageConnectionError if status in (408, 429, 500, 502, 503, 504) else MiniBridgeError
+    return kind(f"豆包生图 HTTP {status}：{message}")
+
+
 def build_command(code: str, *args: str) -> list[str]:
     """拼出在 Mini 上执行一段 Python 的 SSH 命令。"""
     script = 'source "$HOME/.local/share/remote-dev/env.sh" && exec python3 -c '
@@ -169,21 +179,22 @@ def generate_image(prompt: str) -> tuple[bytes, dict[str, Any]]:
     """
     if not 1 <= len(prompt.strip()) <= 2600:  # noqa: PLR2004
         raise ValueError("生图提示词长度无效。")
-    completed = subprocess.run(
-        build_command(IMAGE_REMOTE, IMAGE_MODEL),
-        input=json.dumps({"prompt": prompt}),
-        capture_output=True,
-        text=True,
-        timeout=150,
-    )
+    try:
+        completed = subprocess.run(
+            build_command(IMAGE_REMOTE, IMAGE_MODEL),
+            input=json.dumps({"prompt": prompt}),
+            capture_output=True,
+            text=True,
+            timeout=150,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ImageConnectionError("Mini 生图转发连接失败。") from None
     if completed.returncode:
-        raise MiniBridgeError("Mini 生图转发无响应。")
+        raise ImageConnectionError("Mini 生图转发无响应。")
     response = json.loads(completed.stdout)
     if "error" in response:
         code = response.get("code") or ""
-        raise MiniBridgeError(
-            f"豆包生图 HTTP {response['status']} {code}：{response['error'][:450]}"
-        )
+        raise image_http_error(response["status"], f"{code} {response['error'][:450]}".strip())
     return decode_image(response["result"], response["request_id"])
 
 

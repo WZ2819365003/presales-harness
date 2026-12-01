@@ -223,6 +223,7 @@ class ChapterSessions:
         self.ledger.record(
             call=label, role=agent, chapter=chapter, session=sid, continued=bool(session),
             slots=slot_sizes, message_chars=len(message), tokens=usage, tools=tools,
+            request_sha=messages.request_sha(agent, message),
             seconds=round(time.time() - started, 1), exit=result.returncode,
             replayed=result.replayed,
         )  # fmt: skip

@@ -228,6 +228,19 @@ function Review(props: {
           <section>
             <h2>测算参数</h2>
             <p className="hint">数值换算成基本单位填写。每个数都要能在原文里找到（点出处编号就能看到）；找不到的标“待确认”，改过或认可后才能开跑。</p>
+            {!!intake.financial_references?.length && (
+              <details>
+                <summary>公开测算参考</summary>
+                <ul>
+                  {intake.financial_references.map((source) => (
+                    <li key={source.url}>
+                      <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                      <div className="hint">{source.summary}</div>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             <table className="params">
               <thead>
                 <tr>

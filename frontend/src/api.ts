@@ -35,6 +35,7 @@ export type Intake = {
   open_items: string[];
   simulated?: boolean;
   error?: string | null;
+  financial_references?: { title: string; url: string; summary: string }[];
   run_id?: string;
 };
 export type IntakeRow = {

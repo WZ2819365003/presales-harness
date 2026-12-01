@@ -1,6 +1,10 @@
 """两级图片缓存：本机没有时从对象存储取回；新图两边都存；远端坏了当作没命中。"""
 
-from presales.figures import images
+import pytest
+
+from presales.figures import images, placement
+from presales.llm.mini_bridge import ImageConnectionError, MiniBridgeError
+from presales.storage.files import write_json
 from presales.storage.object_store import LocalObjectStore
 
 PROMPT = "冷链园区能流示意图"
@@ -35,3 +39,40 @@ def test_corrupt_remote_copy_is_a_miss(tmp_path):
 def test_plain_directory_still_works(tmp_path):
     images.remember(tmp_path, PROMPT, DATA, {"suffix": ".png"})
     assert images.cached(tmp_path, PROMPT) is not None
+
+
+def test_technical_and_inline_images_retry_only_unfinished_slots(tmp_path, monkeypatch):
+    write_json(tmp_path / "figure-jobs.json", {"11": {"caption": "接入图", "prompt": PROMPT}})
+    write_json(tmp_path / "figure-policy.json", {"mode": "generate"})
+    monkeypatch.setattr(placement.time, "sleep", lambda _: None)
+    calls = []
+    events = []
+
+    def generate(prompt):
+        calls.append(prompt)
+        if calls.count(prompt) == 1:
+            raise ImageConnectionError("暂时无法连接")
+        return DATA, {"model": "fake", "request_id": "test"}
+
+    def event(label, message):
+        events.append((label, message))
+
+    cache = tmp_path / "cache"
+    first = placement.render_technical(tmp_path, "11", event, cache, generator=generate)
+    saved = placement.render_technical(tmp_path, "11", event, cache, generator=generate)
+    sections = {"12": "[FIGURE: 用能示意 | 站区接入]"}
+    inline = placement.render_marked(tmp_path, sections, event, cache, generator=generate)
+
+    assert saved["reused_from_run"] and saved["sha256"] == first["sha256"]
+    assert len(calls) == 4 and calls.count(PROMPT) == 2
+    assert len([label for label, _ in events if label == "生图重试"]) == 2
+    assert inline["12a"]["filename"] in sections["12"]
+
+    def denied(_):
+        calls.append("denied")
+        raise MiniBridgeError("HTTP 403")
+
+    with pytest.raises(placement.FigurePlacementError, match="403"):
+        placement.render_marked(tmp_path, {"22": "[FIGURE: 新图 | 新提示]"}, event, cache,
+                                generator=denied)  # fmt: skip
+    assert calls.count("denied") == 1

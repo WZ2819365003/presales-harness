@@ -186,12 +186,13 @@ button.link {
   color: var(--valley);
 }
 
-/* 新建页：左边是原文，右边是这一轮怎么跑 */
-.compose {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
-  gap: 36px;
-  align-items: start;
+/* 新建页 */
+.intake-compose {
+  max-width: 780px;
+}
+.intake-compose textarea {
+  min-height: 230px;
+  resize: vertical;
 }
 .field {
   display: grid;
@@ -234,6 +235,49 @@ button.link {
   color: var(--muted);
   font-size: 13px;
   margin-left: auto;
+}
+.files li > :first-child {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.files li > :not(:first-child) {
+  flex-shrink: 0;
+}
+
+.agent-progress {
+  margin: 0 0 24px;
+}
+.agent-progress ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+}
+.agent-progress li {
+  min-width: 0;
+  padding: 9px 10px;
+  background: var(--panel);
+  border-top: 3px solid var(--rule-strong);
+  overflow-wrap: anywhere;
+}
+.agent-progress li[data-state="已完成"] { border-color: var(--ok); }
+.agent-progress li[data-state="进行中"] { border-color: var(--valley); }
+.agent-progress li[data-state="已暂停"] { border-color: var(--peak); }
+.agent-lane-title {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+}
+.agent-lane-title span, .agent-lane-event {
+  font-size: 12px;
+  color: var(--muted);
+}
+.agent-lane-metric {
+  font-size: 13px;
+  color: var(--valley);
 }
 .settings {
   background: var(--panel);
@@ -626,6 +670,10 @@ table.runs tr:last-child td {
   color: var(--muted);
   font-weight: 600;
 }
+.events li > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .events li.fail .tag {
   color: var(--danger);
 }
@@ -681,10 +729,9 @@ details summary {
   main {
     padding: 20px 16px 140px;
   }
-  .compose,
   .review,
   .run-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .settings,
   .sources {

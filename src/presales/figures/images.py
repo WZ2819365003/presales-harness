@@ -229,7 +229,7 @@ def render(
     mode = policy(work)
     reused = _reuse_record(dest, record, fingerprint, task["caption"], mode)
     if reused is not None:
-        return reused
+        return {**reused, "reused_from_run": True}
     data, meta = _obtain(slot, task, mode, cache, generator or mini_bridge.generate_image)
     suffix = meta.pop("suffix")
     output = dest / f"fig{slot}{suffix}"

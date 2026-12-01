@@ -18,6 +18,7 @@ from fastapi import FastAPI, Form, Header, HTTPException, Request, Response, Upl
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
 from sqlalchemy import select
 
 from presales import observability
@@ -147,29 +148,26 @@ def _sse(entry: dict[str, Any]) -> str:
 def _stream(services: Services, run_id: str, files: RunFiles, after: int) -> Iterator[str]:
     """先补发 after 之后的历史事件，再接实时事件；运行结束就收尾。"""
     with services.bus.subscribe(run_id) as next_event:
-        job = files.load()
         last = after
-        for entry in job["events"][after + 1 :]:
-            last = entry.get("seq", last + 1)
-            yield _sse(entry)
-        if job["status"] in TERMINAL:
-            return
-        idle = 0
+        terminal_seen = False
         while True:
-            entry = next_event()
-            if entry is None:
-                idle += 1
-                if idle >= _KEEPALIVE_TICKS:
-                    idle = 0
-                    yield ": ping\n\n"
-                continue
-            idle = 0
-            if entry.get("seq", last + 1) <= last:
-                continue
-            last = entry.get("seq", last + 1)
-            yield _sse(entry)
-            if entry.get("label") == END_LABEL:
+            job = files.load()
+            entries = job["events"]
+            for entry in entries[last + 1 :]:
+                last = entry.get("seq", last + 1)
+                yield _sse(entry)
+            terminal = job["status"] in TERMINAL
+            # 状态先落盘，结束事件随后追加。给正在结束的运行一次补发机会。
+            if terminal and (terminal_seen or (entries and entries[-1]["label"] == END_LABEL)):
+                yield "event: complete\ndata: {}\n\n"
                 return
+            terminal_seen = terminal
+            # 总线用于唤醒，磁盘是原始记录。心跳前也会回读，补上遗漏的通知。
+            for _ in range(1 if terminal else _KEEPALIVE_TICKS):
+                if next_event() is not None:
+                    break
+            else:
+                yield ": ping\n\n"
 
 
 def _intake(deps: StageDeps, intake_id: str) -> dict[str, Any]:
@@ -204,8 +202,9 @@ def create_app(services: Services) -> FastAPI:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
-    @app.post("/api/runs", status_code=202)
-    def submit(body: RunIn) -> dict[str, Any]:
+    def prepare_run(
+        body: RunIn, run_id: str, prepare_input: Callable[[Path], None] | None = None
+    ) -> dict[str, Any]:
         scenario = dict(body.scenario)
         for key, value in (("length", body.length), ("writer", body.writer)):
             if value is not None:
@@ -215,16 +214,20 @@ def create_app(services: Services) -> FastAPI:
         replay = _replay_source(services, body.replay) if body.replay else None
         new = NewRun(
             scenario,
-            new_run_id(datetime.now().astimezone(), os.urandom(10)),
+            run_id,
             replay,
             body.experiment,
             body.parent_run,
             body.budget_yuan,
         )
         try:
-            job = create_run(deps, new, stamp(deps.config))
+            return create_run(deps, new, stamp(deps.config), prepare_input=prepare_input)
         except materials.InvalidPayloadError as error:
             raise HTTPException(400, str(error)) from error
+
+    @app.post("/api/runs", status_code=202)
+    def submit(body: RunIn) -> dict[str, Any]:
+        job = prepare_run(body, new_run_id(datetime.now().astimezone(), os.urandom(10)))
         services.enqueue(job["id"])
         return {"id": job["id"], "status": job["status"], "estimate": job.get("estimate")}
 
@@ -322,7 +325,10 @@ def create_app(services: Services) -> FastAPI:
     @app.put("/api/intakes/{intake_id}/roles")
     def set_roles(intake_id: str, body: RolesIn) -> dict[str, Any]:
         _intake(deps, intake_id)
-        return _intake_view(intake_flow.set_roles(deps.settings, intake_id, body.roles))
+        try:
+            return _intake_view(intake_flow.set_roles(deps.settings, intake_id, body.roles))
+        except intake_flow.IntakeStateError as error:
+            raise HTTPException(409, str(error)) from error
 
     @app.post("/api/intakes/{intake_id}/draft", status_code=202)
     def start_draft(intake_id: str, body: DraftIn) -> dict[str, Any]:
@@ -332,13 +338,16 @@ def create_app(services: Services) -> FastAPI:
             cassette = (PROJECT_ROOT / body.cassette).resolve()
             if not cassette.is_relative_to(PROJECT_ROOT) or not cassette.is_file():
                 raise HTTPException(400, "录制文件须在项目目录内且存在。")
-        try:
-            state = intake_flow.begin_drafting(deps.settings, intake_id)
-        except intake_flow.IntakeStateError as error:
-            raise HTTPException(409, str(error)) from error
         model = {"writer": body.writer, "cassette": str(cassette) if cassette else None,
                  "simulated_reply": body.simulated_reply}  # fmt: skip
-        services.enqueue_intake(intake_id, model)
+        try:
+            state = intake_flow.begin_drafting(
+                deps.settings, intake_id, lambda: services.enqueue_intake(intake_id, model)
+            )
+        except intake_flow.IntakeStateError as error:
+            raise HTTPException(409, str(error)) from error
+        except RedisError as error:
+            raise HTTPException(503, "整理任务未成功入队，请重试。") from error
         return {"id": intake_id, "status": state["status"]}
 
     @app.put("/api/intakes/{intake_id}/draft")
@@ -353,21 +362,19 @@ def create_app(services: Services) -> FastAPI:
     @app.post("/api/intakes/{intake_id}/confirm", status_code=202)
     def confirm_intake(intake_id: str, body: ConfirmIn) -> dict[str, Any]:
         _intake(deps, intake_id)
+
+        def prepare(scenario: dict[str, Any], run_id: str, attach: Callable[[Path], None]) -> None:
+            prepare_run(RunIn(scenario=scenario, **body.model_dump()), run_id, attach)
+
         try:
-            scenario = intake_flow.scenario_of(deps.settings, intake_id)
+            run_id = intake_flow.confirm(deps.settings, intake_id, prepare, services.enqueue)
         except (intake_flow.IntakeStateError, IntakeError) as error:
             raise HTTPException(409, str(error)) from error
-        run = submit(
-            RunIn(
-                scenario=scenario, length=body.length, writer=body.writer, images=body.images,
-                experiment=body.experiment, budget_yuan=body.budget_yuan,
-                replay=body.replay,
-            )
-        )  # fmt: skip
-        intake_flow.attach_to_run(
-            deps.settings, intake_id, deps.settings.projects_dir / run["id"], run["id"]
-        )
-        return {**run, "intake": intake_id}
+        except (OSError, RedisError) as error:
+            raise HTTPException(503, "确认暂未完成，请重试同一份整理单。") from error
+        job = RunFiles(_run_dir(services, run_id)).load()
+        return {"id": run_id, "status": job["status"], "estimate": job.get("estimate"),
+                "intake": intake_id}  # fmt: skip
 
     @app.get("/api/length-scale")
     def length_scale() -> dict[str, Any]:

@@ -39,7 +39,7 @@ def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
         "成稿要求": prompts.instructions(spec, ctx.config.length.lead_chars),
         "经验": ctx.lessons_text,
         "禁用词": banned_phrases(ctx.work),
-        "交底": ctx.job["brief"],
+        "交底": ctx.job["brief"] if ctx.evidence is None else "",
         "样板": json.dumps(spec.profile, ensure_ascii=False) + "\n" + spec.card,
         "契约": block + "\n" + fill,
     }
