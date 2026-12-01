@@ -1,0 +1,166 @@
+// 与 presales serve（FastAPI）对话的薄封装和数据类型。
+
+export type Status = "ok" | "待确认" | "用户确认";
+
+export type Block = { id: string; file: string; locator: string; kind: string; text: string };
+export type Item = { text: string; sources: string[]; status: Status; note: string };
+export type Param = {
+  value: number | null;
+  sources: string[];
+  quote: string;
+  status: Status;
+  note: string;
+};
+export type ResourceRow = { cells: string[]; sources: string[]; status: Status };
+export type Figure = { caption: string; prompt: string };
+export type Draft = {
+  name: string;
+  customer: string;
+  sections: Record<string, Item[]>;
+  financial: Record<string, Param>;
+  resources: ResourceRow[];
+  images: Record<string, Figure>;
+};
+
+export type Layer = "L0" | "L1" | "L2";
+export type Intake = {
+  id: string;
+  created: string;
+  status: "extracted" | "drafting" | "drafted" | "failed" | "confirmed";
+  files: { name: string; bytes: number }[];
+  roles: Record<string, string>;
+  blocks: Block[];
+  draft?: Draft;
+  context?: { layers: Record<string, Layer>; chars: number };
+  open_items: string[];
+  simulated?: boolean;
+  error?: string | null;
+  run_id?: string;
+};
+export type IntakeRow = {
+  id: string;
+  created: string;
+  status: Intake["status"];
+  name: string;
+  files: string[];
+  run_id?: string | null;
+};
+
+export type Tier = { 档: string; 目标: number; 图下限: number; 参照: string[] };
+export type LengthScale = {
+  min: number;
+  max: number;
+  default: number;
+  tiers: Tier[];
+  beyond: string[];
+  source: string;
+};
+export type Estimate = {
+  yuan: number;
+  text: number;
+  images: number;
+  basis: string;
+  budget_per_run: number;
+};
+
+export type RunEvent = { label: string; message: string; time: string; seq: number; detail?: string };
+export type Stage = { stage: string; status: string; attempts: number };
+export type RunDetail = {
+  id: string;
+  name: string;
+  customer: string;
+  status: string;
+  created: string;
+  writer: string;
+  length: number;
+  filename?: string;
+  error?: string;
+  events: RunEvent[];
+  stages: Stage[];
+  estimate?: { yuan: number; basis: string };
+  cost: { estimate: number | null; spent: number; budget: number };
+  replay?: { source: string };
+  experiment?: string;
+};
+export type RunRow = {
+  id: string;
+  legacy_id: string | null;
+  scenario: string;
+  status: string;
+  created: string;
+  experiment: string | null;
+};
+
+export type RunOptions = {
+  length: number;
+  writer: "doubao" | "deepseek";
+  images: "cache-first" | "cache-only" | "generate" | "placeholder";
+  budget_yuan: number | null;
+};
+
+export class ApiError extends Error {}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", ...init });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+    throw new ApiError(detail || `请求失败（${response.status}）`);
+  }
+  return body as T;
+}
+
+const json = (method: string, data: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(data),
+});
+
+export const api = {
+  lengthScale: () => call<LengthScale>("/api/length-scale"),
+  estimate: (o: RunOptions) =>
+    call<Estimate>("/api/runs/estimate", json("POST", { length: o.length, writer: o.writer, images: o.images })),
+  createIntake: (text: string, files: File[]) => {
+    const form = new FormData();
+    form.append("text", text);
+    files.forEach((f) => form.append("files", f, f.name));
+    return call<Intake>("/api/intakes", { method: "POST", body: form });
+  },
+  intakes: () => call<IntakeRow[]>("/api/intakes"),
+  intake: (id: string) => call<Intake>(`/api/intakes/${id}`),
+  setRoles: (id: string, roles: Record<string, string>) =>
+    call<Intake>(`/api/intakes/${id}/roles`, json("PUT", { roles })),
+  startDraft: (id: string, writer: string, simulated?: string) =>
+    call<{ status: string }>(
+      `/api/intakes/${id}/draft`,
+      json("POST", { writer, simulated_reply: simulated || null }),
+    ),
+  saveDraft: (id: string, draft: Draft) => call<Intake>(`/api/intakes/${id}/draft`, json("PUT", draft)),
+  confirm: (id: string, o: RunOptions, replay?: string) =>
+    call<{ id: string }>(
+      `/api/intakes/${id}/confirm`,
+      json("POST", { ...o, replay: replay ? { source: replay, nearest: true } : null }),
+    ),
+  runs: () => call<RunRow[]>("/api/runs"),
+  run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
+  retry: (id: string, budget: number | null) =>
+    call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget })),
+};
+
+// 每个整理单提交时选的篇幅、模型等，确认开跑时要用；存在浏览器里（读写失败就用默认值）。
+const OPTIONS_KEY = "presales:intake-options:";
+export function saveOptions(intakeId: string, options: RunOptions): void {
+  try {
+    localStorage.setItem(OPTIONS_KEY + intakeId, JSON.stringify(options));
+  } catch {
+    /* 隐私模式等情况下存不了，确认时用默认值 */
+  }
+}
+export function loadOptions(intakeId: string, fallback: RunOptions): RunOptions {
+  try {
+    const raw = localStorage.getItem(OPTIONS_KEY + intakeId);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+  } catch {
+    return fallback;
+  }
+}

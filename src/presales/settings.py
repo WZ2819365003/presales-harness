@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     lessons_path: Path = PROJECT_ROOT / ".runtime" / "lessons.json"
     projects_dir: Path = PROJECT_ROOT / ".runtime" / "projects"
     intakes_dir: Path = PROJECT_ROOT / ".runtime" / "intakes"
+    web_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     app_url: str = "http://127.0.0.1:8765"
     api_url: str = "http://127.0.0.1:8770"
     trace_file: Path | None = None
