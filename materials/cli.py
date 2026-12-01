@@ -60,6 +60,7 @@ def main():
     rp.add_argument("scenario",help="情景 JSON")
     rp.add_argument("--length",type=int,default=20000)
     rp.add_argument("--nearest",action="store_true",help="缺失的调用用同一节最近一次回复顶上（历史录制用）")
+    rp.add_argument("--publish",action="store_true",help="继续插图（占位图）、装配、落盘钩子并发布 Word")
     lp=sub.add_parser("lessons",help="查看或确认跨运行写作经验")
     lp.add_argument("--approve",metavar="KEY")
     lp.add_argument("--reject",metavar="KEY")
@@ -71,7 +72,7 @@ def main():
         if name=="submit":
             cmd.add_argument("--writer",choices=("deepseek","doubao"),help="文字模型：写作、规划与主代理")
             cmd.add_argument("--length",type=int,help="全文目标篇幅（汉字），6000–30000")
-            cmd.add_argument("--images",choices=("cache-first","cache-only","generate"),default="cache-first",
+            cmd.add_argument("--images",choices=("cache-first","cache-only","generate","placeholder"),default="cache-first",
                              help="配图：默认复用同提示词缓存，缺图才生成；cache-only 缺图即报错，不调用豆包")
         if name=="score":
             cmd.add_argument("--model",choices=("deepseek","doubao"),help="评分模型")
@@ -83,13 +84,16 @@ def main():
             source=Path(args.cassette)
             rows=replay.load(source) if source.is_file() else replay.from_run_traces(path_for(args.cassette))
             work=(Path(".runtime/replays")/datetime.now().strftime("%Y%m%d-%H%M%S")/"workspace").resolve()
-            result=replay.run_writing(json.loads(Path(args.scenario).read_text()),rows,work,
-                                      length=args.length,nearest=args.nearest,lessons_store=work.parent/"lessons.json")
+            result=replay.run_offline(json.loads(Path(args.scenario).read_text()),rows,work,
+                                      length=args.length,nearest=args.nearest,lessons_store=work.parent/"lessons.json",
+                                      publish=args.publish)
             for label,message in result["events"]:
                 print(label,message)
             sessions=result["sessions"]
             print(f"\n回放完成：{len(result['sections'])} 节，回放调用 {len(sessions.used)} 次，"
                   f"近似 {len(sessions.approximate)} 次，真实调用 0 次。工作区 {work}")
+            if result["result"]:
+                print(f"Word：{work.parent/'交付'/result['result']['filename']}")
             return 0
         if args.command=="lessons":
             from materials import lessons

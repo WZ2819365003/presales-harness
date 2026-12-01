@@ -11,6 +11,7 @@ import pipeline
 import runtime
 from benchmark import asset_charts, asset_pass, case, finance, native, run
 from materials import board, context, length, lessons
+from presales.runtime import harness_hooks
 
 TECHNICAL = {"11","21","22"}
 # 逐节最低汉字数：[叙述节, 测算节]。叙述节目标约 950–1250 字。
@@ -489,23 +490,17 @@ def render_marked(work, sections, event):
     return out
 
 
-def do_figure(op, work, slot, event):
+def do_figure(work, slot, event):
+    """技术图位：代码直接生图（或复用缓存、或占位），不再让主代理跑一轮模型只为调用工具。"""
     from materials import figure_tool
-    task=json.loads((work/"figure-jobs.json").read_text())[slot]
-    if figure_tool.policy(work)!="generate" and figure_tool.cached(task["prompt"]):
-        # 同提示词的图已在缓存：本地复用，不调用豆包，也不占主代理一轮。
-        data=figure_tool.render(work,slot)
-        event("生图",f"{slot} 复用缓存中同提示词的图（{data.get('model','')}），未调用豆包")
-        return data
-    start=f"仅调用 harness_render_figure 一次，参数 slot 为字符串 {slot}。得到结果后结束。"
-    parent,events=op.turn(start,label=f"seedream-{slot}")
-    record=work/"project/素材库/AI生图"/f"fig{slot}.json"
-    if not record.is_file():
-        details=[e.get("part",{}).get("state",{}) for e in events if e.get("type")=="tool_use"]
-        raise RuntimeError(f"豆包图位 {slot} 未完成：{str(details)[-1800:]}")
-    data=json.loads(record.read_text())
-    data["session"]=parent
-    event("生图",f"{slot} 由 {data['model']} 生成，调用编号 {data['request_id']}")
+    data=figure_tool.render(work,slot)
+    if data.get("placeholder"):
+        how="生成本地占位图，未调用豆包"
+    elif data.get("reused_from_cache"):
+        how=f"复用缓存中同提示词的图（{data.get('model','')}），未调用豆包"
+    else:
+        how=f"由 {data['model']} 生成，调用编号 {data['request_id']}"
+    event("生图",f"{slot} {how}")
     return data
 
 
@@ -549,7 +544,7 @@ def finalize(work, job, cfg, locked, sections, figures):
     return approved
 
 
-def publish(op, work, cfg, approved, figures, event):
+def publish(work, cfg, approved, figures, event):
     project=work/"project"
     for ack in ("逐块撰写","收益测算"):
         (project/"配置"/f".skill_ack_{ack}").touch()
@@ -558,12 +553,11 @@ def publish(op, work, cfg, approved, figures, event):
         out=project/"草稿"/draft
         candidate=project/"中间件/已审"/draft
         if not out.is_file() or out.read_bytes()!=candidate.read_bytes():
-            _,events=op.turn(f"只调用一次 harness_commit，chapter 为字符串 {key}。无论返回什么都结束，不用其他工具。",
-                             label=f"commit-{key}")
-            if not out.is_file() or out.read_bytes()!=candidate.read_bytes():
-                detail=[e.get("part",{}).get("state",{}) for e in events if e.get("type")=="tool_use"]
-                raise RuntimeError(f"第{key}章写后 Hook 未放行：{str(detail)[-3300:]}")
-        event("Hook",f"第 {key} 章原生提交检查通过")
+            try:
+                harness_hooks.commit_chapter(work,key)
+            except harness_hooks.HookBlockedError as error:
+                raise RuntimeError(f"第{key}章写后 Hook 未放行：{str(error)[-3300:]}") from error
+        event("Hook",f"第 {key} 章写后检查通过（五个原有钩子）")
     sys.path.insert(0,str(work/"lib/scripts"))
     from gen_image import 草稿指纹
     from datetime import datetime
@@ -577,7 +571,7 @@ def publish(op, work, cfg, approved, figures, event):
             "sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
     runtime.dump(project/"素材库/AI生图/生成留痕.json",provenance)
     gate(work,"check_figure_provenance.py")
-    op.turn("只调用一次 harness_closeout 做收尾预检，结束。",label="closeout")
+    harness_hooks.closeout(work)
     for script,args in [("harness_run.py",("run","p3")),("release.py",("--stage-only",)),
                         ("harness_run.py",("run","p4")),("harness_run.py",("run","p5"))]:
         result=gate(work,script,*args)
@@ -612,13 +606,13 @@ def execute(work, job, event, token):
         # 会话上限：每章一个写作会话 + 一个规划会话。
         writers=context.ChapterSessions(op,work,ledger,cap=len(case.CHAPTERS)+1)
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(TECHNICAL)) as pool:
-            figure_jobs={slot:pool.submit(do_figure,op,work,slot,event) for slot in sorted(TECHNICAL)}
+            figure_jobs={slot:pool.submit(do_figure,work,slot,event) for slot in sorted(TECHNICAL)}
             sections=write_waves(writers,job,work,cards,event)
             figures={key:future.result() for key,future in figure_jobs.items()}
         figures.update(render_marked(work,sections,event))
         event("会话",f"模型会话 {len([s for s in writers.sessions.values() if s])} 个（上限 {writers.cap}，含规划 1 个）")
         approved=finalize(work,job,cfg,locked,sections,figures)
-        result=publish(op,work,cfg,approved,figures,event)
+        result=publish(work,cfg,approved,figures,event)
     learned=lessons.learn_from_run(work,work.parent.name)
     if not learned.get("跳过"):
         event("经验",f"从本轮退改学习：命中 {learned['命中']} 类，新增 {learned['新增']}，"
