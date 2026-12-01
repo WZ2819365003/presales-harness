@@ -238,3 +238,26 @@ def locate(problems: Sequence[str], body: str, titles: Sequence[str]) -> list[st
             if name not in wanted:
                 wanted.append(name)
     return wanted
+
+
+def insert_blocks(body: str, fragment: str, visual: str) -> str:
+    """在正文里插入一段材料（倒数第二段之前）和一张图（第一处两段正文之间）。
+
+    正文少于三段时原样返回。图不插在表、标题、标记或公式旁边，免得打断表前引出句。
+    """
+    chunks = re.split(r"\n\s*\n", body.strip())
+    if len(chunks) < 3:  # noqa: PLR2004
+        return body
+
+    def is_plain(chunk: str) -> bool:
+        return not chunk.startswith(("#", "|", "[", "```"))
+
+    if visual:
+        places = [
+            i for i in range(2, len(chunks)) if is_plain(chunks[i - 1]) and is_plain(chunks[i])
+        ]
+        where = places[0] if places else len(chunks) - 1
+        chunks[where:where] = [visual]
+    if fragment:
+        chunks[-1:-1] = [fragment]
+    return "\n\n".join(chunks)
