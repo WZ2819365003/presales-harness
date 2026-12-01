@@ -1,0 +1,889 @@
+{
+ "预设名": "虚拟电厂",
+ "说明": "从 vvp_policy_agent (Rust) 的 engine/{assemble,revenue,payload}.rs 移植品种目录、公式与系数缺省值。移植的是数据不是代码。所有收益/成本项的量纲统一为 元/年。",
+ "分层定义": [
+  {
+   "id": "项目增量收益",
+   "类型": "收益",
+   "计提平台费": false,
+   "参与分成": false,
+   "说明": "客户自有资产经营所得，100% 归客户"
+  },
+  {
+   "id": "市场增量收益",
+   "类型": "收益",
+   "计提平台费": true,
+   "参与分成": true,
+   "说明": "通过 VPP 平台参与市场获得，计平台费并参与分成"
+  },
+  {
+   "id": "年化成本",
+   "类型": "成本"
+  },
+  {
+   "id": "平台费",
+   "类型": "成本"
+  }
+ ],
+ "集合": [],
+ "派生量": [
+  {
+   "id": "pv_generation_kwh",
+   "expr": "pv_installed_kw * pv_annual_generation_hours * pv_system_efficiency",
+   "单位": "kWh/年",
+   "标签": "光伏年发电量"
+  },
+  {
+   "id": "usable_capacity_kwh",
+   "expr": "storage_capacity_kwh * storage_usable_capacity_ratio",
+   "单位": "kWh",
+   "标签": "储能可用容量"
+  },
+  {
+   "id": "cycles_per_year",
+   "expr": "storage_daily_cycles * storage_annual_operating_days",
+   "单位": "1/年",
+   "标签": "储能年循环次数"
+  },
+  {
+   "id": "charging_annual_kwh",
+   "expr": "charging_rated_kw * charging_pile_annual_hours",
+   "单位": "kWh/年",
+   "标签": "充电桩年充电量"
+  },
+  {
+   "id": "ac_annual_kwh",
+   "expr": "ac_rated_kw * air_conditioner_annual_hours",
+   "单位": "kWh/年",
+   "标签": "空调年用电量"
+  },
+  {
+   "id": "adjustable_capacity_kw",
+   "expr": "adjustable_load_kw * adjustable_load_responsive_ratio + charging_operating_kw * charging_pile_responsive_ratio + ac_operating_kw * air_conditioner_responsive_ratio + swap_operating_kw * swap_cabinet_responsive_ratio + thermal_operating_kw * thermal_boiler_responsive_ratio + storage_power_kw * storage_dr_ratio",
+   "单位": "kW",
+   "标签": "可调容量"
+  },
+  {
+   "id": "pv_total_capex",
+   "expr": "pv_installed_kw * w_per_kw * pv_capex_yuan_per_w",
+   "单位": "元"
+  },
+  {
+   "id": "storage_total_capex",
+   "expr": "storage_capacity_kwh * storage_capex_yuan_per_kwh",
+   "单位": "元"
+  },
+  {
+   "id": "charging_total_capex",
+   "expr": "charging_rated_kw * charging_capex_yuan_per_kw",
+   "单位": "元"
+  },
+  {
+   "id": "swap_total_capex",
+   "expr": "swap_rated_kw * swap_capex_yuan_per_kw",
+   "单位": "元"
+  },
+  {
+   "id": "thermal_total_capex",
+   "expr": "thermal_rated_kw * thermal_boiler_capex_yuan_per_kw",
+   "单位": "元"
+  },
+  {
+   "id": "ac_total_capex",
+   "expr": "ac_rated_kw * ac_retrofit_capex_yuan_per_kw",
+   "单位": "元"
+  }
+ ],
+ "收益品种": [
+  {
+   "id": "pv_self_use",
+   "名称": "光伏自发自用节省电费",
+   "大类": "光伏",
+   "分层": "项目增量收益",
+   "expr": "pv_generation_kwh * pv_self_use_ratio * pv_self_use_tariff",
+   "折减因子": [
+    "pv_system_efficiency"
+   ],
+   "资源基底ID": "pv",
+   "收益事件ID": "pv_generation",
+   "分配系数参数": "pv_self_use_ratio"
+  },
+  {
+   "id": "pv_feed_in",
+   "名称": "光伏余电上网收益",
+   "大类": "光伏",
+   "分层": "项目增量收益",
+   "expr": "pv_generation_kwh * (1 - pv_self_use_ratio) * pv_feed_in_tariff",
+   "折减因子": [
+    "pv_system_efficiency"
+   ],
+   "资源基底ID": "pv",
+   "收益事件ID": "pv_generation",
+   "分配系数参数": "pv_feed_in_ratio"
+  },
+  {
+   "id": "storage_arbitrage",
+   "名称": "储能电能量套利收益",
+   "大类": "储能",
+   "分层": "市场增量收益",
+   "expr": "usable_capacity_kwh * cycles_per_year * peak_valley_spread * storage_round_trip_efficiency * storage_arbitrage_capture_rate",
+   "折减因子": [
+    "storage_usable_capacity_ratio",
+    "storage_round_trip_efficiency",
+    "storage_arbitrage_capture_rate"
+   ],
+   "资源基底ID": "storage",
+   "收益事件ID": "energy_arbitrage",
+   "分配系数参数": null
+  },
+  {
+   "id": "charging_service",
+   "名称": "充电桩服务费收益",
+   "大类": "充电桩",
+   "分层": "项目增量收益",
+   "expr": "charging_annual_kwh * charging_service_fee",
+   "折减因子": [],
+   "资源基底ID": "charging_pile",
+   "收益事件ID": "charging_session",
+   "分配系数参数": null
+  },
+  {
+   "id": "ac_saving",
+   "名称": "空调集控节能收益",
+   "大类": "空调",
+   "分层": "项目增量收益",
+   "expr": "ac_annual_kwh * air_conditioner_saving_ratio * pv_self_use_tariff",
+   "折减因子": [
+    "air_conditioner_saving_ratio"
+   ],
+   "资源基底ID": "air_conditioner",
+   "收益事件ID": "energy_saving",
+   "分配系数参数": null
+  },
+  {
+   "id": "demand_response",
+   "名称": "需求响应收益",
+   "大类": "市场",
+   "分层": "市场增量收益",
+   "expr": "adjustable_capacity_kw * response_hours_per_event * response_events_per_year * demand_response_price",
+   "折减因子": [
+    "adjustable_load_responsive_ratio",
+    "storage_dr_ratio"
+   ],
+   "资源基底ID": "aggregated_capacity",
+   "收益事件ID": "dr_event",
+   "分配系数参数": null
+  },
+  {
+   "id": "capacity_compensation",
+   "名称": "容量补偿收益",
+   "大类": "市场",
+   "分层": "市场增量收益",
+   "expr": "adjustable_capacity_kw * capacity_compensation_yuan_per_kw_year",
+   "折减因子": [],
+   "资源基底ID": "aggregated_capacity",
+   "收益事件ID": "capacity_standby",
+   "分配系数参数": null
+  },
+  {
+   "id": "demand_charge_saving",
+   "名称": "需量管理收益",
+   "大类": "需量",
+   "分层": "项目增量收益",
+   "expr": "demand_charge_saving_kw * demand_charge_yuan_per_kw_month * months_per_year",
+   "折减因子": [],
+   "资源基底ID": "demand_charge",
+   "收益事件ID": "demand_billing",
+   "分配系数参数": null
+  }
+ ],
+ "成本项": [
+  {
+   "id": "pv_capex_annual",
+   "名称": "光伏年化投资成本",
+   "分层": "年化成本",
+   "expr": "pv_total_capex / pv_lifetime_years",
+   "资本性": true,
+   "capex总额": "pv_total_capex",
+   "折旧年限参数": "pv_lifetime_years",
+   "归属期次": "一期"
+  },
+  {
+   "id": "pv_opex",
+   "名称": "光伏年运维成本",
+   "分层": "年化成本",
+   "expr": "pv_total_capex * pv_annual_opex_rate",
+   "资本性": false
+  },
+  {
+   "id": "storage_capex_annual",
+   "名称": "储能年化投资成本",
+   "分层": "年化成本",
+   "expr": "storage_total_capex / storage_lifetime_years",
+   "资本性": true,
+   "capex总额": "storage_total_capex",
+   "折旧年限参数": "storage_lifetime_years",
+   "归属期次": "一期"
+  },
+  {
+   "id": "storage_opex",
+   "名称": "储能年运维成本",
+   "分层": "年化成本",
+   "expr": "storage_total_capex * storage_opex_rate",
+   "资本性": false
+  },
+  {
+   "id": "storage_cycle_cost",
+   "名称": "储能循环成本",
+   "分层": "年化成本",
+   "expr": "usable_capacity_kwh * cycles_per_year * storage_cycle_cost_yuan_per_kwh",
+   "资本性": false
+  },
+  {
+   "id": "charging_capex_annual",
+   "名称": "充电桩年化投资成本",
+   "分层": "年化成本",
+   "expr": "charging_total_capex / charging_lifetime_years",
+   "资本性": true,
+   "capex总额": "charging_total_capex",
+   "折旧年限参数": "charging_lifetime_years",
+   "归属期次": "一期"
+  },
+  {
+   "id": "swap_capex_annual",
+   "名称": "换电柜年化投资成本",
+   "分层": "年化成本",
+   "expr": "swap_total_capex / swap_lifetime_years",
+   "资本性": true,
+   "capex总额": "swap_total_capex",
+   "折旧年限参数": "swap_lifetime_years",
+   "归属期次": "二期"
+  },
+  {
+   "id": "thermal_capex_annual",
+   "名称": "蓄热锅炉年化投资成本",
+   "分层": "年化成本",
+   "expr": "thermal_total_capex / thermal_boiler_lifetime_years",
+   "资本性": true,
+   "capex总额": "thermal_total_capex",
+   "折旧年限参数": "thermal_boiler_lifetime_years",
+   "归属期次": "二期"
+  },
+  {
+   "id": "ac_capex_annual",
+   "名称": "空调集控改造年化成本",
+   "分层": "年化成本",
+   "expr": "ac_total_capex / ac_retrofit_lifetime_years",
+   "资本性": true,
+   "capex总额": "ac_total_capex",
+   "折旧年限参数": "ac_retrofit_lifetime_years",
+   "归属期次": "一期"
+  },
+  {
+   "id": "platform_fee",
+   "名称": "平台服务费",
+   "分层": "平台费",
+   "expr": "layer_sum('市场增量收益') * platform_fee_rate",
+   "资本性": false
+  },
+  {
+   "id": "fixed_opex",
+   "名称": "平台接入与固定运维成本",
+   "分层": "年化成本",
+   "expr": "annual_fixed_opex_yuan",
+   "资本性": false
+  }
+ ],
+ "期次": [
+  {
+   "id": "一期",
+   "投资发生年": 1,
+   "capex占比": 1.0,
+   "收益起始年": 1,
+   "收益爬坡": [
+    0.5,
+    1.0
+   ]
+  },
+  {
+   "id": "二期",
+   "投资发生年": 2,
+   "capex占比": 1.0,
+   "收益起始年": 2,
+   "收益爬坡": [
+    0.6,
+    1.0
+   ]
+  }
+ ],
+ "参数": [
+  {
+   "参数ID": "w_per_kw",
+   "标签": "千瓦换算",
+   "取值": 1000,
+   "单位": "W/kW",
+   "来源层": "L2",
+   "取值依据": "单位换算常量",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "months_per_year",
+   "标签": "年月数",
+   "取值": 12,
+   "单位": "月/年",
+   "来源层": "L2",
+   "取值依据": "历法常量",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_self_use_tariff",
+   "标签": "光伏自用替代电价",
+   "取值": 0.65,
+   "单位": "元/kWh",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_feed_in_tariff",
+   "标签": "光伏上网电价",
+   "取值": 0.39,
+   "单位": "元/kWh",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "peak_valley_spread",
+   "标签": "峰谷价差",
+   "取值": 0.75,
+   "单位": "元/kWh",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "demand_response_price",
+   "标签": "需求响应补贴单价",
+   "取值": 3.0,
+   "单位": "元/kWh",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "capacity_compensation_yuan_per_kw_year",
+   "标签": "容量补偿单价",
+   "取值": 0.0,
+   "单位": "元/(kW·年)",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "charging_service_fee",
+   "标签": "充电服务费单价",
+   "取值": 0.5,
+   "单位": "元/kWh",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "demand_charge_yuan_per_kw_month",
+   "标签": "需量电价",
+   "取值": 40.0,
+   "单位": "元/(kW·月)",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "storage_daily_cycles",
+   "标签": "储能日充放次数",
+   "取值": 1.0,
+   "单位": "1/天",
+   "来源层": "L1",
+   "取值依据": "按所在地区峰谷时段结构取：一充一放取 1，两充两放取 2",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "storage_cycle_cost_yuan_per_kwh",
+   "标签": "储能单位循环成本",
+   "取值": 0.0,
+   "单位": "元/kWh",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "platform_fee_rate",
+   "标签": "平台服务费率",
+   "取值": 0.12,
+   "单位": "1",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_capex_yuan_per_w",
+   "标签": "光伏EPC单价",
+   "取值": 2.5,
+   "单位": "元/W",
+   "来源层": "L1",
+   "取值依据": "分布式与工商业屋顶光伏 EPC 综合单价。2026 年工商业分布式 EPC 中标区间 2.17~2.74 元/W，3 月起随组件涨价回升，取区间中位。校对日 2026-09-19。",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_ground_capex_yuan_per_w",
+   "标签": "集中式地面光伏EPC单价",
+   "取值": 3.0,
+   "单位": "元/W",
+   "来源层": "L1",
+   "取值依据": "集中式地面电站大 EPC 含升压站。2026 年 1、2 月均价 2.33、2.61 元/W，3 月起升至 3.18 元/W（环比 +37%），各周报区间 2.51~3.34 元/W。取 3.00 元/W。不含用地取得费用与专用送出工程。校对日 2026-09-19。",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "storage_capex_yuan_per_kwh",
+   "标签": "储能EPC单价",
+   "取值": 1000.0,
+   "单位": "元/kWh",
+   "来源层": "L1",
+   "取值依据": "两小时磷酸铁锂储能系统 EPC 单价。2026 年 1 月 2h EPC 中标均价 1167.3 元/kWh（同比 +13.6%），7 月回落至约 910 元/kWh、最低 750 元/kWh；4h 档均价 898.4 元/kWh。本预设按 2h 档取 1000 元/kWh，介于年内高点与近期均价之间。校对日 2026-09-19。",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "charging_capex_yuan_per_kw",
+   "标签": "充电桩建安单价",
+   "取值": 1000.0,
+   "单位": "元/kW",
+   "来源层": "L1",
+   "取值依据": "充电设施建安综合单价，含配电增容与土建。2026 年 120kW 直流一体桩出厂价约 4.3 万元（约 358 元/kW），配电系统 1.85~3.35 万元/点位，变压器按充电桩总功率 1.25 倍配置。合计约 800~1000 元/kW，取上限。校对日 2026-09-19。",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "swap_capex_yuan_per_kw",
+   "标签": "换电柜建安单价",
+   "取值": 2000.0,
+   "单位": "元/kW",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "thermal_boiler_capex_yuan_per_kw",
+   "标签": "蓄热锅炉建安单价",
+   "取值": 800.0,
+   "单位": "元/kW",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "ac_retrofit_capex_yuan_per_kw",
+   "标签": "空调集控改造单价",
+   "取值": 300.0,
+   "单位": "元/kW",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "response_events_per_year",
+   "标签": "年响应次数",
+   "取值": 12,
+   "单位": "1/年",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "response_hours_per_event",
+   "标签": "单次响应时长",
+   "取值": 2.0,
+   "单位": "h",
+   "来源层": "L1",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_annual_generation_hours",
+   "标签": "光伏年等效利用小时",
+   "取值": 1150.0,
+   "单位": "h/年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_system_efficiency",
+   "标签": "光伏系统综合效率",
+   "取值": 0.83,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "含组件衰减、线损、逆变损耗、灰尘遮挡",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "pv_annual_opex_rate",
+   "标签": "光伏年运维费率",
+   "取值": 0.015,
+   "单位": "1/年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_lifetime_years",
+   "标签": "光伏折旧年限",
+   "取值": 25.0,
+   "单位": "年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "storage_usable_capacity_ratio",
+   "标签": "储能可用容量比",
+   "取值": 0.95,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "扣除 SOC 上下限保护余量",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "storage_round_trip_efficiency",
+   "标签": "储能往返效率",
+   "取值": 0.88,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "充放电双向损耗与辅助用电",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "storage_arbitrage_capture_rate",
+   "标签": "价差捕获率",
+   "取值": 0.8,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "不可能每日精准捕捉到最大峰谷价差，取保守端",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "storage_annual_operating_days",
+   "标签": "储能年运行天数",
+   "取值": 330.0,
+   "单位": "天/年",
+   "来源层": "L2",
+   "取值依据": "扣除检修与故障停机日",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "storage_dr_ratio",
+   "标签": "储能计入可调容量系数",
+   "取值": 0.8,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "storage_opex_rate",
+   "标签": "储能年运维费率",
+   "取值": 0.02,
+   "单位": "1/年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "storage_lifetime_years",
+   "标签": "储能折旧年限",
+   "取值": 10.0,
+   "单位": "年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "charging_pile_annual_hours",
+   "标签": "充电桩年利用小时",
+   "取值": 1051.0,
+   "单位": "h/年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "charging_lifetime_years",
+   "标签": "充电桩折旧年限",
+   "取值": 15.0,
+   "单位": "年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "swap_lifetime_years",
+   "标签": "换电柜折旧年限",
+   "取值": 10.0,
+   "单位": "年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "thermal_boiler_lifetime_years",
+   "标签": "蓄热锅炉折旧年限",
+   "取值": 15.0,
+   "单位": "年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "ac_retrofit_lifetime_years",
+   "标签": "空调改造摊销年限",
+   "取值": 10.0,
+   "单位": "年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "air_conditioner_saving_ratio",
+   "标签": "空调集控节能率",
+   "取值": 0.15,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "air_conditioner_annual_hours",
+   "标签": "空调等效年运行小时",
+   "取值": 1500.0,
+   "单位": "h/年",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "air_conditioner_responsive_ratio",
+   "标签": "空调可响应比例",
+   "取值": 0.2,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "adjustable_load_responsive_ratio",
+   "标签": "可调工业负荷响应比例",
+   "取值": 1.0,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "charging_pile_responsive_ratio",
+   "标签": "充电桩响应比例",
+   "取值": 0.8,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "swap_cabinet_responsive_ratio",
+   "标签": "换电柜响应比例",
+   "取值": 0.8,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "thermal_boiler_responsive_ratio",
+   "标签": "蓄热锅炉响应比例",
+   "取值": 0.9,
+   "单位": "1",
+   "来源层": "L2",
+   "取值依据": "",
+   "是否折减因子": true
+  },
+  {
+   "参数ID": "pv_installed_kw",
+   "标签": "光伏装机容量",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_self_use_ratio",
+   "标签": "光伏自用比例",
+   "取值": null,
+   "单位": "1",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "pv_feed_in_ratio",
+   "标签": "光伏余电上网比例",
+   "取值": null,
+   "单位": "1",
+   "来源层": "L3",
+   "取值依据": "与自用比例互补，二者之和为 1",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "storage_power_kw",
+   "标签": "储能额定功率",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "storage_capacity_kwh",
+   "标签": "储能名义容量",
+   "取值": null,
+   "单位": "kWh",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "charging_rated_kw",
+   "标签": "充电桩额定功率",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "charging_operating_kw",
+   "标签": "充电桩运行负荷",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "ac_rated_kw",
+   "标签": "空调额定功率",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "ac_operating_kw",
+   "标签": "空调运行负荷",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "swap_rated_kw",
+   "标签": "换电柜额定功率",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "swap_operating_kw",
+   "标签": "换电柜运行负荷",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "thermal_rated_kw",
+   "标签": "蓄热锅炉额定功率",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "thermal_operating_kw",
+   "标签": "蓄热锅炉运行负荷",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "adjustable_load_kw",
+   "标签": "可调工业负荷",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "demand_charge_saving_kw",
+   "标签": "可降低需量",
+   "取值": null,
+   "单位": "kW",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  },
+  {
+   "参数ID": "annual_fixed_opex_yuan",
+   "标签": "年固定运维成本",
+   "取值": null,
+   "单位": "元/年",
+   "来源层": "L3",
+   "取值依据": "",
+   "是否折减因子": false
+  }
+ ],
+ "口径不重叠": [
+  {
+   "资源基底ID": "pv",
+   "收益事件ID": "pv_generation",
+   "说明": "自用与上网按 pv_self_use_ratio / pv_feed_in_ratio 互补切分同一度电，两系数之和须为 1"
+  },
+  {
+   "资源基底ID": "storage",
+   "收益事件ID": "energy_arbitrage",
+   "说明": "储能套利按充放电量计；储能同时以 storage_dr_ratio 的功率计入可调容量参与需求响应，二者分属电量与容量两个维度，不重复"
+  },
+  {
+   "资源基底ID": "aggregated_capacity",
+   "收益事件ID": "dr_event",
+   "说明": "需求响应按实际响应电量计补贴"
+  },
+  {
+   "资源基底ID": "aggregated_capacity",
+   "收益事件ID": "capacity_standby",
+   "说明": "容量补偿按可调容量待命计，与实际响应电量不重叠"
+  },
+  {
+   "资源基底ID": "air_conditioner",
+   "收益事件ID": "energy_saving",
+   "说明": "空调节能收益按自身用电量计，不计入可调容量收益口径"
+  }
+ ],
+ "增补日志": []
+}

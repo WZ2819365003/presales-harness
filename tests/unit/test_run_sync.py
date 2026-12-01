@@ -193,3 +193,7 @@ def test_unchanged_artifacts_are_not_uploaded_again(run_dir, session, tmp_path):
     sync_run(session, run_dir, store)
 
     assert puts == [], "内容没变的产物不重传"
+
+
+def test_sync_all_on_a_fresh_environment_is_a_no_op(tmp_path, session):
+    assert sync_all(session, tmp_path / "还没有", LocalObjectStore(tmp_path / "store")) == []

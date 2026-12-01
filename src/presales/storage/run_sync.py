@@ -361,7 +361,9 @@ def sync_all(
     prices: Mapping[str, TokenPrice] | None = None,
 ) -> list[SyncResult]:
     """同步 projects_dir 下全部运行目录（跳过不像运行的目录）。调用方负责提交事务。"""
-    results = []
+    results: list[SyncResult] = []
+    if not projects_dir.is_dir():
+        return results  # 新环境还没跑过任何运行
     for run_dir in sorted(projects_dir.iterdir()):
         if run_dir.is_dir() and is_run_dir_name(run_dir.name):
             try:

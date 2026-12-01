@@ -1,0 +1,361 @@
+{
+ "记录日期": "2026-10-21",
+ "说明": "契约文件指纹基线，被改动即由本闸报出",
+ "文件": {
+  "assets/contracts/口语词表.json": {
+   "存在": true,
+   "sha": "5aa44e990c001920",
+   "字节": 29327
+  },
+  "assets/contracts/测算章骨架.json": {
+   "存在": true,
+   "sha": "49e12998a946afce",
+   "字节": 5055
+  },
+  "assets/contracts/报告体契约.md": {
+   "存在": true,
+   "sha": "5aba56ffe89f1ede",
+   "字节": 21673
+  },
+  "assets/contracts/报告框架与颗粒度.md": {
+   "存在": true,
+   "sha": "a76d119481d3e6ac",
+   "字节": 12176
+  },
+  "assets/presets/生图范式.md": {
+   "存在": true,
+   "sha": "1c825b495a716ad1",
+   "字节": 21527
+  },
+  "assets/methodology.md": {
+   "存在": true,
+   "sha": "e08175ea57e447c1",
+   "字节": 7863
+  },
+  "docs/superpowers/specs/2026-07-31-harness-v2重构spec.md": {
+   "存在": true,
+   "sha": "15880f145d04dece",
+   "字节": 27908
+  },
+  "lib/scripts/generate_docx.js": {
+   "存在": true,
+   "sha": "e79aa169a732c1de",
+   "字节": 57414
+  },
+  "lib/scripts/_paths.py": {
+   "存在": true,
+   "sha": "87c4e5ee6c83dd7a",
+   "字节": 2963
+  },
+  "lib/scripts/build_cost_model.py": {
+   "存在": true,
+   "sha": "62ed0f4e7875430c",
+   "字节": 9935
+  },
+  "lib/scripts/costmodel/compute.py": {
+   "存在": true,
+   "sha": "84ef144671330fc1",
+   "字节": 9985
+  },
+  "assets/contracts/块级要素契约.md": {
+   "存在": true,
+   "sha": "c01d913c6152149f",
+   "字节": 21712
+  },
+  "lib/scripts/check_granularity.py": {
+   "存在": true,
+   "sha": "a88fdda2b4fa18a2",
+   "字节": 29100
+  },
+  "lib/scripts/hook_granularity.py": {
+   "存在": true,
+   "sha": "26126ff6d8b21d52",
+   "字节": 3024
+  },
+  "skills/逐块撰写/SKILL.md": {
+   "存在": true,
+   "sha": "d30e9f5e27ce005f",
+   "字节": 11447
+  },
+  "skills/逐块撰写/prompts/写作子代理.md": {
+   "存在": true,
+   "sha": "3bab2de473393807",
+   "字节": 18104
+  },
+  "skills/逐块撰写/prompts/要素审子代理.md": {
+   "存在": true,
+   "sha": "d6e10ba09e9ec92f",
+   "字节": 5429
+  },
+  ".claude/settings.json": {
+   "存在": true,
+   "sha": "1601b8ffab917fca",
+   "字节": 1996
+  },
+  "lib/scripts/check_report_style.py": {
+   "存在": true,
+   "sha": "4eb3071ec40e1b91",
+   "字节": 48878
+  },
+  "lib/scripts/docx_to_md.py": {
+   "存在": true,
+   "sha": "0da4c65cdd46fb6b",
+   "字节": 32652
+  },
+  "lib/scripts/extract_review_notes.py": {
+   "存在": true,
+   "sha": "d890998611df0579",
+   "字节": 7094
+  },
+  "skills/意见回流/SKILL.md": {
+   "存在": true,
+   "sha": "1311e43b674921b0",
+   "字节": 9413
+  },
+  "assets/contracts/意见归类总账.md": {
+   "存在": true,
+   "sha": "09724f0749a06e72",
+   "字节": 10012
+  },
+  "assets/contracts/闸协议.md": {
+   "存在": true,
+   "sha": "cdb8686d219dc766",
+   "字节": 16938
+  },
+  "assets/contracts/闸清单.json": {
+   "存在": true,
+   "sha": "f41badc62fd83fa7",
+   "字节": 36392
+  },
+  "assets/contracts/颗粒度基准.json": {
+   "存在": true,
+   "sha": "ac3c2ad966d1490c",
+   "字节": 10618
+  },
+  "assets/contracts/意见台账.json": {
+   "存在": true,
+   "sha": "71a2ab1e00da08c8",
+   "字节": 30337
+  },
+  "lib/scripts/build_threshold_table.py": {
+   "存在": true,
+   "sha": "ee53ce688cf9295b",
+   "字节": 5806
+  },
+  "lib/scripts/build_feedback_ledger.py": {
+   "存在": true,
+   "sha": "4bcc09b7b506f986",
+   "字节": 5927
+  },
+  "skills/方案总纲/SKILL.md": {
+   "存在": true,
+   "sha": "cb7ffc12dc65cf5a",
+   "字节": 18090
+  },
+  "lib/scripts/mdblocks.py": {
+   "存在": true,
+   "sha": "adbc99b4470ff6d2",
+   "字节": 7153
+  },
+  "lib/scripts/formula.js": {
+   "存在": true,
+   "sha": "3c79e08c997f6861",
+   "字节": 1996
+  },
+  "lib/scripts/check_formula_sanity.py": {
+   "存在": true,
+   "sha": "ddb6971fd6881d1b",
+   "字节": 9167
+  },
+  "lib/scripts/check_fact_safety.py": {
+   "存在": true,
+   "sha": "440b2bcfa4e75d8a",
+   "字节": 20992
+  },
+  "lib/scripts/release.py": {
+   "存在": true,
+   "sha": "90cb67be33c3eb5c",
+   "字节": 25398
+  },
+  "lib/scripts/hook_report_style.py": {
+   "存在": true,
+   "sha": "c61d8fe3ffabeaf5",
+   "字节": 2873
+  },
+  "lib/scripts/hook_colloquial.py": {
+   "存在": true,
+   "sha": "3eedaae8bb47f7db",
+   "字节": 2359
+  },
+  "lib/scripts/check_layout.py": {
+   "存在": true,
+   "sha": "7a00730fb1ee3652",
+   "字节": 9743
+  },
+  "lib/scripts/hook_formula.py": {
+   "存在": true,
+   "sha": "35ff747703cd329f",
+   "字节": 3950
+  },
+  "assets/contracts/图像资产契约.md": {
+   "存在": true,
+   "sha": "c205fa7484f00fe7",
+   "字节": 5758
+  },
+  "lib/scripts/gen_image.py": {
+   "存在": true,
+   "sha": "c77bceafed03cf8f",
+   "字节": 30745
+  },
+  "skills/AI生图/SKILL.md": {
+   "存在": true,
+   "sha": "6988e3bbe300925a",
+   "字节": 5466
+  },
+  "lib/scripts/check_wiring.py": {
+   "存在": true,
+   "sha": "494ae9b2eecc574e",
+   "字节": 21462
+  },
+  "lib/scripts/project_schema.py": {
+   "存在": true,
+   "sha": "40cc67b4672deb54",
+   "字节": 32656
+  },
+  "lib/scripts/new_project.py": {
+   "存在": true,
+   "sha": "18faf550465036db",
+   "字节": 6744
+  },
+  "lib/scripts/harness_doctor.py": {
+   "存在": true,
+   "sha": "20e87c3683e80316",
+   "字节": 17515
+  },
+  "lib/scripts/slice_case.py": {
+   "存在": true,
+   "sha": "f2a1604d8f01db77",
+   "字节": 2455
+  },
+  "lib/scripts/fetch_reference.py": {
+   "存在": true,
+   "sha": "482f963772b429f1",
+   "字节": 6556
+  },
+  "lib/scripts/retrieve_format_reference.py": {
+   "存在": true,
+   "sha": "6b7f2ae9c4a85e67",
+   "字节": 11941
+  },
+  "assets/写法样板库/_索引.md": {
+   "存在": true,
+   "sha": "b8c0b7c3dbc55bea",
+   "字节": 4314
+  },
+  "skills/逐块撰写/prompts/对标审子代理.md": {
+   "存在": true,
+   "sha": "175916bbef2a88fd",
+   "字节": 6775
+  },
+  "lib/scripts/harness_run.py": {
+   "存在": true,
+   "sha": "9f735981ad58ae05",
+   "字节": 49115
+  },
+  "lib/scripts/hook_flow_guard.py": {
+   "存在": true,
+   "sha": "ac931d7f05820ab8",
+   "字节": 6038
+  },
+  "lib/scripts/hook_bash_draft_guard.py": {
+   "存在": true,
+   "sha": "295a75c4b99dc305",
+   "字节": 7835
+  },
+  "lib/scripts/hook_skill_match.py": {
+   "存在": true,
+   "sha": "725e48d64fe981ba",
+   "字节": 8323
+  },
+  "lib/scripts/hook_stop_dryrun.py": {
+   "存在": true,
+   "sha": "6e7e787f4e7c5484",
+   "字节": 5277
+  },
+  "lib/scripts/project_config.py": {
+   "存在": true,
+   "sha": "b0e3c97da8adfca6",
+   "字节": 13982
+  },
+  "lib/scripts/check_figure_coverage.py": {
+   "存在": true,
+   "sha": "2269de630caa5a5b",
+   "字节": 10054
+  },
+  "lib/scripts/figure_plan.py": {
+   "存在": true,
+   "sha": "9556bf64dd497c89",
+   "字节": 31472
+  },
+  "lib/scripts/build_figure_baseline.py": {
+   "存在": true,
+   "sha": "d105a5eaadca7632",
+   "字节": 11566
+  },
+  "assets/图表密度基准.json": {
+   "存在": true,
+   "sha": "d0c8abf3ddc1bf53",
+   "字节": 3692
+  },
+  "lib/scripts/check_page_budget.py": {
+   "存在": true,
+   "sha": "8db59af1e80044e6",
+   "字节": 12917
+  },
+  "lib/scripts/measure_against_anchor.py": {
+   "存在": true,
+   "sha": "a36a5078d8ea659c",
+   "字节": 21579
+  },
+  "lib/scripts/check_case_reference.py": {
+   "存在": true,
+   "sha": "a95536a154e05054",
+   "字节": 14252
+  },
+  "lib/scripts/check_draft_sync.py": {
+   "存在": true,
+   "sha": "7e6647db3aea7dc1",
+   "字节": 11731
+  },
+  "lib/tests/fixtures/近形放行.json": {
+   "存在": true,
+   "sha": "fd5a658ca6969ecd",
+   "字节": 22061
+  },
+  "lib/scripts/check_formula_syntax.py": {
+   "存在": true,
+   "sha": "7285d625da2fb103",
+   "字节": 7528
+  },
+  "lib/scripts/check_numeric_consistency.py": {
+   "存在": true,
+   "sha": "e67a9bc2cb1ec2af",
+   "字节": 6668
+  },
+  "lib/scripts/formula_kit/FORMULA_KIT_VERSION": {
+   "存在": true,
+   "sha": "cfa7e588145bfbcd",
+   "字节": 822
+  },
+  "lib/scripts/kb_vendor/KB_VENDOR_VERSION": {
+   "存在": true,
+   "sha": "8778330f2c1ce8a9",
+   "字节": 920
+  },
+  "assets/KB_EXPORT_STAMP.json": {
+   "存在": true,
+   "sha": "29a1468e41319664",
+   "字节": 52036
+  }
+ }
+}
