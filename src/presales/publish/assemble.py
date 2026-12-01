@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import re
 import shutil
 import sys
 from collections.abc import Callable, Mapping
@@ -29,6 +30,12 @@ _CHART_LEAD = "稳定年运营现金支出按项目自用口径单独列示"
 _STAGING_MANIFEST = Path("中间件/待发布/最近装配.json")
 _DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+_TABLE_CAPTION = re.compile(r"\[TABLE:[^\]\r\n]+\]", re.I)
+_TRAILING_CAPTION = re.compile(
+    r"(?m)^(?P<rows>(?:[ \t]*\|[^\r\n]*\n)+)(?:[ \t]*\n)*"
+    r"[ \t]*(?P<caption>\[TABLE:[^\]\r\n]+\])[ \t]*$",
+    re.I,
+)
 _RELEASE_STEPS = (
     ("harness_run.py", ("run", "p3")),
     ("release.py", ("--stage-only",)),
@@ -91,6 +98,19 @@ def _finance_chapter(work: Path, parts: Assembly, resources: Any) -> str:
     return assembled.replace(_CHART_LEAD, insertion + _CHART_LEAD, 1)
 
 
+def move_trailing_table_captions(body: str) -> str:
+    """将紧随无表题表格的表题移到表前，保留已配对的表题和原表内容。"""
+
+    def move(match: re.Match[str]) -> str:
+        before = body[: match.start()].rstrip().splitlines()
+        after = body[match.end() :].lstrip()
+        if (before and _TABLE_CAPTION.fullmatch(before[-1].strip())) or after.startswith("|"):
+            return match[0]
+        return f"{match['caption']}\n{match['rows'].rstrip()}"
+
+    return _TRAILING_CAPTION.sub(move, body)
+
+
 def finalize(work: Path, job: Mapping[str, Any], parts: Assembly) -> dict[str, dict[str, str]]:
     """画测算图、放图、拼测算章，把四章候选稿写进 中间件/已审。
 
@@ -115,7 +135,9 @@ def finalize(work: Path, job: Mapping[str, Any], parts: Assembly) -> dict[str, d
             body = finance_text
         else:
             body = "\n\n".join(parts.sections[f"{i}{n}"] for n in (1, 2))
-        (project / "中间件/已审" / draft).write_text(body.strip() + "\n")
+        (project / "中间件/已审" / draft).write_text(
+            move_trailing_table_captions(body).strip() + "\n"
+        )
         approved[key] = {"draft": draft}
     write_json(work / "approved.json", approved)
     write_json(work / "logs/figures.json", parts.figures)

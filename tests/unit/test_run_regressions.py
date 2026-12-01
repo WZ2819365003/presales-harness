@@ -112,3 +112,17 @@ def test_figure_mode_switches_and_generate_retry(tmp_path):
     assert calls == ["内容", "内容"]
     assert render("placeholder")["placeholder"]
     assert render("cache-only")["sha256"] == fresh["sha256"]
+
+
+def test_word_assembly_places_a_trailing_table_caption_before_its_rows():
+    table = "|项目|结论|\n|---|---|\n|进度|待核验|"
+    after = "\n\n下一段说明。"
+    caption = "[TABLE: 核验清单]"
+    assert (
+        assemble.move_trailing_table_captions(f"引出句。\n\n{table}\n\n{caption}{after}")
+        == f"引出句。\n\n{caption}\n{table}{after}"
+    )
+    already_correct = f"引出句。\n\n{caption}\n{table}{after}"
+    assert assemble.move_trailing_table_captions(already_correct) == already_correct
+    next_table = f"{table}\n\n{caption}\n{table}{after}"
+    assert assemble.move_trailing_table_captions(next_table) == next_table
