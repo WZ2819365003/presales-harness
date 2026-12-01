@@ -117,3 +117,101 @@ def test_estimate_endpoint_and_cost_in_detail(service):
     worker.join()
     cost = client.get(f"/api/runs/{created['id']}").json()["cost"]
     assert cost["budget"] == 3.0 and cost["spent"] == 0
+
+
+def _intake_service(tmp_path, monkeypatch):
+    from presales.service.worker import make_intake_actor
+
+    def fake(name):
+        def stage(run):
+            run.event("测试", f"{name} 干活")
+            return {"done": name}
+
+        return stage
+
+    monkeypatch.setattr(stages, "_STAGE_FUNCS", {s: fake(s) for s in stages.STAGES})
+    bus = MemoryBus()
+    deps = make_deps(tmp_path, bus.publish)
+    deps.settings.intakes_dir = tmp_path / "intakes"
+    broker = StubBroker()
+    broker.emit_after("process_boot")
+    runs = make_actor(broker, deps, MemoryLocks())
+    intakes = make_intake_actor(broker, deps)
+    worker = Worker(broker, worker_timeout=50)
+    worker.start()
+    services = Services(
+        deps, bus, lambda r: runs.send(r) and None, lambda i, m: intakes.send(i, m) and None
+    )
+    return TestClient(create_app(services)), broker, worker, deps
+
+
+def test_intake_upload_draft_edit_confirm_becomes_a_run(tmp_path, monkeypatch):
+    from tests.support.intake_reply import reply
+    from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
+
+    from presales.intake.models import Block
+
+    client, broker, worker, deps = _intake_service(tmp_path, monkeypatch)
+    try:
+        files = [
+            ("files", ("交底.docx", docx_bytes())),
+            ("files", ("汇报.pptx", pptx_bytes())),
+            ("files", ("参数.xlsx", xlsx_bytes())),
+        ]
+        text = "这是全虚构售前情景，工期待尽调核定。\n\n客户：海沄冷链园区运营组（虚构）。"
+        created = client.post("/api/intakes", data={"text": text}, files=files)
+        assert created.status_code == 201, created.text
+        intake = created.json()
+        assert intake["status"] == "extracted" and intake["roles"]["参数.xlsx"] == "测算表"
+        blocks = [Block.model_validate(b) for b in intake["blocks"]]
+
+        started = client.post(
+            f"/api/intakes/{intake['id']}/draft", json={"simulated_reply": reply(blocks)}
+        )
+        assert started.status_code == 202
+        broker.join("intakes")
+        worker.join()
+        drafted = client.get(f"/api/intakes/{intake['id']}").json()
+        assert drafted["status"] == "drafted" and drafted["simulated"] is True
+        assert len(drafted["open_items"]) == 4
+        assert drafted["context"]["layers"]["交底.docx"] == "L2"
+
+        refused = client.post(f"/api/intakes/{intake['id']}/confirm", json={})
+        assert refused.status_code == 409 and "待确认" in refused.json()["detail"]
+
+        fixed = reply(blocks, correct=True)
+        draft = client.post(f"/api/intakes/{intake['id']}/draft", json={"simulated_reply": fixed})
+        assert draft.status_code == 202
+        broker.join("intakes")
+        worker.join()
+        assert client.get(f"/api/intakes/{intake['id']}").json()["open_items"] == []
+
+        run = client.post(f"/api/intakes/{intake['id']}/confirm", json={"length": 12000})
+        assert run.status_code == 202, run.text
+        broker.join("runs")
+        worker.join()
+        run_id = run.json()["id"]
+        assert client.get(f"/api/runs/{run_id}").json()["status"] == "delivered"
+        attached = deps.settings.projects_dir / run_id / "input"
+        assert (attached / "attachments/汇报.pptx").is_file()
+        assert (attached / "intake.json").is_file()
+        again = client.post(f"/api/intakes/{intake['id']}/draft", json={"simulated_reply": fixed})
+        assert again.status_code == 409, "已确认的整理单不能再整理"
+    finally:
+        worker.stop()
+        broker.close()
+
+
+def test_bad_uploads_are_rejected(tmp_path, monkeypatch):
+    client, broker, worker, _ = _intake_service(tmp_path, monkeypatch)
+    try:
+        bad = client.post("/api/intakes", files=[("files", ("x.exe", b"1"))])
+        assert bad.status_code == 400 and "只收" in bad.json()["detail"]
+        empty = client.post("/api/intakes", data={"text": " "})
+        assert empty.status_code == 400
+        sneaky = client.post("/api/intakes", files=[("files", ("../../.bashrc", b"x"))])
+        assert sneaky.status_code == 400
+        assert client.get("/api/intakes/IN-20261201-AAAAAAAAAAAAAAAAAAAAAAAAAA").status_code == 404
+    finally:
+        worker.stop()
+        broker.close()

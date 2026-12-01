@@ -30,6 +30,7 @@ dependencies = [
   "python-dotenv>=1.0",
   "opentelemetry-api>=1.30",
   "opentelemetry-sdk>=1.30",
+  "python-multipart>=0.0.20",
 ]
 
 [project.scripts]
@@ -128,7 +129,7 @@ type = "layers"
 layers = [
   "presales.cli | presales.service",
   "presales.pipeline",
-  "presales.agents | presales.publish",
+  "presales.agents | presales.publish | presales.intake",
   "presales.gates | presales.figures | presales.finance | presales.scenario | presales.report",
   "presales.runtime",
   "presales.llm | presales.storage",

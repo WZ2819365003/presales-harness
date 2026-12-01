@@ -86,3 +86,9 @@ pricing:                     # 价目表：元 / 百万 token、元 / 张。只�
 budget:                      # 超过就停（budget_halted），提高预算后 retry 从检查点续跑
   per_run_yuan: 5.0
   per_day_yuan: 20.0
+
+intake:                      # 附件输入（P6）
+  max_files: 10              # 一次最多几个附件
+  max_file_mb: 20            # 单个附件上限
+  max_text_chars: 20000      # 文本栏上限
+  max_context_chars: 40000   # 交给整理模型的原文上限；超了先按 L2→L1→L0 降层，事实资料最低 L1

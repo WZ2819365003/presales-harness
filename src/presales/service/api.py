@@ -14,14 +14,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from presales import observability
 from presales.domain.run_id import is_run_dir_name, new_run_id
-from presales.pipeline import materials
+from presales.intake import extract
+from presales.intake.models import Draft
+from presales.intake.normalize import IntakeError
+from presales.pipeline import intake_flow, materials
 from presales.pipeline.stages import (
     END_LABEL,
     TERMINAL,
@@ -52,6 +55,7 @@ class Services:
     deps: StageDeps
     bus: EventBus
     enqueue: Callable[[str], None]
+    enqueue_intake: Callable[[str, dict[str, Any]], None] = lambda intake_id, model: None
 
 
 class ReplayIn(BaseModel):
@@ -80,6 +84,30 @@ class EstimateIn(BaseModel):
     length: int = Field(ge=1000, le=60000)
     writer: Literal["doubao", "deepseek"] = "doubao"
     images: Literal["cache-first", "cache-only", "generate", "placeholder"] = "cache-first"
+
+
+class DraftIn(BaseModel):
+    """开始整理：选模型；simulated_reply 是开发用的模拟回复（不调用模型、不花钱）。"""
+
+    writer: Literal["doubao", "deepseek"] = "doubao"
+    cassette: str | None = Field(default=None, max_length=300)
+    simulated_reply: str | None = Field(default=None, max_length=200_000)
+
+
+class RolesIn(BaseModel):
+    """改资料角色：文件名 → 角色。"""
+
+    roles: dict[str, str]
+
+
+class ConfirmIn(BaseModel):
+    """确认草稿并开跑。"""
+
+    length: int | None = None
+    writer: Literal["doubao", "deepseek"] | None = None
+    images: Literal["cache-first", "cache-only", "generate", "placeholder"] | None = None
+    experiment: str | None = Field(default=None, max_length=80)
+    budget_yuan: float | None = Field(default=None, gt=0, le=1000)
 
 
 class RetryIn(BaseModel):
@@ -138,6 +166,20 @@ def _stream(services: Services, run_id: str, files: RunFiles, after: int) -> Ite
             yield _sse(entry)
             if entry.get("label") == END_LABEL:
                 return
+
+
+def _intake(deps: StageDeps, intake_id: str) -> dict[str, Any]:
+    try:
+        return intake_flow.load(deps.settings, intake_id)
+    except FileNotFoundError as error:
+        raise HTTPException(404, "整理单不存在。") from error
+
+
+def _intake_view(state: dict[str, Any]) -> dict[str, Any]:
+    """给网页看的整理单：加上还待确认的条目。"""
+    draft = state.get("draft")
+    pending = Draft.model_validate(draft).open_items() if draft else []
+    return {**state, "open_items": pending}
 
 
 def create_app(services: Services) -> FastAPI:
@@ -241,6 +283,70 @@ def create_app(services: Services) -> FastAPI:
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
+    @app.post("/api/intakes", status_code=201)
+    async def create_intake(
+        text: str = Form(default=""), files: list[UploadFile] | None = None
+    ) -> dict[str, Any]:
+        uploads = [(f.filename or "附件", await f.read()) for f in files or []]
+        try:
+            state = intake_flow.create(deps.settings, deps.config, text, uploads)
+        except extract.ExtractError as error:
+            raise HTTPException(400, str(error)) from error
+        return _intake_view(state)
+
+    @app.get("/api/intakes/{intake_id}")
+    def get_intake(intake_id: str) -> dict[str, Any]:
+        return _intake_view(_intake(deps, intake_id))
+
+    @app.put("/api/intakes/{intake_id}/roles")
+    def set_roles(intake_id: str, body: RolesIn) -> dict[str, Any]:
+        _intake(deps, intake_id)
+        return _intake_view(intake_flow.set_roles(deps.settings, intake_id, body.roles))
+
+    @app.post("/api/intakes/{intake_id}/draft", status_code=202)
+    def start_draft(intake_id: str, body: DraftIn) -> dict[str, Any]:
+        _intake(deps, intake_id)
+        cassette = None
+        if body.cassette:
+            cassette = (PROJECT_ROOT / body.cassette).resolve()
+            if not cassette.is_relative_to(PROJECT_ROOT) or not cassette.is_file():
+                raise HTTPException(400, "录制文件须在项目目录内且存在。")
+        try:
+            state = intake_flow.begin_drafting(deps.settings, intake_id)
+        except intake_flow.IntakeStateError as error:
+            raise HTTPException(409, str(error)) from error
+        model = {"writer": body.writer, "cassette": str(cassette) if cassette else None,
+                 "simulated_reply": body.simulated_reply}  # fmt: skip
+        services.enqueue_intake(intake_id, model)
+        return {"id": intake_id, "status": state["status"]}
+
+    @app.put("/api/intakes/{intake_id}/draft")
+    def edit_draft(intake_id: str, body: Draft) -> dict[str, Any]:
+        _intake(deps, intake_id)
+        try:
+            state = intake_flow.update_draft(deps.settings, intake_id, body)
+        except intake_flow.IntakeStateError as error:
+            raise HTTPException(409, str(error)) from error
+        return _intake_view(state)
+
+    @app.post("/api/intakes/{intake_id}/confirm", status_code=202)
+    def confirm_intake(intake_id: str, body: ConfirmIn) -> dict[str, Any]:
+        _intake(deps, intake_id)
+        try:
+            scenario = intake_flow.scenario_of(deps.settings, intake_id)
+        except (intake_flow.IntakeStateError, IntakeError) as error:
+            raise HTTPException(409, str(error)) from error
+        run = submit(
+            RunIn(
+                scenario=scenario, length=body.length, writer=body.writer, images=body.images,
+                experiment=body.experiment, budget_yuan=body.budget_yuan,
+            )
+        )  # fmt: skip
+        intake_flow.attach_to_run(
+            deps.settings, intake_id, deps.settings.projects_dir / run["id"], run["id"]
+        )
+        return {**run, "intake": intake_id}
+
     @app.get("/api/runs/{run_id}/download")
     def download(run_id: str) -> FileResponse:
         run_dir = _run_dir(services, run_id)
@@ -259,6 +365,7 @@ def create_default_app() -> FastAPI:
     from presales.service.worker import (  # noqa: PLC0415
         default_deps,
         enqueuer,
+        intake_enqueuer,
         redis_broker,
         settings_and_client,
     )
@@ -266,4 +373,5 @@ def create_default_app() -> FastAPI:
     settings, client = settings_and_client()
     observability.configure(settings, "presales-api")
     deps = default_deps(settings, client)
-    return create_app(Services(deps, RedisBus(client), enqueuer(redis_broker(settings))))
+    broker = redis_broker(settings)
+    return create_app(Services(deps, RedisBus(client), enqueuer(broker), intake_enqueuer(broker)))

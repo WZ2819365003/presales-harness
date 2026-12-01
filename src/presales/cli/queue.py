@@ -15,6 +15,8 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from presales.config import AppConfig
+from presales.intake import extract, layers
 from presales.settings import Settings
 
 _LOCAL = build_opener(ProxyHandler({}))  # 本机 API 不走代理
@@ -38,6 +40,33 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
         "--budget", type=float, help="单轮预算（元），默认取 config 的 budget.per_run_yuan"
     )
     run.add_argument("--watch", action="store_true", help="实时显示进度直到结束")
+    intake = sub.add_parser("intake", help="附件输入：本地预览提取与分层（不花钱）")
+    preview = intake.add_subparsers(dest="intake_command", required=True).add_parser(
+        "preview", help="列出提取出的每段原文和出处，以及每个文件会给整理模型哪一层"
+    )
+    preview.add_argument("files", nargs="*", help=".md / .docx / .pptx / .xlsx（旧格式自动转换）")
+    preview.add_argument("--text-file", help="当作文本栏内容的文本文件")
+
+
+def intake_preview(args: argparse.Namespace, config: AppConfig) -> int:
+    """本地预览附件提取与分层（不调用模型、不花钱）。"""
+    text = Path(args.text_file).read_text() if args.text_file else ""
+    files = [(Path(p).name, Path(p).read_bytes()) for p in args.files]
+    limits = config.intake
+    blocks = extract.extract_all(
+        text,
+        files,
+        extract.Limits(limits.max_files, limits.max_file_mb * 1024 * 1024, limits.max_text_chars),
+    )
+    for block in blocks:
+        snippet = block.text.replace("\n", " ⏎ ")[:70]
+        print(f"{block.id}  {block.file} · {block.locator}  [{block.kind}]  {snippet}")
+    sources = layers.group_sources(blocks)
+    compiled = layers.compile_context(sources, limits.max_context_chars)
+    print(f"\n交给整理模型约 {compiled.chars} 字（上限 {limits.max_context_chars}）：")
+    for source in sources:
+        print(f"  {compiled.manifest[source.file]}  {source.l0}")
+    return 0
 
 
 def serve(args: argparse.Namespace) -> int:
@@ -122,8 +151,10 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if state["status"] == "delivered" else 1
 
 
-def dispatch(args: argparse.Namespace, settings: Settings) -> int:
-    """分派 serve / worker / run。"""
+def dispatch(args: argparse.Namespace, settings: Settings, config: AppConfig) -> int:
+    """分派 serve / worker / run / intake。"""
+    if args.command == "intake":
+        return intake_preview(args, config)
     if args.command == "serve":
         return serve(args)
     if args.command == "worker":
