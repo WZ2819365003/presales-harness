@@ -98,38 +98,26 @@ def setup(work, job):
     return cfg,locked
 
 
-def clean(text, heading, titles=(), partial=False):
-    text=re.sub(r"^\s*```(?:markdown|md)?\s*\n|\n```\s*$","",text.strip(),flags=re.I)
-    text=finance.clean_model_output(text).replace("万千瓦时","万 kWh")
-    text=re.sub(r"元(?:/|每)千瓦时","元/kWh",text).replace("千瓦时","kWh")
-    text=re.sub(r"(?m)^\[(?:IMAGE|IMAGE_ASSET)(?::[^\n]*)?\]\s*\n","",text)
-    # 写作代理的插图标记：格式完整的保留，残缺的删去。
-    text=re.sub(r"(?m)^\s*\[(?:FIGURE|图)\s*[:：]\s*([^|｜\]\n]+?)\s*[|｜]\s*([^\]\n]+?)\s*\]\s*$",
-                lambda m:f"[FIGURE: {m.group(1).strip()} | {m.group(2).strip()}]",text)
-    text=re.sub(r"(?m)^\s*\[(?:FIGURE|图)\b(?![^\n]*\|)[^\n]*\n?","",text)
-    # 三级标题去掉模型自加的编号（编号由 Word 生成器统一给）。
-    text=re.sub(r"(?m)^(###)\s+(?:\d+(?:\.\d+)*|[一二三四五六七八九十]+、)\s*",r"\1 ",text)
-    headline="## "+heading
-    if partial:
-        first=re.search(r"(?m)^### ",text)
-        text=text[first.start():] if first else text
-    else:
-        match=re.search(r"(?m)^"+re.escape(headline)+r"[ \t]*$",text)
-        if match:
-            text=text[match.start():]
-        elif not re.search(r"(?m)^## ",text):
-            # 模型偶尔漏掉标题行，正文本身合格；补回标题，免得整稿重写。
-            text=headline+"\n\n"+text.strip()
-    found=re.findall(r"(?m)^### (.+?)[ \t]*$",text)
-    if titles and found and not partial and len(found)==len(titles):
-        # 单元数与规划一致时，标题以规划为准（代码规整，不退改）。
-        it=iter(titles)
-        text=re.sub(r"(?m)^### .+?[ \t]*$",lambda _:"### "+next(it),text)
-    # 「因此本节的验收口径」一类限定词式自指，删去限定词后语义不变。
-    return SELFREF_DETERMINER.sub("",text)
+# 文本处理已迁到 presales.domain.text（P1）；下面保留旧名字，旧调用方式不变。
+from presales.domain import text as _text
+
+FIGURE_MARK=_text.FIGURE_MARK
+SELFREF_DETERMINER=_text.SELFREF_DETERMINER
+clean=_text.clean
+blocks=_text.blocks
+join=_text.join
+prose_han=_text.prose_han
+ADVICE_RATIO=_CFG.length.advice_ratio
 
 
-SELFREF_DETERMINER=re.compile(r"(?:(?<=[此故以而则，、；：。])|^)本(?:小节|节|章)的?(?=[一-鿿])",re.M)
+def length_advice(body, target, units):
+    """篇幅建议（按配置的比例和引子段字数）。"""
+    return _text.length_advice(body,target,len(units),advice_ratio=ADVICE_RATIO,lead_chars=length.LEAD)
+
+
+def locate(problems, body, titles, target=None):
+    """定位要重写的块；target 参数已不再使用，保留只为兼容旧调用。"""
+    return _text.locate(problems,body,titles)
 
 
 def banned_phrases(work):
@@ -141,42 +129,6 @@ def banned_phrases(work):
     words=[row["词"] for rows in table.values() if isinstance(rows,list)
            for row in rows if isinstance(row,dict) and row.get("级别")=="阻断" and row.get("词")]
     return "、".join(dict.fromkeys(words))
-
-
-def blocks(body):
-    """[(name, text)]：name 为 'lead'（## 标题与引子段）或三级单元标题。"""
-    parts=re.split(r"(?m)^(?=### )",body.strip())
-    out=[("lead",parts[0].strip())]
-    for part in parts[1:]:
-        title=part.split("\n",1)[0][4:].strip()
-        out.append((title,part.strip()))
-    return out
-
-
-def join(parts):
-    return "\n\n".join(text for _,text in parts if text)+"\n"
-
-
-def prose_han(body):
-    return len(case.HAN.findall("".join(l for l in body.splitlines() if not l.startswith("|"))))
-
-
-ADVICE_RATIO=_CFG.length.advice_ratio
-
-
-def length_advice(body, target, units):
-    """篇幅建议：低于目标 75% 时给出一次按差额扩写的意见，不阻断。"""
-    if not target:
-        return None
-    han=prose_han(body)
-    if han>=target*ADVICE_RATIO:
-        return None
-    per=(target-length.LEAD)//max(1,len(units)) if units else target
-    return (f"篇幅建议：约 {han} 字，目标约 {target} 字，差约 {target-han} 字；"
-            f"每单元约 {per} 字。把下列单元扩写到这个体量，补对象、判据、责任方、产物或异常处置，不灌水。")
-
-
-FIGURE_MARK=re.compile(r"(?m)^\[FIGURE: ([^|\]]+) \| ([^\]]+)\]$")
 
 
 def section_checks(work, key, body, heading, kind, titles=(), target=None, figures=0):
@@ -277,53 +229,10 @@ def draft(writers, chapter, key, heading, attempt, slots, units, event):
     return clean(body,heading,titles),receipt
 
 
-def locate(problems, body, titles, target):
-    """把检查意见定位到需要重写的块：引子段或若干三级单元。返回块名列表，空表示整节重写。"""
-    parts=blocks(body)
-    if not titles:
-        return []
-    names=[n for n,_ in parts]
-    if names[1:]!=titles:
-        missing=[t for t in titles if t not in names]
-        return missing or []
-    line_of=[]
-    for name,text in parts:
-        line_of.extend([name]*(text.count("\n")+2))
-    wanted=[]
-    for problem in problems:
-        for n in re.findall(r"第\s*(\d+)\s*行",problem):
-            i=int(n)-1
-            if 0<=i<len(line_of) and line_of[i] not in wanted:
-                wanted.append(line_of[i])
-        if problem.startswith(("正文太短","篇幅建议")):
-            # 按差额一次挑够单元：从最短的开始，累计可补字数直到覆盖差额。
-            gap=int(re.search(r"差约 (\d+) 字",problem).group(1)) if "差约" in problem else 0
-            per=int(re.search(r"每单元约 (\d+) 字",problem).group(1)) if "每单元约" in problem else 0
-            sizes=sorted(((len(case.HAN.findall(t)),n) for n,t in parts[1:]))
-            if not gap or not per:
-                wanted.extend(n for _,n in sizes[:max(1,len(sizes)//3)] if n not in wanted)
-            for have,n in sizes:
-                if gap<=0:
-                    break
-                if n not in wanted:
-                    wanted.append(n)
-                gap-=max(per-have,per//3)
-        if problem.startswith("需要插图"):
-            m=re.search(r"至少插入 (\d+) 张示意图，现有 (\d+) 张",problem)
-            missing=int(m.group(1))-int(m.group(2)) if m else 1
-            bare=sorted((p for p in parts[1:] if not FIGURE_MARK.search(p[1])),key=lambda p:-len(p[1]))
-            wanted.extend(n for n,_ in bare[:missing] if n not in wanted)
-        if "缺少必需的决策表" in problem:
-            longest=max(parts[1:],key=lambda p:len(p[1]))[0]
-            if longest not in wanted:
-                wanted.append(longest)
-    return wanted
-
-
 def revise(writers, chapter, key, heading, attempt, body, problems, units):
     """P3 定点修订：只重写被定位到的块，代码换回原稿。"""
     titles=[u["标题"] for u in units]
-    targets=locate(problems,body,titles,None)
+    targets=_text.locate(problems,body,titles)
     feedback=context.compact_feedback(problems,body)
     if not targets:
         slots={"_head":f"上一稿 ## {heading} 未通过检查。只改下列句子，其余保持原样，返回完整小节。","退改":feedback}

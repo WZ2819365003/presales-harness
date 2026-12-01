@@ -117,11 +117,6 @@ def register_locked(work):
 
 
 def clean_model_output(text):
-    """Remove model return envelopes and make two attested style corrections."""
-    text=re.split(r"(?m)^\s*(?:\*\*)?(?:状态|自检结论|已完成检查)(?:\*\*)?\s*[：:]",text,1)[0].strip()
-    text=re.sub(r"\*\*([^\n*]+)\*\*",r"\1",text)
-    text=re.sub(r"^资源现状盘点要回答的，是园区甲、乙两个站区各自有哪些可调资源、计量到了什么颗粒度、控制权归谁，以及现状证据链断在何处",
-        "资源现状盘点用于明确甲、乙站区的可调资源、计量颗粒度、控制权归属和证据缺口",text,flags=re.M)
-    text=re.sub(r"^现金流与投资回收回答的是园区在点表核验、仿真对账、有人值守试点三步推进过程中，投入何时被自用时段迁移带来的电费节约所覆盖。",
-        "现金流与投资回收取决于园区自用时段迁移的电费节约能否覆盖前期投入和运营支出。",text,flags=re.M)
-    return text.replace("先看爬坡期","首先分析爬坡期")
+    """已迁到 presales.domain.text.strip_model_envelope（P1）。"""
+    from presales.domain.text import strip_model_envelope
+    return strip_model_envelope(text)

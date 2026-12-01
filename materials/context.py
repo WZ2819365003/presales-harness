@@ -21,6 +21,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from presales.config import default_config
+from presales.domain import messages as _messages
 
 _CTX = default_config().context
 # 每个槽位的字符预算（config/default.yaml 的 context）。超出截断并记账，不静默放行。
@@ -65,52 +66,13 @@ def tokens_of(events) -> dict:
 
 
 def compose(slots: dict[str, str], sent: set[str]) -> tuple[str, dict]:
-    """Render slots in a fixed order with budgets. Returns (message, ledger slots)."""
-    order = ["衔接", "定稿摘要", "小节目标", "分工", "成稿要求", "经验", "禁用词", "交底", "样板", "契约", "退改"]
-    titles = {"衔接": "本会话之外已定稿的同章小节（只供衔接，不要改写）", "小节目标": "小节目标",
-              "成稿要求": "成稿要求", "禁用词": "以下词语会被口语闸阻断，一律不用",
-              "交底": "客户交底（唯一事实输入）", "样板": "匿名认可样板，只用于段落和图表骨架",
-              "契约": "块级契约", "退改": "退改意见",
-              "分工": "全文分工（由统稿规划确定，必须遵守）",
-              "定稿摘要": "其他章已定稿小节的摘要卡（已讲过的只作一句指回）",
-              "经验": "往次运行积累的写作经验（这些问题曾导致退改，务必避免）"}
-    parts, ledger = [], {}
-    head = slots.pop("_head", "")
-    if head:
-        parts.append(head)
-        ledger["标题"] = len(head)
-    for name in order:
-        text = (slots.get(name) or "").strip()
-        if not text:
-            continue
-        if name in ONCE and name in sent:
-            parts.append(f"{titles[name]}：同本会话第一条消息，不再重复。")
-            ledger[name] = 0
-            continue
-        cut = len(text) > BUDGET[name]
-        if cut and name in NO_CUT:
-            raise ValueError(f"{name}长 {len(text)} 字，超出预算 {BUDGET[name]}，不能截断事实输入。")
-        if cut:
-            text = text[:BUDGET[name]] + "……（超出预算截断）"
-        parts.append(f"{titles[name]}：\n{text}")
-        ledger[name] = len(text)
-        if cut:
-            ledger[name + "·截断"] = True
-        sent.add(name)
-    return "\n\n".join(parts) + "\n", ledger
+    """拼装已迁到 presales.domain.messages（P1）。"""
+    return _messages.compose(slots, sent, _CTX)
 
 
 def compact_feedback(problems: list[str], body: str) -> str:
-    """Keep only what the writer must change: offending lines, rule, replacement."""
-    out = []
-    for problem in problems:
-        lines = problem.splitlines()
-        keep = [ln.strip() for ln in lines
-                if ln.strip().startswith(("❌", "↳", "…", "第 ")) or "开篇必须" in ln or "正文太短" in ln or ln.startswith(("需要插图", "篇幅建议", "缺少必需的决策表"))]
-        if "文档部件自指" in problem:
-            keep.append("问题：句子用「本节/本章/本表」等文档部件作主语，改用业务对象作主语。")
-        out.extend(keep or [lines[0][:200] if lines else problem[:200]])
-    return "\n".join(dict.fromkeys(x for x in out if x))[:BUDGET["退改"]]
+    """精简退改意见（已迁到 presales.domain.messages）；body 参数保留只为兼容。"""
+    return _messages.compact_feedback(problems, BUDGET["退改"])
 
 
 class SessionCapExceeded(RuntimeError):
@@ -179,9 +141,7 @@ class ChapterSessions:
         return result.stdout, result.returncode, result.stderr, False
 
 
-def request_sha(agent: str, message: str) -> str:
-    """录制回放的匹配键：代理角色 + 完整消息。"""
-    return hashlib.sha256(f"{agent}\n{message}".encode()).hexdigest()
+request_sha = _messages.request_sha
 
 
 CASSETTE_LOCK = threading.Lock()

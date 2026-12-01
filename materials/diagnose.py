@@ -95,28 +95,16 @@ def ratio(scale_info: dict | None) -> dict:
 
 
 from presales.config import default_config
+from presales.domain import repetition as _repetition
 
 SHINGLE = default_config().diagnose.shingle_chars
 
 
 def repetition(logs: Path) -> dict | None:
-    """Share of 12-character spans that appear in two or more sections (tables excluded)."""
-    bodies = {}
-    for file in sorted(logs.glob("section-[0-9][0-9].json")):
-        text = json.loads(file.read_text())["body"]
-        prose = "".join(ln for ln in text.splitlines() if not ln.startswith(("|", "#", "[")))
-        bodies[file.stem[-2:]] = re.sub(r"[^\u4e00-\u9fff]", "", prose)
-    if len(bodies) < 2:
-        return None
-    owners = {}
-    for key, text in bodies.items():
-        for i in range(len(text) - SHINGLE + 1):
-            owners.setdefault(text[i:i + SHINGLE], set()).add(key)
-    total = sum(max(0, len(t) - SHINGLE + 1) for t in bodies.values())
-    shared = sum(1 for key, text in bodies.items() for i in range(len(text) - SHINGLE + 1)
-                 if len(owners[text[i:i + SHINGLE]]) > 1)
-    spans = sorted({k for k, v in owners.items() if len(v) > 2}, key=lambda k: -len(owners[k]))[:5]
-    return {"ratio": shared / total if total else 0, "examples": [f"{k}（{len(owners[k])} 节）" for k in spans]}
+    """跨节重复率（计算已迁到 presales.domain.repetition）。"""
+    bodies = {f.stem[-2:]: json.loads(f.read_text())["body"] for f in sorted(logs.glob("section-[0-9][0-9].json"))}
+    result = _repetition.measure(bodies, SHINGLE)
+    return {"ratio": result.ratio, "examples": result.examples} if result else None
 
 
 def ledger(logs: Path) -> dict | None:

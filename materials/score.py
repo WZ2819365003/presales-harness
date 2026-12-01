@@ -17,40 +17,15 @@ import runtime
 from benchmark import native
 from materials import diagnose
 from presales.config import default_config
+from presales.domain import scoring as _scoring
 from pipeline import output_json
 
-WEIGHTS={"facts":("交底与事实",25),"decision":("投资决策",20),"delivery":("可实施性",15),
-         "finance":("测算与决策联系",20),"visuals":("图表与版式",15),"writing":("报告表达",5)}
-SEVERITIES=("critical","important","minor")
-SCOPES=("brief","content","figure","layout","finance")
+WEIGHTS=_scoring.WEIGHTS
+SEVERITIES=_scoring.SEVERITIES
+SCOPES=_scoring.SCOPES
 
 
-def loads_lenient(text):
-    """Parse the scorer's JSON, repairing trailing commas and stray ASCII quotes inside strings."""
-    raw=text[text.find("{"):text.rfind("}")+1] if "{" in text else text
-    try:
-        return output_json(text)
-    except ValueError:
-        pass
-    raw=re.sub(r",\s*([}\]])",r"\1",raw)
-    out=[]
-    in_str=False
-    i=0
-    while i<len(raw):
-        ch=raw[i]
-        if ch=="\\" and in_str:
-            out.append(raw[i:i+2]); i+=2; continue
-        if ch=='"':
-            if not in_str:
-                in_str=True
-            else:
-                rest=raw[i+1:].lstrip()
-                if not rest or rest[0] in ",:}]":
-                    in_str=False
-                else:
-                    ch="\\\""  # quote inside a value
-        out.append(ch); i+=1
-    return json.loads("".join(out))
+loads_lenient = _scoring.loads_lenient
 
 
 NS={"w":"http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -106,48 +81,12 @@ def extract(word, locked):
     return blocks,images,len(rows)*5,npv
 
 
-def validate(answer,evidence):
-    values=answer["scores"]
-    if set(values)!=set(WEIGHTS) or not isinstance(answer["summary"],str):
-        raise ValueError("评分结果缺少维度或摘要。")
-    for key,row in values.items():
-        if type(row["points"]) is not int or not 0<=row["points"]<=WEIGHTS[key][1]:
-            raise ValueError(f"{key} 分值超出范围。")
-        if (not isinstance(row["quote"],str) or len(row["quote"])<3
-                or row["quote"] not in evidence.get(row["evidence"],"")):
-            raise ValueError(f"{key} 引文未命中 {row['evidence']}；结果引文 {row['quote']}")
-        if not isinstance(row["reason"],str) or not row["reason"]:
-            raise ValueError(f"{key} 缺少评分理由。")
-    if not isinstance(answer["issues"],list) or not 1<=len(answer["issues"])<=5:
-        raise ValueError("改进项须为一至五条。")
-    for n,issue in enumerate(answer["issues"],1):
-        if issue.get("evidence") not in evidence:
-            raise ValueError(f"第 {n} 条改进项的 evidence {issue.get('evidence')} 不是证据编号。")
-        if issue.get("severity") not in SEVERITIES:
-            raise ValueError(f"第 {n} 条改进项 severity 只能取 {'/'.join(SEVERITIES)}，收到 {issue.get('severity')}。")
-        if issue.get("scope") not in SCOPES:
-            raise ValueError(f"第 {n} 条改进项 scope 只能取 {'/'.join(SCOPES)}，收到 {issue.get('scope')}。")
-        if any(not isinstance(issue.get(k),str) or not issue[k] for k in ("problem","fix")):
-            raise ValueError(f"第 {n} 条改进项缺少 problem 或 fix。")
-    return sum(row["points"] for row in values.values())
+validate = _scoring.validate_answer
 
 
 def scale_caps(ratio):
-    """Hard ceilings from scorer.md when the report is much thinner than approved anchors."""
-    caps={}
-    # 用户选了篇幅档位时，按所选目标衡量展开是否到位；否则按决策型认可稿。
-    rules=default_config().scoring
-    text=ratio.get("篇幅目标",ratio.get("正文汉字"))
-    if text is not None:
-        hit=next((c for c in rules.text_caps if text<c.below),None)
-        if hit:
-            caps.update(decision=hit.decision,delivery=hit.delivery,writing=hit.writing)
-    figures=ratio.get("图")
-    if figures is not None:
-        hit=next((c for c in rules.figure_caps if figures<c.below),None)
-        if hit:
-            caps["visuals"]=hit.visuals
-    return caps
+    """篇幅与图数上限（已迁到 presales.domain.scoring）。"""
+    return _scoring.scale_caps(ratio, default_config().scoring)
 
 
 def layout_evidence(word):
