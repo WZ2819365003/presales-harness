@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {
+      "name": "presales-dev",
+      "credentials": [
+        {"accessKey": "presales-dev", "secretKey": "presales-dev-only-not-a-secret"}
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+# 本地开发用的中间件。启动：docker compose up -d   停止：docker compose down
+# 端口只绑定在本机 127.0.0.1，局域网访问不到。数据存在 Docker 数据卷里，删容器不丢数据。
+name: presales
+
+services:
+  postgres:
+    # 运行登记、阶段、评分、经验库等长期记录
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-presales}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-presales-dev}
+      POSTGRES_DB: ${POSTGRES_DB:-presales}
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-presales} -d ${POSTGRES_DB:-presales}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    # 任务队列、进度推送、锁、限流与预算计数、热缓存
+    image: redis:7.4.12-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  seaweedfs:
+    # S3 兼容对象存储：Word、图片、草稿、日志。代码只认 S3 接口，可换 MinIO 或云上 S3
+    image: chrislusf/seaweedfs:4.56
+    command: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-ip.bind=0.0.0.0"]
+    ports: ["127.0.0.1:${S3_PORT:-8333}:8333"]
+    volumes:
+      - s3data:/data
+      - ./deploy/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  s3data: {}
