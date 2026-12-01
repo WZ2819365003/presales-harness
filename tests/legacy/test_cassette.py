@@ -5,6 +5,7 @@ import json
 import pytest
 
 from materials import context, replay
+from presales.runtime.sessions import Transport
 
 
 class FakeLiveSessions(context.ChapterSessions):
@@ -16,7 +17,8 @@ class FakeLiveSessions(context.ChapterSessions):
     def _transport(self, agent, session, message, label):
         sid = session or "ses_live_1"
         events = [{"type": "text", "sessionID": sid, "part": {"text": f"回复：{label}"}}]
-        return "\n".join(json.dumps(e, ensure_ascii=False) for e in events), 0, "", False
+        stdout = "\n".join(json.dumps(e, ensure_ascii=False) for e in events)
+        return Transport(stdout, 0, "", replayed=False)
 
 
 def test_live_calls_are_recorded_and_replayed_exactly(tmp_path):
