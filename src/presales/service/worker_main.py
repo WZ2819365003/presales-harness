@@ -12,6 +12,7 @@ from presales.service.worker import (
     RedisLocks,
     default_deps,
     make_actor,
+    make_intake_actor,
     redis_broker,
     settings_and_client,
 )
@@ -20,4 +21,6 @@ _settings, _client = settings_and_client()
 observability.configure(_settings, "presales-worker")
 broker = redis_broker(_settings)
 dramatiq.set_broker(broker)
-advance_run = make_actor(broker, default_deps(_settings, _client), RedisLocks(_client))
+_deps = default_deps(_settings, _client)
+advance_run = make_actor(broker, _deps, RedisLocks(_client))
+draft_intake = make_intake_actor(broker, _deps)

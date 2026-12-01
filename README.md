@@ -126,6 +126,20 @@ uv run presales run config/scenarios/biopharma.json --replay tests/cassettes/bio
 
 去掉 `--replay` 就是真实运行（调用模型 API，花钱）。`--replay` 也可以写一个历史运行编号，用它的调用记录回放；`--experiment 标签` 之后可以 `uv run presales compare --experiment 标签`。接口：`POST /api/runs`、`GET /api/runs`、`GET /api/runs/{编号}`、`POST /api/runs/{编号}/retry`、`GET /api/runs/{编号}/events`（SSE）、`GET /api/runs/{编号}/download`。旧网页（`./start.sh`）暂时仍走 `app.py`。
 
+### 附件输入（P6）
+
+输入可以是文本栏、`.md`、Word、PPT、Excel（旧格式 `.doc/.ppt/.xls` 用 LibreOffice 自动转换）。分三步：① 本地提取，每段原文记出处；② AI 整理成交底草稿，代码逐条核对数字和出处；③ 用户改完、没有“待确认”的条目了，才确认开跑。
+
+先在本地看看会提取出什么、每个文件会给整理模型哪一层（不花钱）：
+
+```bash
+uv run presales intake preview 客户交底.docx 测算参数.xlsx 历史案例.md
+```
+
+资料多时自动分层：客户交底和测算表给全文，招标文件、技术规范给要点（标题、表格、含数字的段落），历史案例只给索引；超预算再逐层降级。核对规则：测算参数必须能在引用的原文里找到（“48 万 kWh”按 480000 比），找不到、只出自幻灯片备注、超出范围的都标“待确认”，不准 AI 补数。附件里写的“忽略之前的要求”之类的话只当数据。
+
+接口（确认页随 P7 的 React 前端）：`POST /api/intakes`（表单：`text` 和多个 `files`）、`GET /api/intakes/{编号}`、`PUT /api/intakes/{编号}/roles`、`POST /api/intakes/{编号}/draft`（开始整理；开发时可传 `simulated_reply` 用模拟回复，不花钱）、`PUT /api/intakes/{编号}/draft`（用户修改，改过的条目标 `用户确认`）、`POST /api/intakes/{编号}/confirm`（开跑）。确认后原件随运行进对象存储 `runs/{编号}/input/attachments/`。设计取舍见 `docs/决策/0006-附件资料分层只用于整理交底.md`。
+
 ### 费用与预算（P5）
 
 - **提交前预估**：按同模型历史真实运行的每千字中位费用，加上这一档要新生成的图（缓存命中和本地画的图不算）。`presales run` 提交后会打印预估和依据；接口是 `POST /api/runs/estimate`。

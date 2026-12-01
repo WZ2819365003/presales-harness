@@ -15,6 +15,7 @@ from presales.agents.prompts import WRITER_SYSTEM
 from presales.config import AppConfig
 from presales.domain import length as length_rules
 from presales.domain import plan as plan_rules
+from presales.domain.scenario import FINANCIAL_FIELDS
 from presales.figures import images, placement
 from presales.finance import report
 from presales.publish import assemble
@@ -25,13 +26,7 @@ from presales.storage.files import read_json, write_json
 from presales.storage.lessons_store import LessonsStore
 from presales.storage.object_store import S3ObjectStore
 
-FIELDS = {
-    "年迁移电量": (1, 100_000_000),
-    "综合价差": (0.001, 100),
-    "系统建设投资": (1, 100_000_000),
-    "固定年运营费": (0, 100_000_000),
-    "系统折旧年限": (1, 40),
-}
+FIELDS = FINANCIAL_FIELDS
 _CAPTION_MAX, _PROMPT_MAX = 64, 2600
 _RESOURCE_ROWS, _RESOURCE_CELL_MAX = (1, 12), 120
 PLANNER_SESSIONS = 1

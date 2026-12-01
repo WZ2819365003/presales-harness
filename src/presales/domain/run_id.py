@@ -118,3 +118,24 @@ def is_run_dir_name(text: str) -> bool:
         合法返回 True。
     """
     return is_run_id(text) or is_legacy_id(text)
+
+
+_INTAKE = re.compile(r"^IN-(\d{8})-([0-9A-HJKMNP-TV-Z]{26})$")
+
+
+def new_intake_id(now: datetime, randomness: bytes) -> str:
+    """附件整理单的编号：IN-日期-ULID（与运行编号同一套规则，前缀不同）。
+
+    Args:
+        now: 带时区的当前时间。
+        randomness: 10 字节随机数。
+
+    Returns:
+        形如 IN-20261201-01JF3K9Q8R6T0B2X4W5Y7Z8A9C 的编号。
+    """
+    return "IN-" + new_run_id(now, randomness).removeprefix("RUN-")
+
+
+def is_intake_id(text: str) -> bool:
+    """判断是不是合法的整理单编号。"""
+    return _INTAKE.match(text) is not None

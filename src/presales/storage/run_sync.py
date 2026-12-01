@@ -216,6 +216,13 @@ _ARTIFACT_RULES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("draft", "workspace/project/中间件/已审", "runs/{id}/drafts", (".md",)),
     ("report", "诊断", "runs/{id}/reports/诊断", (".md", ".json")),
     ("report", "评分", "runs/{id}/reports/评分", (".md", ".json")),
+    (
+        "input",
+        "input/attachments",
+        "runs/{id}/input/attachments",
+        (".md", ".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".txt"),
+    ),
+    ("input", "input", "runs/{id}/input", (".json",)),
     ("log", "workspace/logs", "logs/{id}", (".json", ".jsonl")),
     ("log", ".", "logs/{id}", (".json", ".jsonl")),
 )
@@ -227,6 +234,9 @@ _CONTENT_TYPES = {
     ".md": "text/markdown; charset=utf-8",
     ".json": "application/json",
     ".jsonl": "application/x-ndjson",
+    ".txt": "text/plain; charset=utf-8",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 
 

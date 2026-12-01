@@ -14,6 +14,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 import dramatiq
@@ -24,6 +25,7 @@ from dramatiq.message import Message
 from presales import observability
 from presales.config import load_config
 from presales.domain.run_id import is_run_dir_name
+from presales.pipeline import intake_flow
 from presales.pipeline.stages import StageDeps, StageFailedError, run_next_stage
 from presales.service.bus import RedisBus
 from presales.settings import Settings, load_settings
@@ -31,6 +33,8 @@ from presales.storage.ledger_db import make_engine, make_sessions
 
 QUEUE = "runs"
 ACTOR = "advance_run"
+INTAKE_QUEUE = "intakes"
+INTAKE_ACTOR = "draft_intake"
 LOCK_SECONDS = 45
 _BUSY_RETRIES = 40
 _STAGE_TIME_LIMIT_MS = 3 * 60 * 60 * 1000
@@ -134,6 +138,47 @@ def make_actor(broker: Broker, deps: StageDeps, locks: RunLocks) -> dramatiq.Act
         },
     )
     return actor
+
+
+def make_intake_actor(broker: Broker, deps: StageDeps) -> dramatiq.Actor:
+    """声明“整理附件”任务：调用模型把提取块整理成交底草稿。失败记在整理单里，不自动重试。"""
+
+    def draft_intake(intake_id: str, model: dict[str, Any]) -> None:
+        cassette = model.get("cassette")
+        chosen = intake_flow.IntakeModel(
+            writer=model.get("writer") or "doubao",
+            cassette=Path(cassette) if cassette else None,
+            simulated_reply=model.get("simulated_reply"),
+        )
+        observability.bind_run(intake_id=intake_id)
+        try:
+            intake_flow.draft(deps.settings, deps.config, intake_id, chosen)
+        finally:
+            observability.clear_run()
+
+    return dramatiq.Actor(
+        draft_intake,
+        broker=broker,
+        actor_name=INTAKE_ACTOR,
+        queue_name=INTAKE_QUEUE,
+        priority=0,
+        options={"max_retries": 0, "time_limit": _STAGE_TIME_LIMIT_MS},
+    )
+
+
+def intake_enqueuer(broker: Broker) -> Callable[[str, dict[str, Any]], None]:
+    """给 API 用：把“整理附件”放进队列。"""
+    broker.declare_queue(INTAKE_QUEUE)
+
+    def enqueue(intake_id: str, model: dict[str, Any]) -> None:
+        broker.enqueue(
+            Message(
+                queue_name=INTAKE_QUEUE, actor_name=INTAKE_ACTOR,
+                args=(intake_id, model), kwargs={}, options={},
+            )
+        )  # fmt: skip
+
+    return enqueue
 
 
 def enqueuer(broker: Broker) -> Callable[[str], None]:

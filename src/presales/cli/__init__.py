@@ -14,6 +14,7 @@
 | store setup / fetch | 写对象存储保留期规则 / 按编号取齐全部产物 | 不花 |
 | serve / worker | 启动队列版 API / 后台 Worker（需要 Redis、PostgreSQL） | 不花 |
 | run | 经队列跑一轮；--replay 用录制回放 | 回放不花，真实运行花 |
+| intake preview | 本地预览附件提取与分层 | 不花 |
 """
 
 from __future__ import annotations
@@ -90,8 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in ("db", "compare", "store", "fetch"):
             return ledger.run(args, settings, config)
-        if args.command in ("serve", "worker", "run"):
-            return queue.dispatch(args, settings)
+        if args.command in ("serve", "worker", "run", "intake"):
+            return queue.dispatch(args, settings, config)
         if args.command in simple:
             return simple[args.command](args, settings)
         return with_config[args.command](args, settings, config)

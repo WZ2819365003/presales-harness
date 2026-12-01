@@ -142,6 +142,15 @@ class BudgetConfig(BaseModel):
     per_day_yuan: float = Field(gt=0)
 
 
+class IntakeConfig(BaseModel):
+    """附件输入的限制与整理上下文预算。"""
+
+    max_files: int = Field(gt=0)
+    max_file_mb: int = Field(gt=0)
+    max_text_chars: int = Field(gt=0)
+    max_context_chars: int = Field(gt=0)
+
+
 class AppConfig(BaseModel):
     """全部业务参数。"""
 
@@ -155,6 +164,7 @@ class AppConfig(BaseModel):
     retention: RetentionConfig
     pricing: PricingConfig
     budget: BudgetConfig
+    intake: IntakeConfig
 
 
 def load_config(path: Path = DEFAULT_PATH) -> AppConfig:
