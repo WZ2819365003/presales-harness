@@ -8,7 +8,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 
-from presales.config import AppConfig
+from presales.config import AppConfig, token_prices
 from presales.figures.images import REMOTE_PREFIX
 from presales.settings import PROJECT_ROOT, Settings
 from presales.storage.ledger_db import make_engine, make_sessions
@@ -55,7 +55,7 @@ def upgrade(settings: Settings) -> int:
     return 0
 
 
-def import_runs(args: argparse.Namespace, settings: Settings) -> int:
+def import_runs(args: argparse.Namespace, settings: Settings, config: AppConfig) -> int:
     """把运行目录同步进账本。"""
     engine = make_engine(settings.database_url)
     store = open_store(settings)
@@ -63,10 +63,11 @@ def import_runs(args: argparse.Namespace, settings: Settings) -> int:
         with make_sessions(engine).begin() as session:
             if args.targets:
                 results = [
-                    sync_run(session, settings.projects_dir / t, store) for t in args.targets
+                    sync_run(session, settings.projects_dir / t, store, token_prices(config))
+                    for t in args.targets
                 ]
             else:
-                results = sync_all(session, settings.projects_dir, store)
+                results = sync_all(session, settings.projects_dir, store, token_prices(config))
     finally:
         engine.dispose()
     for result in results:
@@ -99,6 +100,7 @@ def format_compare(rows: list[CompareRow]) -> str:
         ("输入 token", [r.input_tokens for r in rows]),
         ("缓存命中 token", [r.cache_read_tokens for r in rows]),
         ("输出 token", [r.output_tokens for r in rows]),
+        ("费用（元，估）", [r.cost_yuan for r in rows]),
     ]
     lines = []
     for name, values in fields:
@@ -172,4 +174,4 @@ def run(args: argparse.Namespace, settings: Settings, config: AppConfig) -> int:
         return fetch(args, settings)
     if args.db_command == "upgrade":
         return upgrade(settings)
-    return import_runs(args, settings)
+    return import_runs(args, settings, config)

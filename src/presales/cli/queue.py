@@ -34,6 +34,9 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     run.add_argument("--length", type=int)
     run.add_argument("--writer", choices=("deepseek", "doubao"))
     run.add_argument("--experiment", help="实验标签，compare --experiment 用")
+    run.add_argument(
+        "--budget", type=float, help="单轮预算（元），默认取 config 的 budget.per_run_yuan"
+    )
     run.add_argument("--watch", action="store_true", help="实时显示进度直到结束")
 
 
@@ -102,8 +105,13 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
             body[key] = getattr(args, key)
     if args.replay:
         body["replay"] = {"source": args.replay, "nearest": not args.strict}
+    if args.budget:
+        body["budget_yuan"] = args.budget
     created = _post(settings.api_url + "/api/runs", body)
     print(created["id"], flush=True)
+    guess = created.get("estimate") or {}
+    if guess:
+        print(f"预估约 {guess['yuan']:.2f} 元（{guess['basis']}）", flush=True)
     if not args.watch:
         return 0
     watch(settings.api_url, created["id"])

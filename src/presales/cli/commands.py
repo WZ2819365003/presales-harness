@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from presales.cli.app_client import AppClient
-from presales.config import AppConfig
+from presales.config import AppConfig, token_prices
 from presales.domain.run_id import is_run_dir_name
 from presales.pipeline import materials
 from presales.pipeline.offline import OfflineOptions, run_offline
@@ -85,7 +85,7 @@ def diagnose_run(args: argparse.Namespace, settings: Settings, config: AppConfig
     """生成运行诊断。"""
     folder = run_dir(settings, args.target)
     print(diagnose.write(folder, config.diagnose.shingle_chars))
-    print(sync_to_ledger(settings, folder))
+    print(sync_to_ledger(settings, folder, token_prices(config)))
     return 0
 
 
@@ -103,7 +103,7 @@ def score(args: argparse.Namespace, settings: Settings, config: AppConfig) -> in
         runtime = ScoreRuntime(settings.opencode_binary, route, args.model or "deepseek")
         store = LessonsStore(settings.lessons_path, config.lessons)
         print(run_score(run_dir(settings, args.target), config, runtime, store))
-    print(sync_to_ledger(settings, run_dir(settings, args.target)))
+    print(sync_to_ledger(settings, run_dir(settings, args.target), token_prices(config)))
     return 0
 
 

@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     projects_dir: Path = PROJECT_ROOT / ".runtime" / "projects"
     app_url: str = "http://127.0.0.1:8765"
     api_url: str = "http://127.0.0.1:8770"
+    trace_file: Path | None = None
+    log_json: bool = True
 
 
 def load_settings() -> Settings:

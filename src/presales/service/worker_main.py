@@ -7,6 +7,7 @@
 
 import dramatiq
 
+from presales import observability
 from presales.service.worker import (
     RedisLocks,
     default_deps,
@@ -16,6 +17,7 @@ from presales.service.worker import (
 )
 
 _settings, _client = settings_and_client()
+observability.configure(_settings, "presales-worker")
 broker = redis_broker(_settings)
 dramatiq.set_broker(broker)
 advance_run = make_actor(broker, default_deps(_settings, _client), RedisLocks(_client))

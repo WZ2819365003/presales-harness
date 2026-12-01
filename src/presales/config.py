@@ -12,6 +12,8 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
+from presales.domain.pricing import TokenPrice
+
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "default.yaml"
 
 
@@ -113,6 +115,33 @@ class RetentionConfig(BaseModel):
     image_cache_days: int = Field(gt=0)
 
 
+class ModelPrice(BaseModel):
+    """一个文字模型的单价（元 / 百万 token）。verified 为 False 表示还没和官网核对。"""
+
+    input: float = Field(ge=0)
+    cache_read: float = Field(ge=0)
+    output: float = Field(ge=0)
+    verified: bool = False
+    source: str = ""
+
+
+class PricingConfig(BaseModel):
+    """价目表。只用来估算和熔断；实际扣费以供应商账单为准。"""
+
+    checked: str
+    models: dict[str, ModelPrice]
+    image_yuan: float = Field(ge=0)
+    image_verified: bool = False
+    fallback_yuan_per_kchar: float = Field(gt=0)
+
+
+class BudgetConfig(BaseModel):
+    """预算上限（元）：单轮或当天累计超过就停，状态记为 budget_halted。"""
+
+    per_run_yuan: float = Field(gt=0)
+    per_day_yuan: float = Field(gt=0)
+
+
 class AppConfig(BaseModel):
     """全部业务参数。"""
 
@@ -124,6 +153,8 @@ class AppConfig(BaseModel):
     diagnose: DiagnoseConfig
     scoring: ScoringConfig
     retention: RetentionConfig
+    pricing: PricingConfig
+    budget: BudgetConfig
 
 
 def load_config(path: Path = DEFAULT_PATH) -> AppConfig:
@@ -142,3 +173,11 @@ def load_config(path: Path = DEFAULT_PATH) -> AppConfig:
 def default_config() -> AppConfig:
     """默认参数（进程内只读一次）。供迁移期的旧模块使用，新代码应显式传参。"""
     return load_config()
+
+
+def token_prices(config: AppConfig) -> dict[str, TokenPrice]:
+    """价目表里各文字模型的单价。"""
+    return {
+        name: TokenPrice(m.input, m.cache_read, m.output)
+        for name, m in config.pricing.models.items()
+    }

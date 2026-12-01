@@ -20,8 +20,10 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from presales import observability
 from presales.config import ContextConfig
 from presales.domain import messages
+from presales.runtime.budget import BudgetMeter
 
 CALL_TIMEOUT_SECONDS = 240
 _LABEL_UNSAFE = re.compile(r"[^\w-]")
@@ -75,17 +77,43 @@ def _now() -> str:
 class Ledger:
     """上下文账本：每次模型调用一行。"""
 
-    def __init__(self, work: Path) -> None:
-        """账本写在 work/logs/context-ledger.jsonl。"""
+    def __init__(self, work: Path, meter: BudgetMeter | None = None) -> None:
+        """账本写在 work/logs/context-ledger.jsonl；给了计费表就顺带记费用、查预算。"""
         self.path = work / "logs/context-ledger.jsonl"
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.meter = meter
         self._lock = threading.Lock()
 
     def record(self, **row: Any) -> None:
-        """追加一行。"""
-        line = json.dumps({"time": _now(), **row}, ensure_ascii=False)
+        """追加一行。有计费表时先算费用写进这一行，再记账（超预算在写完之后才抛错）。
+
+        Raises:
+            BudgetExceededError: 记完这笔后超出预算。
+        """
+        cost = 0.0
+        if self.meter is not None and not row.get("replayed") and "cost" not in row:
+            cost = self.meter.price_call(row.get("tokens") or {})
+        line = json.dumps(
+            {"time": _now(), **row, "cost": row.get("cost", cost)}, ensure_ascii=False
+        )
         with self._lock, self.path.open("a") as out:
             out.write(line + "\n")
+        tokens = row.get("tokens") or {}
+        observability.log.info(
+            "model_call", call=row.get("call"), role=row.get("role"), chapter=row.get("chapter"),
+            input=tokens.get("input"), cache_read=tokens.get("cache_read"),
+            output=tokens.get("output"), seconds=row.get("seconds"),
+            cost=row.get("cost", cost), replayed=bool(row.get("replayed")),
+        )  # fmt: skip
+        if self.meter is not None and not row.get("replayed"):
+            self.meter.charge(row.get("cost", cost))
+
+    def spent(self) -> float:
+        """账本里已记的费用合计（续跑时作为本轮已花）。"""
+        if not self.path.is_file():
+            return 0.0
+        rows = (json.loads(line) for line in self.path.read_text().splitlines() if line.strip())
+        return round(sum(r.get("cost") or 0.0 for r in rows), 6)
 
 
 def tokens_of(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
@@ -174,7 +202,14 @@ class ChapterSessions:
         message, slot_sizes = messages.compose(slots, self.sent[chapter], self.context)
         session = self.sessions[chapter]
         started = time.time()
-        result = self._transport(agent, session, message, label)
+        with observability.tracer.start_as_current_span(f"chat {agent}") as span:
+            result = self._transport(agent, session, message, label)
+            span.set_attribute("gen_ai.operation.name", "chat")
+            span.set_attribute("gen_ai.agent.name", agent)
+            span.set_attribute("presales.call", label)
+            span.set_attribute("presales.chapter", chapter)
+            span.set_attribute("presales.message_chars", len(message))
+            span.set_attribute("presales.replayed", result.replayed)
         events = parse_events(result.stdout)
         self._write_trace(label, result.stdout)
         sid = next((e["sessionID"] for e in events if e.get("sessionID")), session)
@@ -183,6 +218,8 @@ class ChapterSessions:
         outcome = _outcome(events)
         tools, text = outcome.tools, outcome.text
         usage = tokens_of(events)
+        span.set_attribute("gen_ai.usage.input_tokens", usage["input"] + usage["cache_read"])
+        span.set_attribute("gen_ai.usage.output_tokens", usage["output"])
         self.ledger.record(
             call=label, role=agent, chapter=chapter, session=sid, continued=bool(session),
             slots=slot_sizes, message_chars=len(message), tokens=usage, tools=tools,

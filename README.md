@@ -126,6 +126,29 @@ uv run presales run config/scenarios/biopharma.json --replay tests/cassettes/bio
 
 去掉 `--replay` 就是真实运行（调用模型 API，花钱）。`--replay` 也可以写一个历史运行编号，用它的调用记录回放；`--experiment 标签` 之后可以 `uv run presales compare --experiment 标签`。接口：`POST /api/runs`、`GET /api/runs`、`GET /api/runs/{编号}`、`POST /api/runs/{编号}/retry`、`GET /api/runs/{编号}/events`（SSE）、`GET /api/runs/{编号}/download`。旧网页（`./start.sh`）暂时仍走 `app.py`。
 
+### 费用与预算（P5）
+
+- **提交前预估**：按同模型历史真实运行的每千字中位费用，加上这一档要新生成的图（缓存命中和本地画的图不算）。`presales run` 提交后会打印预估和依据；接口是 `POST /api/runs/estimate`。
+- **熔断**：每次真实调用后记账。单轮超过 `budget.per_run_yuan`，或当天累计（Redis 计数，跨运行共享）超过 `budget.per_day_yuan`，运行就停在 `budget_halted`。提高预算后续跑会从检查点接着走，已花的钱照算：
+
+```bash
+uv run presales run config/scenarios/cold-chain.json --length 20000 --budget 6 --watch
+```
+
+  因预算暂停后：`POST /api/runs/{编号}/retry`，请求体 `{"budget_yuan": 8}`。
+- **价目表**在 `config/default.yaml` 的 `pricing` 里（元 / 百万 token、元 / 张），每项标了是否已和官网核对、来源和核对日期。现在豆包输入、输出价取自官方发布报道，缓存价、DeepSeek 和生图价都还没核对，所以预估只看量级。实际扣费以供应商账单为准。
+- `presales compare` 多了一行“费用（元，估）”：老运行按 token 补算（不含生图），回放记 0。
+
+### 日志与调用链（P5）
+
+Worker 和 API 的日志每条一行 JSON，自动带运行编号、阶段、第几次尝试；每次模型调用一行 `model_call`（token、费用、耗时）。每个阶段、每次模型调用还有一个 OpenTelemetry 跨度（属性按 `gen_ai.*` 约定）。默认不导出；要看时在 `.env` 加一行，再重启 Worker：
+
+```bash
+echo 'PRESALES_TRACE_FILE=.runtime/traces.jsonl' >> .env
+```
+
+自托管 Langfuse 还要 ClickHouse 等组件，偏重，暂不接；以后换成 OTLP 导出器即可，业务代码不用改。
+
 ### 对象存储（P4）
 
 运行同步进账本时，全部产物同时放进对象存储（`.env` 里 `PRESALES_STORAGE=s3` 时是 SeaweedFS，否则是本机目录）。键按保留期分组：

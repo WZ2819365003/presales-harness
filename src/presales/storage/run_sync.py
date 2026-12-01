@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from presales.domain.pricing import TokenPrice, call_cost
 from presales.domain.run_id import is_legacy_id, is_run_dir_name, is_run_id, new_run_id
 from presales.settings import Settings
 from presales.storage.ledger_db import (
@@ -123,7 +125,7 @@ def _fill_run(run: Run, status: dict[str, Any], diagnosis: Any) -> None:
     run.finished_at = datetime.fromisoformat(finished) if finished else run.finished_at
 
 
-def _calls(run_id: str, logs: Path, created: datetime) -> list[ModelCall]:
+def _calls(run_id: str, logs: Path, created: datetime, price: TokenPrice | None) -> list[ModelCall]:
     shas: dict[str, str] = {}
     for row in _read_jsonl(logs / "cassette.jsonl"):
         if row.get("request_sha"):
@@ -149,9 +151,19 @@ def _calls(run_id: str, logs: Path, created: datetime) -> list[ModelCall]:
                 exit_code=row.get("exit"),
                 replayed=bool(row.get("replayed")),
                 request_sha=shas.get(row["call"]),
+                cost_estimate=_cost(row, price),
             )
         )
     return calls
+
+
+def _cost(row: dict[str, Any], price: TokenPrice | None) -> float | None:
+    """账本行里记了费用就用它；老账本没记时按价目表补算（回放调用记 0）。"""
+    if row.get("cost") is not None:
+        return float(row["cost"])
+    if row.get("replayed"):
+        return 0.0
+    return call_cost(price, row.get("tokens") or {}) if price else None
 
 
 def _sections(run_id: str, diagnosis: Any) -> list[SectionDraft]:
@@ -254,13 +266,19 @@ def _resolve_id(session: Session, name: str, status: dict[str, Any]) -> tuple[st
     return legacy_run_id(name, datetime.fromisoformat(status["created"])), None
 
 
-def sync_run(session: Session, run_dir: Path, store: ObjectStore) -> SyncResult:
+def sync_run(
+    session: Session,
+    run_dir: Path,
+    store: ObjectStore,
+    prices: Mapping[str, TokenPrice] | None = None,
+) -> SyncResult:
     """把一个运行目录同步进账本。调用方负责提交事务。
 
     Args:
         session: 数据库会话。
         run_dir: 运行目录，目录名是新编号或 24 位旧编号。
         store: 对象存储，Word 会放进去。
+        prices: 各模型单价；老账本没记费用时用它补算，不给就留空。
 
     Returns:
         同步结果。
@@ -295,7 +313,8 @@ def sync_run(session: Session, run_dir: Path, store: ObjectStore) -> SyncResult:
         )
         for e in status.get("events") or []
     ]
-    calls = _calls(run_id, run_dir / "workspace/logs", started)
+    price = (prices or {}).get(status.get("writer") or "")
+    calls = _calls(run_id, run_dir / "workspace/logs", started, price)
     sections = _sections(run_id, diagnosis)
     score = _new_score(session, run_id, run_dir / "评分/评分.json")
     artifacts = _artifacts(run_id, run_dir, store, previous)
@@ -311,19 +330,26 @@ def sync_run(session: Session, run_dir: Path, store: ObjectStore) -> SyncResult:
     return SyncResult(run_id, name, created, counts)
 
 
-def sync_all(session: Session, projects_dir: Path, store: ObjectStore) -> list[SyncResult]:
+def sync_all(
+    session: Session,
+    projects_dir: Path,
+    store: ObjectStore,
+    prices: Mapping[str, TokenPrice] | None = None,
+) -> list[SyncResult]:
     """同步 projects_dir 下全部运行目录（跳过不像运行的目录）。调用方负责提交事务。"""
     results = []
     for run_dir in sorted(projects_dir.iterdir()):
         if run_dir.is_dir() and is_run_dir_name(run_dir.name):
             try:
-                results.append(sync_run(session, run_dir, store))
+                results.append(sync_run(session, run_dir, store, prices))
             except NotARunDirError:
                 continue
     return results
 
 
-def sync_to_ledger(settings: Settings, run_dir: Path) -> str:
+def sync_to_ledger(
+    settings: Settings, run_dir: Path, prices: Mapping[str, TokenPrice] | None = None
+) -> str:
     """打开数据库同步一个运行并提交。数据库没起来时不抛错，只返回提示。
 
     流水线、评分、诊断结束后调用：账本是附加记录，不能因为它让一轮运行失败。
@@ -331,6 +357,7 @@ def sync_to_ledger(settings: Settings, run_dir: Path) -> str:
     Args:
         settings: 运行配置（连接串、对象存储）。
         run_dir: 运行目录。
+        prices: 各模型单价，老账本补算费用用。
 
     Returns:
         一句给人看的结果说明。
@@ -338,7 +365,7 @@ def sync_to_ledger(settings: Settings, run_dir: Path) -> str:
     engine = make_engine(settings.database_url)
     try:
         with make_sessions(engine).begin() as session:
-            result = sync_run(session, run_dir, open_store(settings))
+            result = sync_run(session, run_dir, open_store(settings), prices)
     except (SQLAlchemyError, NotARunDirError, OSError) as error:
         return f"账本未同步（{type(error).__name__}）：可稍后执行 presales db import {run_dir.name}"
     finally:
