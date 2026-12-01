@@ -2,6 +2,42 @@
 
 本地可运行的售前报告试点。现有 Harness 负责阶段门禁与 Word 发布，OpenCode 2.4.3 负责读取 Skill、运行模型角色及延续退改会话。
 
+## 开发环境
+
+规范见 `docs/开发规范.md`，技术选型记录见 `docs/决策/`。
+
+第一次准备：
+
+```bash
+uv sync
+```
+
+```bash
+cp -n .env.example .env
+```
+
+```bash
+docker compose up -d
+```
+
+```bash
+uv run pre-commit install
+```
+
+```bash
+uv run presales doctor
+```
+
+`doctor` 逐项检查 Python 3.12、PostgreSQL、Redis、对象存储（SeaweedFS）、Harness 快照、OpenCode、Node 与 LibreOffice。中间件只绑定本机 127.0.0.1，数据存在 Docker 数据卷里。
+
+改完代码、合并之前：
+
+```bash
+scripts/check.sh
+```
+
+它依次运行 Ruff、Pyright、分层依赖检查和全部测试。测试不调用任何模型 API。新代码写在 `src/presales/`，旧代码迁移前不纳入检查（见 `docs/决策/0003-旧代码迁移前不纳入检查.md`）。
+
 ## 本地使用
 
 ```sh
