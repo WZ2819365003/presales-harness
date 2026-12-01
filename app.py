@@ -14,12 +14,16 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
-from uuid import uuid4
 
 import pipeline
 import mini_gateway
 import runtime
+from presales.config import default_config
+from presales.domain.run_id import is_run_dir_name, new_run_id
 from presales.llm.local_ark import LocalArk, load_local_ark
+from presales.provenance import stamp
+from presales.settings import load_settings
+from presales.storage.run_sync import sync_to_ledger
 
 ROOT = runtime.ROOT
 WEB = ROOT / "web"
@@ -42,7 +46,7 @@ def root(job_id):
 
 
 def get(job_id):
-    if not re.fullmatch(r"[a-f0-9]{24}", job_id):
+    if not is_run_dir_name(job_id):
         raise FileNotFoundError
     return json.loads((root(job_id) / "status.json").read_text())
 
@@ -68,7 +72,8 @@ def title(payload, field, label, size=60):
 def create(payload):
     materials = payload.get("workflow") == "materials"
     job = {
-        "id": uuid4().hex[:24], "created": timestamp(), "events": [],
+        "id": new_run_id(datetime.now().astimezone(), os.urandom(10)),
+        "created": timestamp(), "events": [], **stamp(default_config()),
         "name": title(payload, "name", "项目名称"),
         "customer": required(payload, "customer", 100, "客户名称"),
         "chapter": "四章售前决策方案" if materials else title(payload, "chapter", "章节名称", 42),
@@ -138,6 +143,7 @@ def worker(job_id, phase):
         job.pop("error", None)
         job.update(result)
         save(job)
+    print(sync_to_ledger(load_settings(), root(job_id)), flush=True)
 
 
 def action(job_id, operation, payload):
@@ -201,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json([{key:j[key] for key in ("id","name","customer","status","created")}
                            for j in sorted(jobs, key=lambda j:j["created"], reverse=True)])
             else:
-                match = re.fullmatch(r"/api/projects/([a-f0-9]{24})(/download)?", path)
+                match = re.fullmatch(r"/api/projects/([A-Za-z0-9-]{24,40})(/download)?", path)
                 if not match:
                     raise FileNotFoundError
                 job = get(match[1])
@@ -243,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/projects":
                 value = create(payload)
             else:
-                match = re.fullmatch(r"/api/projects/([a-f0-9]{24})/(approve|retry)", self.path)
+                match = re.fullmatch(r"/api/projects/([A-Za-z0-9-]{24,40})/(approve|retry)", self.path)
                 if not match:
                     raise FileNotFoundError
                 value = action(match[1], match[2], payload)

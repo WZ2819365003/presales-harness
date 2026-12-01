@@ -4,20 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from datetime import datetime
 from pathlib import Path
 
 from presales.cli.app_client import AppClient
 from presales.config import AppConfig
+from presales.domain.run_id import is_run_dir_name
 from presales.pipeline import materials
 from presales.pipeline.offline import OfflineOptions, run_offline
 from presales.report import diagnose
 from presales.runtime import replay
 from presales.settings import Settings
 from presales.storage.lessons_store import LessonsStore
-
-_LEGACY_RUN_ID = re.compile(r"^[a-f0-9]{24}$")
+from presales.storage.run_sync import sync_to_ledger
 
 
 class InvalidRunIdError(ValueError):
@@ -30,7 +29,7 @@ def run_dir(settings: Settings, run_id: str) -> Path:
     Raises:
         InvalidRunIdError: 编号格式不对。
     """
-    if not _LEGACY_RUN_ID.match(run_id):
+    if not is_run_dir_name(run_id):
         raise InvalidRunIdError("运行编号格式无效。")
     return settings.projects_dir / run_id
 
@@ -84,7 +83,9 @@ def retry(args: argparse.Namespace, settings: Settings) -> int:
 
 def diagnose_run(args: argparse.Namespace, settings: Settings, config: AppConfig) -> int:
     """生成运行诊断。"""
-    print(diagnose.write(run_dir(settings, args.target), config.diagnose.shingle_chars))
+    folder = run_dir(settings, args.target)
+    print(diagnose.write(folder, config.diagnose.shingle_chars))
+    print(sync_to_ledger(settings, folder))
     return 0
 
 
@@ -102,6 +103,7 @@ def score(args: argparse.Namespace, settings: Settings, config: AppConfig) -> in
         runtime = ScoreRuntime(settings.opencode_binary, route, args.model or "deepseek")
         store = LessonsStore(settings.lessons_path, config.lessons)
         print(run_score(run_dir(settings, args.target), config, runtime, store))
+    print(sync_to_ledger(settings, run_dir(settings, args.target)))
     return 0
 
 

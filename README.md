@@ -100,6 +100,28 @@ uv run presales score <运行编号>
 uv run presales diagnose <运行编号>
 ```
 
+### 运行账本（P2，不花钱）
+
+每轮运行的事件、小节、模型调用、评分和 Word 都可以导入 PostgreSQL，之后用一条命令横向对比：
+
+```bash
+docker compose up -d
+```
+
+```bash
+uv run presales db upgrade
+```
+
+```bash
+uv run presales db import
+```
+
+```bash
+uv run presales compare
+```
+
+新运行的编号直接是 `RUN-日期-ULID`，跑完、诊断、评分后会自动同步进账本（数据库没起来只提示、不影响运行），并记下代码版本和配置指纹。`db import` 不带参数时同步 `.runtime/projects/` 下全部运行，已有的刷新、重评分追加一行；旧的 24 位编号会换成 `RUN-日期-ULID` 新编号（日期按 UTC），新旧编号都能用来查。`compare` 不带参数时对比最近 10 轮，也可以写编号：`uv run presales compare 027902d5 0cd89369`（新编号可只写末尾 8 位）。改表结构：改 `src/presales/storage/ledger_db.py` 后执行 `uv run alembic revision --autogenerate -m "说明"`，检查生成的迁移脚本再提交。
+
 上下文由代码治理（`src/presales/domain/messages.py`、`src/presales/runtime/sessions.py`）。写作会话由控制器直接创建：每章一个会话，章内各节和退改都在同一会话里续写，会话数上限等于章数。写作代理没有任何工具，消息按固定槽位和字符预算拼装；交底超出预算会直接报错，不做截断。每次模型调用的槽位构成和 token 用量写入 `workspace/logs/context-ledger.jsonl`。OpenCode 启动时关闭了向上查找配置目录，并禁用技能，以防 `~/.agents/skills` 等全局目录注入上下文；配置用 `OPENCODE_CONFIG` 显式指定。写作前先由规划代理从交底提炼要点、为每个要点指定唯一的主述小节（`src/presales/agents/planner.py`，代码校验数字须出自交底）；写作分两批，后一批带着前一批由代码提取的摘要卡，状态板存于 `logs/state-board.json`。会话上限为章数加一个规划会话。方案见 `docs/写材料上下文改造方案.md`。
 
 篇幅由滑杆的五个档位确定（简版、规划、标准、决策、满额），刻度取自 Mac mini 成果归档库中已归档售前方案的字数统计（`config/篇幅标尺.json`，只含字数与节数）。规划代理按目标篇幅给每个叙述小节分配约 560 字一个的三级单元，代码校验合计落在目标 ±15% 内，偏差时给出逐节单元数修正。写作按单元分批；退改时代码按检查意见的行号定位到单元，只让模型重写这些单元再拼回（定点修订）。目标字数只作建议：某节低于目标 75% 时按差额定点扩写一次，之后不论字数都放行，达成率记入诊断与评分；阻断项只有标题与规划一致、必需的决策表、插图数量、口语闸和颗粒度闸（认可稿标定的单元下限）。每档另有图下限（归档方案图密度中位的一半，含 6 张固定图），写作代理用 `[FIGURE: 图题 | 画面描述]` 插图，不足时逐节反馈补图；全部小节定稿后统一交豆包生成，闸只数数量、不判画质。CLI 用 `--length 20000`。

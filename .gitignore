@@ -8,3 +8,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .import_linter_cache/
+
+# 本机其它工具（如微信 MCP）写的日志
+/logs/
