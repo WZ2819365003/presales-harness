@@ -1,16 +1,25 @@
-"""账本数据库相关命令：db upgrade、db import、compare。都不花钱。"""
+"""账本与存储命令：db upgrade、db import、compare、store setup、fetch。都不花钱。"""
 
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 
+from presales.config import AppConfig
+from presales.figures.images import REMOTE_PREFIX
 from presales.settings import PROJECT_ROOT, Settings
 from presales.storage.ledger_db import make_engine, make_sessions
-from presales.storage.object_store import open_store
-from presales.storage.run_queries import SCORE_DIMENSIONS, CompareRow, compare
+from presales.storage.object_store import S3ObjectStore, open_store
+from presales.storage.run_queries import (
+    SCORE_DIMENSIONS,
+    CompareRow,
+    compare,
+    fetch_artifacts,
+    find_run,
+)
 from presales.storage.run_sync import sync_all, sync_run
 
 _DIM_SHORT = {"facts": "事实", "decision": "决策", "delivery": "交付",
@@ -27,6 +36,13 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     cmp = sub.add_parser("compare", help="对比多轮运行的得分、篇幅、图表数、调用量")
     cmp.add_argument("targets", nargs="*", help="运行编号（新、旧或末尾片段）；不写则最近 10 轮")
     cmp.add_argument("--experiment", help="把同一实验标签的运行一并纳入")
+    store = sub.add_parser("store", help="对象存储：建桶、写保留期规则")
+    store.add_subparsers(dest="store_command", required=True).add_parser(
+        "setup", help="建桶并按 config/default.yaml 的 retention 写生命周期规则"
+    )
+    fetch = sub.add_parser("fetch", help="按编号从对象存储取齐一轮的全部产物")
+    fetch.add_argument("target", help="运行编号（新、旧或末尾片段）")
+    fetch.add_argument("--to", help="存放目录，默认 .runtime/fetched/<编号>")
 
 
 def upgrade(settings: Settings) -> int:
@@ -103,10 +119,57 @@ def compare_runs(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def run(args: argparse.Namespace, settings: Settings) -> int:
-    """分派 db / compare 命令。"""
+def store_setup(settings: Settings, config: AppConfig) -> int:
+    """建桶、写保留期规则（读回来给人看），并把本机已有的图片缓存补传上去（可重复执行）。"""
+    if settings.storage.value != "s3":
+        print("当前用本地目录存储（storage=local），本地目录没有生命周期规则。")
+        return 0
+    store = S3ObjectStore.from_settings(settings)
+    store.ensure_bucket()
+    store.set_expiry(
+        {
+            "logs/": config.retention.log_days,
+            REMOTE_PREFIX: config.retention.image_cache_days,
+        }
+    )
+    uploaded = 0
+    for path in sorted(settings.image_cache_dir.glob("*")):
+        key = REMOTE_PREFIX + path.name
+        if path.is_file() and path.suffix in (".png", ".jpg", ".json") and not store.exists(key):
+            store.put(key, path.read_bytes())
+            uploaded += 1
+    print(f"本机图片缓存补传 {uploaded} 个文件到 {REMOTE_PREFIX}")
+    for prefix, days in store.expiry().items():
+        print(f"{prefix:<16} 保留 {days} 天")
+    print("runs/            长期保留（Word、图、草稿、报告）")
+    return 0
+
+
+def fetch(args: argparse.Namespace, settings: Settings) -> int:
+    """一个编号取齐全部产物。"""
+    engine = make_engine(settings.database_url)
+    store = open_store(settings)
+    try:
+        with make_sessions(engine)() as session:
+            run_id = find_run(session, args.target).id
+            dest = Path(args.to) if args.to else settings.projects_dir.parent / "fetched" / run_id
+            result = fetch_artifacts(session, store, run_id, dest)
+    finally:
+        engine.dispose()
+    print(f"{result.run_id}：取回 {len(result.saved)} 个文件 → {dest}")
+    for key in result.missing:
+        print(f"  缺失（可能已过保留期）：{key}")
+    return 0 if result.saved else 1
+
+
+def run(args: argparse.Namespace, settings: Settings, config: AppConfig) -> int:
+    """分派 db / compare / store / fetch 命令。"""
     if args.command == "compare":
         return compare_runs(args, settings)
+    if args.command == "store":
+        return store_setup(settings, config)
+    if args.command == "fetch":
+        return fetch(args, settings)
     if args.db_command == "upgrade":
         return upgrade(settings)
     return import_runs(args, settings)

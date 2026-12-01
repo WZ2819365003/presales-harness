@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from presales.storage.ledger_db import ModelCall, Run, Score
+from presales.storage.ledger_db import Artifact, ModelCall, Run, Score
+from presales.storage.object_store import ObjectNotFoundError, ObjectStore, check_key
 
 SCORE_DIMENSIONS = ("facts", "decision", "delivery", "finance", "visuals", "writing")
 
@@ -38,7 +40,7 @@ class CompareRow:
 
 
 def find_run(session: Session, ref: str) -> Run:
-    """按新编号、旧编号或新编号末尾片段（至少 6 位）找运行。
+    """按新编号、旧编号、新编号末尾片段或旧编号开头片段（至少 6 位）找运行。
 
     Raises:
         RunNotFoundError: 找不到，或片段匹配到多轮运行。
@@ -48,7 +50,9 @@ def find_run(session: Session, ref: str) -> Run:
         return exact
     min_suffix = 6
     if len(ref) >= min_suffix:
-        matches = session.scalars(select(Run).where(Run.id.endswith(ref.upper()))).all()
+        matches = session.scalars(
+            select(Run).where(or_(Run.id.endswith(ref.upper()), Run.legacy_id.startswith(ref)))
+        ).all()
         if len(matches) == 1:
             return matches[0]
         if matches:
@@ -107,3 +111,46 @@ def compare(session: Session, refs: list[str], experiment: str | None = None) ->
             )
         )
     return rows
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """按编号取回产物的结果。"""
+
+    run_id: str
+    saved: list[Path]
+    missing: list[str]
+
+
+def _local_name(run_id: str, key: str) -> str:
+    """对象键去掉编号前缀：runs/{编号}/X → X；logs/{编号}/X → logs/X。"""
+    for prefix, replacement in ((f"runs/{run_id}/", ""), (f"logs/{run_id}/", "logs/")):
+        if key.startswith(prefix):
+            return replacement + key[len(prefix) :]
+    return key
+
+
+def fetch_artifacts(session: Session, store: ObjectStore, ref: str, dest: Path) -> Fetched:
+    """一个编号取齐全部产物，按原目录结构写进 dest。已过期（被生命周期删掉）的记为缺失。
+
+    Raises:
+        RunNotFoundError: 账本里没有这轮。
+    """
+    run = find_run(session, ref)
+    keys = session.scalars(select(Artifact.key).where(Artifact.run_id == run.id)).all()
+    root = dest.resolve()
+    saved, missing = [], []
+    for key in sorted(keys):
+        target = (root / check_key(_local_name(run.id, key))).resolve()
+        if not target.is_relative_to(root):
+            missing.append(key)
+            continue
+        try:
+            data = store.get(key)
+        except ObjectNotFoundError:
+            missing.append(key)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        saved.append(target)
+    return Fetched(run.id, saved, missing)

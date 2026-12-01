@@ -3,7 +3,9 @@
 运行目录（.runtime/projects/<编号>/）里的文件仍是流水线的工作现场；数据库是查询和对比用的账本。
 读取的文件：status.json（运行信息、事件）、诊断/诊断.json（小节、篇幅）、
 workspace/logs/context-ledger.jsonl（模型调用）、workspace/logs/cassette.jsonl（请求哈希）、
-评分/评分.json（评分）、交付/*.docx（Word，同时放进对象存储）。缺哪个就跳过哪部分。
+评分/评分.json（评分）。缺哪个就跳过哪部分。
+
+全部产物（Word、图、草稿、诊断与评分报告、日志）同时放进对象存储，见 artifact_files。
 
 编号规则：
 - 目录名是新编号（RUN-日期-ULID）就直接用；
@@ -193,22 +195,54 @@ def _new_score(session: Session, run_id: str, path: Path) -> Score | None:
     )
 
 
-def _word(run_id: str, run_dir: Path, filename: str | None, store: ObjectStore) -> Artifact | None:
-    if not filename:
-        return None
-    for candidate in (run_dir / "交付" / filename, run_dir / "workspace/project/输出" / filename):
-        if candidate.is_file():
-            data = candidate.read_bytes()
-            key = f"runs/{run_id}/交付/{filename}"
-            store.put(key, data, _DOCX)
-            return Artifact(
-                run_id=run_id,
-                kind="word",
-                key=key,
-                sha256=hashlib.sha256(data).hexdigest(),
-                size=len(data),
-            )
-    return None
+_WORD_DIR = "交付"
+# 每条规则依次是：种类、运行目录里的位置、对象存储前缀模板、要收的文件后缀。
+# 前缀按保留期分组：runs/ 长期保留，logs/ 按生命周期规则过期。
+_ARTIFACT_RULES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("word", _WORD_DIR, "runs/{id}/交付", (".docx",)),
+    ("figure", "workspace/project/素材库/AI生图", "runs/{id}/figures", (".png", ".jpg", ".svg")),
+    ("draft", "workspace/project/中间件/已审", "runs/{id}/drafts", (".md",)),
+    ("report", "诊断", "runs/{id}/reports/诊断", (".md", ".json")),
+    ("report", "评分", "runs/{id}/reports/评分", (".md", ".json")),
+    ("log", "workspace/logs", "logs/{id}", (".json", ".jsonl")),
+    ("log", ".", "logs/{id}", (".json", ".jsonl")),
+)
+_CONTENT_TYPES = {
+    ".docx": _DOCX,
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".md": "text/markdown; charset=utf-8",
+    ".json": "application/json",
+    ".jsonl": "application/x-ndjson",
+}
+
+
+def artifact_files(run_dir: Path, run_id: str) -> list[tuple[str, str, Path]]:
+    """运行目录里要进对象存储的文件：(种类, 对象键, 本地路径)。只取各目录第一层。"""
+    found = []
+    for kind, folder, prefix, suffixes in _ARTIFACT_RULES:
+        base = run_dir / folder
+        if not base.is_dir():
+            continue
+        for path in sorted(base.iterdir()):
+            if path.is_file() and path.suffix in suffixes:
+                found.append((kind, f"{prefix.format(id=run_id)}/{path.name}", path))
+    return found
+
+
+def _artifacts(
+    run_id: str, run_dir: Path, store: ObjectStore, previous: dict[str, str]
+) -> list[Artifact]:
+    """上传全部产物（内容没变的不重传），返回产物登记行。"""
+    rows = []
+    for kind, key, path in artifact_files(run_dir, run_id):
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if previous.get(key) != digest or not store.exists(key):
+            store.put(key, data, _CONTENT_TYPES.get(path.suffix, "application/octet-stream"))
+        rows.append(Artifact(run_id=run_id, kind=kind, key=key, sha256=digest, size=len(data)))
+    return rows
 
 
 def _resolve_id(session: Session, name: str, status: dict[str, Any]) -> tuple[str, Run | None]:
@@ -246,6 +280,9 @@ def sync_run(session: Session, run_dir: Path, store: ObjectStore) -> SyncResult:
     diagnosis = _read_json(run_dir / "诊断/诊断.json")
     _fill_run(run, status, diagnosis)
     session.flush()
+    previous = {
+        a.key: a.sha256 for a in session.scalars(select(Artifact).where(Artifact.run_id == run_id))
+    }
     for table in _REBUILT:
         session.execute(delete(table).where(table.run_id == run_id))
     started = run.created_at
@@ -261,15 +298,15 @@ def sync_run(session: Session, run_dir: Path, store: ObjectStore) -> SyncResult:
     calls = _calls(run_id, run_dir / "workspace/logs", started)
     sections = _sections(run_id, diagnosis)
     score = _new_score(session, run_id, run_dir / "评分/评分.json")
-    word = _word(run_id, run_dir, status.get("filename"), store)
-    extras = [x for x in (score, word) if x is not None]
-    session.add_all([*events, *calls, *sections, *extras])
+    artifacts = _artifacts(run_id, run_dir, store, previous)
+    extras = [score] if score is not None else []
+    session.add_all([*events, *calls, *sections, *extras, *artifacts])
     counts = {
         "events": len(events),
         "model_calls": len(calls),
         "sections": len(sections),
         "new_scores": int(score is not None),
-        "artifacts": int(word is not None),
+        "artifacts": len(artifacts),
     }
     return SyncResult(run_id, name, created, counts)
 

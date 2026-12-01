@@ -41,7 +41,7 @@ def render_technical(
     work: Path,
     slot: str,
     event: EventFn,
-    cache: Path,
+    cache: images.CacheLike,
     *,
     generator: images.ImageGenerator | None = None,
 ) -> dict[str, Any]:
@@ -52,7 +52,7 @@ def render_technical(
 
 
 def _render_with_retry(
-    work: Path, slot: str, cache: Path, generator: images.ImageGenerator | None
+    work: Path, slot: str, cache: images.CacheLike, generator: images.ImageGenerator | None
 ) -> dict[str, Any]:
     for attempt in range(1, _RETRIES + 1):
         try:
@@ -67,7 +67,7 @@ def render_marked(
     work: Path,
     sections: dict[str, str],
     event: EventFn,
-    cache: Path,
+    cache: images.CacheLike,
     *,
     generator: images.ImageGenerator | None = None,
 ) -> dict[str, dict[str, Any]]:

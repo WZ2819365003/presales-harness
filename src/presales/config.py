@@ -106,6 +106,13 @@ class ScoringConfig(BaseModel):
     figure_caps: list[FigureCap]
 
 
+class RetentionConfig(BaseModel):
+    """对象存储保留期（天）：到期由存储服务自动删除。Word、图、草稿、报告长期保留。"""
+
+    log_days: int = Field(gt=0)
+    image_cache_days: int = Field(gt=0)
+
+
 class AppConfig(BaseModel):
     """全部业务参数。"""
 
@@ -116,6 +123,7 @@ class AppConfig(BaseModel):
     lessons: LessonsConfig
     diagnose: DiagnoseConfig
     scoring: ScoringConfig
+    retention: RetentionConfig
 
 
 def load_config(path: Path = DEFAULT_PATH) -> AppConfig:

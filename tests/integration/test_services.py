@@ -51,3 +51,22 @@ def test_s3_roundtrip(settings):
     assert key in store.list_keys("_test/")
     store.delete(key)
     assert not store.exists(key)
+
+
+def test_s3_lifecycle_rules_roundtrip(settings):
+    import secrets
+
+    from botocore.exceptions import EndpointConnectionError
+
+    store = S3ObjectStore.from_settings(settings)
+    bucket = f"presales-test-{secrets.token_hex(4)}"
+    probe = S3ObjectStore(store._client, bucket)
+    try:
+        probe.ensure_bucket()
+    except EndpointConnectionError:
+        pytest.skip("SeaweedFS 未启动")
+    try:
+        probe.set_expiry({"logs/": 30, "cache/images/": 180})
+        assert probe.expiry() == {"logs/": 30, "cache/images/": 180}
+    finally:
+        store._client.delete_bucket(Bucket=bucket)
