@@ -220,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
         model_path = re.fullmatch(r"/model/(doubao|deepseek)/chat/completions", self.path)
         if model_path:
             alias = model_path[1]
-            return mini_gateway.forward(self, alias, runtime.MODELS[alias][1])
+            return mini_gateway.forward(self, alias, runtime.MODELS[alias][1], os.environ.get("PRESALES_GATEWAY_TOKEN", ""))
         if self.headers.get("Host") not in ALLOWED_HOSTS or (
             self.headers.get("Origin") and self.headers["Origin"] != "http://" + self.headers["Host"]
         ):
