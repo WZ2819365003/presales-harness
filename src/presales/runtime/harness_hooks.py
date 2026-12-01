@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,8 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+
+from presales.storage.files import write_json
 
 POST_WRITE_HOOKS = (
     "hook_flow_guard",
@@ -109,6 +112,25 @@ def chapter_paths(work: Path, chapter: str) -> tuple[Path, Path]:
     return project / "草稿" / row["draft"], project / "中间件" / "已审" / row["draft"]
 
 
+def _receipt_path(work: Path, chapter: str) -> Path:
+    return work / "logs" / f"chapter-{chapter}-hooks.json"
+
+
+def _receipt(draft: Path, content: bytes) -> dict[str, str]:
+    return {"draft": draft.name, "sha256": hashlib.sha256(content).hexdigest()}
+
+
+def chapter_checked(work: Path, chapter: str) -> bool:
+    """只有草稿、候选稿和写后检查回执一致才允许续跑复用。"""
+    draft, candidate = chapter_paths(work, chapter)
+    try:
+        receipt = json.loads(_receipt_path(work, chapter).read_text())
+        content = draft.read_bytes()
+        return content == candidate.read_bytes() and receipt == _receipt(draft, content)
+    except (FileNotFoundError, ValueError):
+        return False
+
+
 def commit_chapter(work: Path, chapter: str) -> None:
     """把已审候选稿落盘为正式草稿，并跑五个写后钩子；任一不放行即回滚。
 
@@ -117,16 +139,23 @@ def commit_chapter(work: Path, chapter: str) -> None:
     """
     draft, candidate = chapter_paths(work, chapter)
     previous = draft.read_bytes() if draft.is_file() else None
-    draft.write_bytes(candidate.read_bytes())
+    content = candidate.read_bytes()
+    receipt_path = _receipt_path(work, chapter)
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.unlink(missing_ok=True)
+    checked = False
     try:
+        draft.write_bytes(content)
         for name in POST_WRITE_HOOKS:
             run_hook(work, name, "PostToolUse", file_path=draft)
-    except HookBlockedError:
-        if previous is None:
-            draft.unlink(missing_ok=True)
-        else:
-            draft.write_bytes(previous)
-        raise
+        write_json(receipt_path, _receipt(draft, content))
+        checked = True
+    finally:
+        if not checked:
+            if previous is None:
+                draft.unlink(missing_ok=True)
+            else:
+                draft.write_bytes(previous)
 
 
 def closeout(work: Path) -> str:

@@ -19,10 +19,12 @@ from uuid import uuid4
 import pipeline
 import mini_gateway
 import runtime
+from presales.llm.local_ark import LocalArk, load_local_ark
 
 ROOT = runtime.ROOT
 WEB = ROOT / "web"
 STORE = Path(os.environ.get("PRESALES_DATA_DIR", str(ROOT / ".runtime/projects"))).resolve()
+LOCAL_PROVIDERS = {}
 LOCK = threading.RLock()
 POOL = ThreadPoolExecutor(max_workers=2)
 TITLES = {"outline_running":"拟定大纲", "approval":"待确认", "draft_running":"生成与审查",
@@ -78,9 +80,9 @@ def create(payload):
     if materials:
         from materials.workflow import validate
         if not os.environ.get("PRESALES_GATEWAY_TOKEN"):
-            raise ValueError("多章流程需使用 --from-mini 启动本地 App。")
+            raise ValueError("多章流程需要配置本机豆包密钥，或使用 --from-mini 启动。")
         phase = "materials"
-        text = payload.get("writer") or "deepseek"
+        text = payload.get("writer") or ("doubao" if "doubao" in LOCAL_PROVIDERS else "deepseek")
         job.update(validate(payload), workflow="materials", writer=text, reviewer=text,
                    status="materials_running")
     for key in ("writer", "reviewer"):
@@ -114,7 +116,7 @@ def worker(job_id, phase):
             result = {"outline":pipeline.outline(work, job, event), "status":"approval"}
         elif phase == "materials":
             from materials.workflow import execute
-            result = {**execute(work, job, event, os.environ["PRESALES_GATEWAY_TOKEN"]), "status":"ready"}
+            result = {**execute(work, job, event, os.environ["PRESALES_GATEWAY_TOKEN"], ark=LOCAL_PROVIDERS.get("doubao")), "status":"ready"}
         else:
             event("大纲确认", "已记录人工确认，开始逐块撰写。")
             result = {**pipeline.draft_and_release(work, job, event), "status":"ready"}
@@ -220,7 +222,13 @@ class Handler(BaseHTTPRequestHandler):
         model_path = re.fullmatch(r"/model/(doubao|deepseek)/chat/completions", self.path)
         if model_path:
             alias = model_path[1]
-            return mini_gateway.forward(self, alias, runtime.MODELS[alias][1], os.environ.get("PRESALES_GATEWAY_TOKEN", ""))
+            provider = LOCAL_PROVIDERS.get(alias)
+            if LOCAL_PROVIDERS and provider is None:
+                return self.json({"error":"本机未配置此模型。"}, 404)
+            return mini_gateway.forward(
+                self, alias, runtime.MODELS[alias][1], os.environ.get("PRESALES_GATEWAY_TOKEN", ""),
+                upstream=provider.forward if provider else None,
+            )
         if self.headers.get("Host") not in ALLOWED_HOSTS or (
             self.headers.get("Origin") and self.headers["Origin"] != "http://" + self.headers["Host"]
         ):
@@ -257,8 +265,15 @@ def main():
         providers = json.load(sys.stdin)
         for name, model in runtime.MODELS.items():
             os.environ[model[3]] = providers[name]["api_key"].strip()
-    if args.from_mini:
-        configured = mini_gateway.probe()
+    local_ark = None if args.from_mini else load_local_ark()
+    if local_ark:
+        LOCAL_PROVIDERS["doubao"] = local_ark
+        deepseek = runtime.MODELS["deepseek"]
+        deepseek_key = os.environ.get(deepseek[3], "").strip()
+        if deepseek_key:
+            LOCAL_PROVIDERS["deepseek"] = LocalArk(deepseek[2], deepseek_key)
+    if args.from_mini or LOCAL_PROVIDERS:
+        configured = mini_gateway.probe() if args.from_mini else dict.fromkeys(LOCAL_PROVIDERS, True)
         token = secrets.token_hex(32)
         os.environ["PRESALES_GATEWAY_TOKEN"] = token
         os.environ["PRESALES_GATEWAY_URL"] = f"http://127.0.0.1:{args.port}/model"

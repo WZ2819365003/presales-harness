@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ class FakeLlm:
     base_url: str
     requests: list[dict[str, Any]] = field(default_factory=list)
     reply: str = "这是假模型的固定回复。"
+    queued_replies: deque[str] = field(default_factory=deque)
 
 
 def _chunk(model: str, delta: dict[str, Any], finish: str | None) -> bytes:
@@ -47,11 +49,12 @@ def serve_fake_llm() -> Iterator[FakeLlm]:
             body = json.loads(self.rfile.read(size) or b"{}")
             state.requests.append(body)
             model = body.get("model", "fake")
+            reply = state.queued_replies.popleft() if state.queued_replies else state.reply
             if body.get("stream"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
-                self.wfile.write(_chunk(model, {"role": "assistant", "content": state.reply}, None))
+                self.wfile.write(_chunk(model, {"role": "assistant", "content": reply}, None))
                 self.wfile.write(_chunk(model, {}, "stop"))
                 self.wfile.write(b"data: [DONE]\n\n")
                 return
@@ -63,7 +66,7 @@ def serve_fake_llm() -> Iterator[FakeLlm]:
                     "choices": [
                         {
                             "index": 0,
-                            "message": {"role": "assistant", "content": state.reply},
+                            "message": {"role": "assistant", "content": reply},
                             "finish_reason": "stop",
                         }
                     ],

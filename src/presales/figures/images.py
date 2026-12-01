@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from presales.llm import mini_bridge
 from presales.storage.files import write_json
+
+ImageGenerator = Callable[[str], tuple[bytes, dict[str, Any]]]
 
 MODES = ("cache-first", "cache-only", "generate", "placeholder")
 DEFAULT_MODE = "cache-first"
@@ -93,10 +96,16 @@ def _image_suffix(data: bytes) -> str:
     raise FigureError("豆包返回的图像格式不受支持。")
 
 
-def _reuse_record(dest: Path, record: Path, fingerprint: str) -> dict[str, Any] | None:
+def _reuse_record(
+    dest: Path, record: Path, fingerprint: str, caption: str, mode: str
+) -> dict[str, Any] | None:
     if not record.is_file():
         return None
     old = json.loads(record.read_text())
+    if bool(old.get("placeholder")) != (mode == "placeholder") or old.get("caption") != caption:
+        return None
+    if mode == "generate" and old.get("figure_mode") != "generate":
+        return None
     path = dest / old["filename"]
     if (
         path.is_file()
@@ -108,7 +117,7 @@ def _reuse_record(dest: Path, record: Path, fingerprint: str) -> dict[str, Any] 
 
 
 def _obtain(
-    slot: str, task: dict[str, str], mode: str, cache: Path
+    slot: str, task: dict[str, str], mode: str, cache: Path, generator: ImageGenerator
 ) -> tuple[bytes, dict[str, Any]]:
     """按模式取得图片字节与元数据（元数据含 suffix）。"""
     if mode == "placeholder":
@@ -128,19 +137,22 @@ def _obtain(
         raise FigureError(
             f"图位 {slot} 在缓存中没有同提示词的图，当前为只用缓存模式，不调用豆包生图。"
         )
-    data, meta = mini_bridge.generate_image(task["prompt"])
+    data, meta = generator(task["prompt"])
     meta = {**meta, "suffix": _image_suffix(data)}
     remember(cache, task["prompt"], data, meta)
     return data, meta
 
 
-def render(work: Path, slot: str, cache: Path) -> dict[str, Any]:
+def render(
+    work: Path, slot: str, cache: Path, *, generator: ImageGenerator | None = None
+) -> dict[str, Any]:
     """生成或取回一个已批准图位的图片，存进素材库并登记。
 
     Args:
         work: 工作区（figure-jobs.json 里登记了图位的图题与提示词）。
         slot: 图位编号。
         cache: 跨项目图片缓存目录。
+        generator: 本机生图连接，为空时使用 Mini。
 
     Returns:
         图片登记：图题、文件名、哈希、来源模型与调用编号等。
@@ -156,10 +168,11 @@ def render(work: Path, slot: str, cache: Path) -> dict[str, Any]:
     dest.mkdir(parents=True, exist_ok=True)
     record = dest / f"fig{slot}.json"
     fingerprint = _sha(task["prompt"].encode())
-    reused = _reuse_record(dest, record, fingerprint)
+    mode = policy(work)
+    reused = _reuse_record(dest, record, fingerprint, task["caption"], mode)
     if reused is not None:
         return reused
-    data, meta = _obtain(slot, task, policy(work), cache)
+    data, meta = _obtain(slot, task, mode, cache, generator or mini_bridge.generate_image)
     suffix = meta.pop("suffix")
     output = dest / f"fig{slot}{suffix}"
     temporary = output.with_suffix(".partial")
@@ -172,6 +185,7 @@ def render(work: Path, slot: str, cache: Path) -> dict[str, Any]:
         "filename": output.name,
         "sha256": _sha(data),
         "prompt_sha256": fingerprint,
+        "figure_mode": mode,
     }
     write_json(record, result)
     return result

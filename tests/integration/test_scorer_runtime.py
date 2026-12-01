@@ -55,11 +55,22 @@ def test_score_end_to_end_with_fake_model(run_copy, tmp_path):
     lessons = LessonsStore(tmp_path / "lessons.json", config.lessons)
     with serve_fake_llm() as fake:
         fake.reply = json.dumps(_answer(evidence), ensure_ascii=False)
+        fake.queued_replies.append("故意返回无法解析的结果")
         runtime = scorer.ScoreRuntime(
             settings.opencode_binary, ModelRoute(fake.base_url, "t"), "deepseek"
         )
         report = scorer.score(run_copy, config, runtime, lessons)
 
+    assert len(fake.requests) == 2
+    retry_user_messages = [
+        json.dumps(m["content"], ensure_ascii=False)
+        for m in fake.requests[1]["messages"]
+        if m["role"] == "user"
+    ]
+    assert len(retry_user_messages) == 2
+    assert "连续编号的真实验收证据" in retry_user_messages[0]
+    assert "上次评分格式验收失败" in retry_user_messages[1]
+    assert "连续编号的真实验收证据" not in retry_user_messages[1]
     result = json.loads((run_copy / "评分/评分.json").read_text())
     # 图数只有认可稿的 52%：visuals 按量尺截到 12 分，其余不截
     assert result["scores"]["visuals"]["points"] == 12

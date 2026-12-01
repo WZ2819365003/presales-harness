@@ -50,9 +50,9 @@ def section_checks(work, key, body, heading, kind, titles=(), target=None, figur
     return _check(work, spec, body, _CFG.writing)
 
 
-def execute(work, job, event, token):
+def execute(work, job, event, token, *, ark=None):
     """App 入口：网关地址取自 App 启动时设置的环境变量，令牌由 App 传入。"""
     settings = load_settings()
     route = ModelRoute(os.environ["PRESALES_GATEWAY_URL"], token)
-    live = _materials.LiveRuntime(settings.opencode_binary, route)
+    live = _materials.LiveRuntime(settings.opencode_binary, route, ark.generate_image if ark else None)
     return _materials.execute(work, job, event, _CFG, (_materials.paths_from(settings), live))

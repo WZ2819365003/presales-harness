@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -227,12 +227,11 @@ def _section_spec(
 
 
 def _figure_need(
-    ctx: RunContext, ruler: Mapping[str, Any], value: plan_rules.Plan, budget: plan_rules.UnitBudget
+    ctx: RunContext, floor: int, value: plan_rules.Plan, budget: plan_rules.UnitBudget
 ) -> dict[str, int]:
     figures = ctx.config.figures
-    floor = length_rules.figure_floor(budget.target, ruler, figures)
     alloc = {k: len(value["单元"][k]) for k in budget.sizes}
-    need = length_rules.figure_plan(floor - figures.fixed, alloc, set(figures.technical_slots))
+    need = length_rules.figure_plan(budget.min_inline_figures, alloc, set(figures.technical_slots))
     ctx.event(
         "配图",
         f"图下限 {floor} 张（固定 {figures.fixed} 张），"
@@ -250,13 +249,17 @@ def write_waves(
     """先规划分工与篇幅，再分两批写：第一批写各章第一节，第二批带着第一批的摘要卡写各章其余小节。"""
     sections = {key: m.unit for key, m in materials.items()}
     headings = {key: u[0] for key, u in sections.items()}
+    target = ctx.job.get("length") or ctx.config.length.default_target
+    figure_rules = ctx.config.figures
+    floor = length_rules.figure_floor(target, ruler, figure_rules)
     budget = plan_rules.UnitBudget(
-        ctx.job.get("length") or ctx.config.length.default_target,
+        target,
         _unit_sizes(ctx.work, materials, ctx.config),
         ctx.config.length,
+        min_inline_figures=floor - figure_rules.fixed,
     )
     value = planner.make_plan(ctx, sections, budget)
-    need = _figure_need(ctx, ruler, value, budget)
+    need = _figure_need(ctx, floor, value, budget)
     waves: dict[int, list[str]] = {}
     for key in materials:
         waves.setdefault(int(key[1:]), []).append(key)
@@ -302,6 +305,7 @@ class LiveRuntime:
 
     binary: Path
     route: opencode.ModelRoute
+    image_generator: Callable[[str], tuple[bytes, dict[str, Any]]] | None = None
 
 
 @dataclass(frozen=True)
@@ -340,14 +344,27 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(slots)) as pool:
         technical = {
             slot: pool.submit(
-                placement.render_technical, ctx.work, slot, ctx.event, paths.image_cache
+                placement.render_technical,
+                ctx.work,
+                slot,
+                ctx.event,
+                paths.image_cache,
+                generator=ctx.image_generator,
             )
             for slot in slots
         }
         sections = write_waves(ctx, prepared.materials, ruler)
         figures = {key: future.result() for key, future in technical.items()}
     snapshot = dict(sections)
-    figures.update(placement.render_marked(ctx.work, sections, ctx.event, paths.image_cache))
+    figures.update(
+        placement.render_marked(
+            ctx.work,
+            sections,
+            ctx.event,
+            paths.image_cache,
+            generator=ctx.image_generator,
+        )
+    )
     opened = len([s for s in ctx.sessions.sessions.values() if s])
     ctx.event("会话", f"模型会话 {opened} 个（上限 {ctx.sessions.cap}，含规划 1 个）")
     return Written(snapshot, sections, figures)
@@ -389,7 +406,9 @@ def execute(
     cap = len(template.CHAPTERS) + PLANNER_SESSIONS
     with opencode.OpencodeServer(live.binary, work, env) as server:
         pool = sessions.ChapterSessions(server, work, sessions.Ledger(work), cap, config.context)
-        ctx = RunContext(work, job, event, pool, config, paths.engine)
+        ctx = RunContext(
+            work, job, event, pool, config, paths.engine, image_generator=live.image_generator
+        )
         result = publish_all(ctx, prepared, write_all(ctx, store, paths, prepared))
     learn(store, work, event)
     return result

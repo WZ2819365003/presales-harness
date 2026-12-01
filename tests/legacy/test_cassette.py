@@ -49,3 +49,14 @@ def test_session_cap_applies_in_replay(tmp_path):
     replaying.ask("1", "x", {"_head": "a"})
     with pytest.raises(context.SessionCapExceeded):
         replaying.ask("2", "x", {"_head": "b"})
+
+
+def test_strict_replay_rejects_changed_request_with_same_label(tmp_path):
+    live = FakeLiveSessions(tmp_path)
+    live.ask("1", "材料-11-1", {"_head": "原请求"})
+    rows = replay.load(tmp_path / "logs/cassette.jsonl")
+    work = tmp_path / "replay"
+    replaying = replay.ReplaySessions(work, context.Ledger(work), cap=2, rows=rows)
+    with pytest.raises(replay.CassetteMissError):
+        replaying.ask("1", "材料-11-1", {"_head": "修改后的请求"})
+    assert replaying.used == []

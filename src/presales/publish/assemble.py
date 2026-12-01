@@ -11,19 +11,24 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
+from zipfile import BadZipFile, ZipFile
 
 from presales.domain.text import insert_blocks
 from presales.finance import charts, report
 from presales.runtime import harness, harness_hooks
 from presales.scenario import template
 from presales.scenario.retrieval import FIGURE_SLOTS
-from presales.storage.files import write_json
+from presales.storage.files import read_json, write_json
 
 EventFn = Callable[..., None]
 NUMERIC_SLOTS = ("31", "32", "41")
 FINANCE_CHAPTER = 3
 CHAPTER_COUNT = 4
 _CHART_LEAD = "稳定年运营现金支出按项目自用口径单独列示"
+_STAGING_MANIFEST = Path("中间件/待发布/最近装配.json")
+_DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 _RELEASE_STEPS = (
     ("harness_run.py", ("run", "p3")),
     ("release.py", ("--stage-only",)),
@@ -121,10 +126,8 @@ def _commit_chapters(work: Path, approved: Mapping[str, Mapping[str, str]], even
     project = work / "project"
     for ack in ("逐块撰写", "收益测算"):
         (project / "配置" / f".skill_ack_{ack}").touch()
-    for key, info in approved.items():
-        out = project / "草稿" / info["draft"]
-        candidate = project / "中间件/已审" / info["draft"]
-        if not out.is_file() or out.read_bytes() != candidate.read_bytes():
+    for key in approved:
+        if not harness_hooks.chapter_checked(work, key):
             try:
                 harness_hooks.commit_chapter(work, key)
             except harness_hooks.HookBlockedError as error:
@@ -155,6 +158,18 @@ def _write_provenance(
     write_json(project / "素材库/AI生图/生成留痕.json", provenance)
 
 
+def _check_word_figures(word: Path, floor: int) -> int:
+    try:
+        with ZipFile(word) as archive:
+            document = ElementTree.fromstring(archive.read("word/document.xml"))  # noqa: S314
+    except (OSError, BadZipFile, KeyError, ElementTree.ParseError) as error:
+        raise PublishError("无法核验 Word 正文中的实际插图数量。") from error
+    count = sum(bool(node.get(_EMBED)) for node in document.iter(f"{{{_DRAWING_NS}}}blip"))
+    if count < floor:
+        raise PublishError(f"需要插图：Word 正文实际嵌入 {count} 张，图下限为 {floor} 张。")
+    return count
+
+
 def publish(
     work: Path,
     project_config: Mapping[str, Any],
@@ -171,15 +186,25 @@ def publish(
     _write_provenance(work, approved, figures)
     harness.run_gate(work, "check_figure_provenance.py")
     harness_hooks.closeout(work)
+    floor = read_json(work / "logs/figure-floor.json")["floor"]
+    project = work / "project"
+    manifest = project / _STAGING_MANIFEST
     for script, args in _RELEASE_STEPS:
+        if args == ("--stage-only",):
+            manifest.unlink(missing_ok=True)
         result = harness.run_gate(work, script, *args)
+        if args == ("--stage-only",):
+            if not manifest.is_file():
+                raise PublishError("装配未生成 Word 暂存清单。")
+            _check_word_figures(project / read_json(manifest)["docx"], floor)
         event("发布", f"{args[-1]} 已完成，退出码 {result.returncode}")
     output = work / "project/输出" / project_config["单文件输出名"]
     if not output.is_file():
         raise PublishError("发布未生成 Word。")
+    count = _check_word_figures(output, floor)
     # 交付物是 Word：放到运行目录顶层的 交付/，与中间件、评分、诊断分开。
     deliver = work.parent / "交付"
     deliver.mkdir(exist_ok=True)
     shutil.copy2(output, deliver / output.name)
     event("交付", f"Word 已放入 交付/{output.name}")
-    return {"filename": output.name, "material_path": "workspace", "figure_count": len(figures)}
+    return {"filename": output.name, "material_path": "workspace", "figure_count": count}

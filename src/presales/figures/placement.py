@@ -37,17 +37,26 @@ def _how(data: dict[str, Any]) -> str:
     return f"由 {data['model']} 生成，调用编号 {data['request_id']}"
 
 
-def render_technical(work: Path, slot: str, event: EventFn, cache: Path) -> dict[str, Any]:
+def render_technical(
+    work: Path,
+    slot: str,
+    event: EventFn,
+    cache: Path,
+    *,
+    generator: images.ImageGenerator | None = None,
+) -> dict[str, Any]:
     """技术图位：代码直接生图（或复用缓存、或占位），不让主代理跑一轮模型只为调用工具。"""
-    data = images.render(work, slot, cache)
+    data = images.render(work, slot, cache, generator=generator)
     event("生图", f"{slot} {_how(data)}")
     return data
 
 
-def _render_with_retry(work: Path, slot: str, cache: Path) -> dict[str, Any]:
+def _render_with_retry(
+    work: Path, slot: str, cache: Path, generator: images.ImageGenerator | None
+) -> dict[str, Any]:
     for attempt in range(1, _RETRIES + 1):
         try:
-            return images.render(work, slot, cache)
+            return images.render(work, slot, cache, generator=generator)
         except (images.FigureError, OSError, RuntimeError, ValueError) as error:
             if attempt == _RETRIES:
                 raise FigurePlacementError(f"插图 {slot} 生成失败：{error}") from error
@@ -55,7 +64,12 @@ def _render_with_retry(work: Path, slot: str, cache: Path) -> dict[str, Any]:
 
 
 def render_marked(
-    work: Path, sections: dict[str, str], event: EventFn, cache: Path
+    work: Path,
+    sections: dict[str, str],
+    event: EventFn,
+    cache: Path,
+    *,
+    generator: images.ImageGenerator | None = None,
 ) -> dict[str, dict[str, Any]]:
     """把各节的插图标记交给生图，并在原位换成图片行（就地修改 sections）。
 
@@ -79,7 +93,8 @@ def render_marked(
     results: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=_WORKERS) as pool:
         futures = {
-            slot: pool.submit(_render_with_retry, work, slot, cache) for _, slot, _, _ in marks
+            slot: pool.submit(_render_with_retry, work, slot, cache, generator)
+            for _, slot, _, _ in marks
         }
         for slot, future in futures.items():
             data = future.result()

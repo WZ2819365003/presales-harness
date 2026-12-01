@@ -174,7 +174,7 @@ def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> E
     checked, npv = cashflow.verify(content.cash_rows, locked)
     figures = json.loads((work / "logs/figures.json").read_text())
     hashes = _check_figures(work, figures, content.images)
-    doubao = sum("request_id" in i for i in figures.values())
+    doubao = sum(bool(i.get("request_id")) and not i.get("placeholder") for i in figures.values())
     facts = [
         f"结构核验：Word 实际包含 {len(hashes)} 张不同图像，其中豆包示意图 {doubao} 张。",
         f"独立复算：Word 的 {checked} 个现金流单元格一致，净现值为 {npv:.2f} 万元。",
@@ -233,7 +233,7 @@ def ask_scorer(
             reply, receipt = pool.ask(
                 SCORE_SESSION,
                 f"评分-{attempt}",
-                {messages.HEAD: prompt + "\n" + feedback},
+                {messages.HEAD: feedback or prompt},
                 agent="scorer",
             )
             (directory / f"响应-{attempt}.txt").write_text(reply)
@@ -242,7 +242,8 @@ def ask_scorer(
                 total = scoring.validate_answer(answer, evidence.numbered)
             except (ValueError, TypeError, KeyError) as error:
                 feedback = (
-                    f"上次评分格式验收失败：{error}。请重新输出，并核对引文为编号行的连续原文。"
+                    f"上次评分格式验收失败：{error}。请根据本会话开头的证据重新输出完整 JSON，"
+                    "并核对引文为编号行的连续原文。"
                 )
                 continue
             return answer, total, receipt["session"]

@@ -10,6 +10,7 @@ import hmac
 import json
 import shlex
 import subprocess
+from collections.abc import Callable
 from typing import Any
 
 IMAGE_MODEL = "doubao-seedream-5-0-pro-260628"
@@ -183,20 +184,31 @@ def generate_image(prompt: str) -> tuple[bytes, dict[str, Any]]:
         raise MiniBridgeError(
             f"豆包生图 HTTP {response['status']} {code}：{response['error'][:450]}"
         )
-    result = response["result"]
+    return decode_image(response["result"], response["request_id"])
+
+
+def decode_image(result: dict[str, Any], request_id: str) -> tuple[bytes, dict[str, Any]]:
+    """解码方舟返回的 base64 图片与生成留痕。"""
     data = base64.b64decode(result["data"][0]["b64_json"], validate=True)
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise MiniBridgeError("豆包返回的图像大小无效。")
     meta = {
         "model": result.get("model", IMAGE_MODEL),
-        "request_id": response["request_id"],
+        "request_id": request_id,
         "size": result["data"][0].get("size"),
         "usage": result.get("usage", {}),
     }
     return data, meta
 
 
-def forward(handler: Any, provider: str, model: str, token: str) -> None:
+def forward(
+    handler: Any,
+    provider: str,
+    model: str,
+    token: str,
+    *,
+    upstream: Callable[[Any, bytes], None] | None = None,
+) -> None:
     """把一次 chat/completions 请求转发到 Mini，并把结果（含流式）原样写回。
 
     Args:
@@ -204,6 +216,7 @@ def forward(handler: Any, provider: str, model: str, token: str) -> None:
         provider: doubao 或 deepseek。
         model: 本端点允许的模型 ID。
         token: 本机网关令牌，请求须带 Bearer 令牌。
+        upstream: 设置时使用本机供应商连接。
     """
     host_ok = handler.headers.get("Host") == f"127.0.0.1:{handler.server.server_port}"
     auth = handler.headers.get("Authorization", "")
@@ -216,13 +229,17 @@ def forward(handler: Any, provider: str, model: str, token: str) -> None:
             handler.json({"error": "模型请求过大。"}, 413)
             return
         body = handler.rfile.read(size)
-        if json.loads(body).get("model") != model:
+        payload = json.loads(body)
+        if not isinstance(payload, dict) or payload.get("model") != model:
             handler.json({"error": "模型不在此端点允许列表。"}, 400)
             return
     except (ValueError, OSError):
         handler.json({"error": "模型请求无效。"}, 400)
         return
-    _stream(handler, build_command(REMOTE, provider, model), body)
+    if upstream is not None:
+        upstream(handler, body)
+    else:
+        _stream(handler, build_command(REMOTE, provider, model), body)
 
 
 def _stream(handler: Any, command: list[str], body: bytes) -> None:

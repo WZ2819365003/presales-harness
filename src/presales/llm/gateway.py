@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, ClassVar
 
 from presales.llm import mini_bridge
+from presales.llm.local_ark import LocalArk
 from presales.llm.models import MODELS
 
 ROUTE = re.compile(r"^/model/(doubao|deepseek)/chat/completions$")
@@ -32,6 +33,7 @@ class Gateway:
 
 class _GatewayServer(ThreadingHTTPServer):
     token: str = ""
+    local_ark: LocalArk | None = None
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -54,14 +56,24 @@ class _Handler(BaseHTTPRequestHandler):
             self.json({"error": "不存在的路由。"}, 404)
             return
         provider = match.group(1)
-        mini_bridge.forward(self, provider, MODELS[provider].model_id, self.server.token)
+        ark = self.server.local_ark
+        if ark is not None and provider != "doubao":
+            self.json({"error": "本机网关只配置了豆包。"}, 404)
+            return
+        mini_bridge.forward(
+            self,
+            provider,
+            MODELS[provider].model_id,
+            self.server.token,
+            upstream=ark.forward if ark else None,
+        )
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         """不往终端打印每次请求。"""
 
 
 @contextmanager
-def serve_gateway() -> Iterator[Gateway]:
+def serve_gateway(*, local_ark: LocalArk | None = None) -> Iterator[Gateway]:
     """启动本机网关，退出时关闭。
 
     Yields:
@@ -70,10 +82,11 @@ def serve_gateway() -> Iterator[Gateway]:
     Raises:
         mini_bridge.MiniBridgeError: Mac mini 上没有配齐两家模型。
     """
-    if not all(mini_bridge.probe().values()):
+    if local_ark is None and not all(mini_bridge.probe().values()):
         raise mini_bridge.MiniBridgeError("Mini 未配置两家模型。")
     server = _GatewayServer(("127.0.0.1", 0), _Handler)
     server.token = secrets.token_hex(32)
+    server.local_ark = local_ark
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

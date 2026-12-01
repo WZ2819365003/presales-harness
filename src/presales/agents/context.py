@@ -31,6 +31,7 @@ class RunContext:
     config: AppConfig
     engine: Path
     lessons_text: str = ""
+    image_generator: Callable[[str], tuple[bytes, dict[str, Any]]] | None = None
 
     @property
     def logs(self) -> Path:

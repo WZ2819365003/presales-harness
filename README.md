@@ -54,7 +54,7 @@ uv run presales replay tests/cassettes/biopharma-20k.jsonl config/scenarios/biop
 
 打开 [工作台](http://127.0.0.1:8765)。Mac mini 连接使用已有的 `mac-mini-dev` SSH 别名。模型请求经本机回环接口和 SSH 到 Mini，由 Mini 读取私有配置并调用供应商。API Key 留在 Mini。
 
-可用本机环境变量 `ARK_API_KEY`、`DEEPSEEK_API_KEY` 直连。网络能访问两家 API 时，执行 `./start.sh`。也可指定 `--port 8766`。
+执行 `./start.sh` 可用本机豆包配置。在本机私有 `.env` 填写 `ARK_API_KEY` 和 `PRESALES_DOUBAO_BASE_URL`，Agent Plan 使用 `https://ark.cn-beijing.volces.com/api/plan/v3`。本机模式的文本、生图和 `presales score --model doubao` 共用此配置。也可指定 `--port 8766`。
 
 ## 运行方式
 

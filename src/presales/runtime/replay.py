@@ -89,13 +89,16 @@ class ReplaySessions(ChapterSessions):
         self.approximate: list[str] = []
         self.used: list[str] = []
         self._by_sha = {r["request_sha"]: r for r in rows if r.get("request_sha")}
-        self._by_label = {r["label"]: r for r in rows}
+        self._by_label = {(r["agent"], r["label"]): r for r in rows}
         self._counter = 0
 
     def _transport(self, agent: str, session: str, message: str, label: str) -> Transport:
-        row = self._by_sha.get(messages.request_sha(agent, message)) or self._by_label.get(label)
+        row = self._by_sha.get(messages.request_sha(agent, message))
+        same_label = self._by_label.get((agent, label))
+        if row is None and same_label is not None and not same_label.get("request_sha"):
+            row = same_label
         if row is None and self.nearest:
-            row = self._nearest(agent, label)
+            row = same_label or self._nearest(agent, label)
             if row is not None:
                 self.approximate.append(f"{label}←{row['label']}")
         if row is None:

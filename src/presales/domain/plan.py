@@ -62,6 +62,7 @@ class UnitBudget:
     target: int
     sizes: Mapping[str, int]
     rules: LengthConfig
+    min_inline_figures: int = 0
 
 
 def plan_prompt(brief: str, sections: Mapping[str, Sequence[Any]], budget: UnitBudget) -> str:
@@ -76,7 +77,12 @@ def plan_prompt(brief: str, sections: Mapping[str, Sequence[Any]], budget: UnitB
     rows = "\n".join(f"- {key}《{u[0]}》：{u[3]}" for key, u in sections.items())
     narrative = ", ".join(f"{k}≈{v}字/单元" for k, v in sizes.items())
     narrative_budget = target - rules.fixed_chars
-    avg = max(1, round(narrative_budget / len(sizes) / (sum(sizes.values()) / len(sizes))))
+    avg = max(1, round(narrative_budget / sum(sizes.values())))
+    figure_note = (
+        f"叙述小节合计至少规划 {budget.min_inline_figures} 个单元，给必需的插图留出位置。\n"
+        if budget.min_inline_figures
+        else ""
+    )
     return f"""客户交底：
 {brief}
 
@@ -92,7 +98,7 @@ def plan_prompt(brief: str, sections: Mapping[str, Sequence[Any]], budget: UnitB
 为每个叙述小节给出 1 至 {rules.max_units} 个单元，使各节单元体量之和接近叙述预算（平均每节约 {avg} 个单元，可按轻重增减）；
 内容重、决策关键的小节多分单元。只有 1 个单元的小节不加三级标题，单元列表只写 1 项。
 测算小节不列单元。
-要求：要点 8 至 16 个；每个要点只有一个主述小节；每个小节至少主述一个要点；
+{figure_note}要求：要点 8 至 16 个；每个要点只有一个主述小节；每个小节至少主述一个要点；
 须展开写到对象、判据、责任方、产物或异常处置这一层，不写空泛原则；
 内容里出现的数字必须在交底原文中出现过。字符串内不用英文双引号。"""  # noqa: E501
 
@@ -160,6 +166,11 @@ def _check_units(plan: Plan, budget: UnitBudget) -> list[str]:
             errors.append(f"{key} 单元标题重复。")
         alloc[key] = len(rows)
     if len(alloc) == len(budget.sizes):
+        if sum(alloc.values()) < budget.min_inline_figures:
+            errors.append(
+                f"需要插图：叙述小节合计只有 {sum(alloc.values())} 个单元，"
+                f"至少需 {budget.min_inline_figures} 个单元才能安排必需的插图。"
+            )
         errors.extend(
             length_rules.check_allocation(budget.target, alloc, budget.sizes, budget.rules)
         )

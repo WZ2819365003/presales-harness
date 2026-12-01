@@ -93,9 +93,11 @@ def score(args: argparse.Namespace, settings: Settings, config: AppConfig) -> in
     from presales.agents.scorer import ScoreRuntime
     from presales.agents.scorer import score as run_score
     from presales.llm.gateway import serve_gateway
+    from presales.llm.local_ark import load_local_ark
     from presales.runtime.opencode import ModelRoute
 
-    with serve_gateway() as gateway:
+    local_ark = load_local_ark() if args.model == "doubao" else None
+    with serve_gateway(local_ark=local_ark) as gateway:
         route = ModelRoute(gateway.url, gateway.token)
         runtime = ScoreRuntime(settings.opencode_binary, route, args.model or "deepseek")
         store = LessonsStore(settings.lessons_path, config.lessons)

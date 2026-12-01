@@ -46,7 +46,7 @@ def figure_floor(target: int, ruler: Ruler, figures: FigureConfig) -> int:
 def figure_plan(extra: int, alloc: Mapping[str, int], fixed_slots: set[str]) -> dict[str, int]:
     """把需要额外插入的图分给各叙述小节。
 
-    没有固定图位、单元多的小节优先；每两个单元至多一张。
+    没有固定图位、单元多的小节优先。优先每两个单元一张，必要时放宽到每单元一张。
 
     Args:
         extra: 除固定图外还需插入的张数。
@@ -56,12 +56,14 @@ def figure_plan(extra: int, alloc: Mapping[str, int], fixed_slots: set[str]) -> 
     Returns:
         各小节需自行插入的图数。
     """
+    if extra > sum(alloc.values()):
+        raise ValueError(f"当前单元只容纳 {sum(alloc.values())} 张插图，至少需要 {extra} 张。")
     need = dict.fromkeys(alloc, 0)
     cap = {k: max(1, n // 2) for k, n in alloc.items()}
+    if extra > sum(cap.values()):
+        cap = dict(alloc)
     while extra > 0:
         open_keys = [k for k in alloc if need[k] < cap[k]]
-        if not open_keys:
-            break
         key = max(
             open_keys, key=lambda k: (alloc[k] - need[k] * 2 - (k in fixed_slots) * 2, -int(k))
         )
