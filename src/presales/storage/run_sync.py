@@ -1,0 +1,309 @@
+"""把运行目录同步进账本数据库：第一次是导入，之后是刷新。
+
+运行目录（.runtime/projects/<编号>/）里的文件仍是流水线的工作现场；数据库是查询和对比用的账本。
+读取的文件：status.json（运行信息、事件）、诊断/诊断.json（小节、篇幅）、
+workspace/logs/context-ledger.jsonl（模型调用）、workspace/logs/cassette.jsonl（请求哈希）、
+评分/评分.json（评分）、交付/*.docx（Word，同时放进对象存储）。缺哪个就跳过哪部分。
+
+编号规则：
+- 目录名是新编号（RUN-日期-ULID）就直接用；
+- 目录名是 V0.0.1 的 24 位旧编号，就由旧编号确定性地算出新编号，并记进 legacy_id。
+
+刷新规则：运行字段整体覆盖；事件、小节、模型调用、产物按文件重建；
+评分只追加（同一份评分文件不会重复记，重评分会多一行）。阶段记录（run_stages）由编排器写，同步不碰。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from presales.domain.run_id import is_legacy_id, is_run_dir_name, is_run_id, new_run_id
+from presales.settings import Settings
+from presales.storage.ledger_db import (
+    Artifact,
+    Event,
+    ModelCall,
+    Run,
+    Score,
+    SectionDraft,
+    make_engine,
+    make_sessions,
+)
+from presales.storage.object_store import ObjectStore, open_store
+
+_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_REBUILT = (Event, ModelCall, SectionDraft, Artifact)
+
+
+class NotARunDirError(ValueError):
+    """目录不是一个运行目录。"""
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    """一次同步的结果。created=False 表示刷新了已有记录。"""
+
+    run_id: str
+    dir_name: str
+    created: bool
+    counts: dict[str, int]
+
+
+def legacy_run_id(legacy_id: str, created: datetime) -> str:
+    """由旧编号和创建时间算出确定的新编号。
+
+    Args:
+        legacy_id: 24 位十六进制旧编号。
+        created: 运行创建时间（带时区）。
+
+    Returns:
+        RUN-日期-ULID 编号，随机部分取自旧编号的哈希，所以同一个旧运行永远得到同一个编号。
+    """
+    randomness = hashlib.sha256(legacy_id.encode()).digest()[:10]
+    return new_run_id(created, randomness)
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _time(text: str | None, fallback: datetime) -> datetime:
+    return datetime.fromisoformat(text) if text else fallback
+
+
+def _int(text: str | None) -> int | None:
+    digits = (text or "").replace(",", "")
+    return int(digits) if digits.isdigit() else None
+
+
+def _scale(diagnosis: dict[str, Any] | None) -> tuple[int | None, int | None]:
+    """从诊断的篇幅量尺取（正文汉字，表数）。"""
+    metrics = ((diagnosis or {}).get("scale") or {}).get("metrics") or {}
+    chars = _int((metrics.get("正文汉字") or {}).get("实测"))
+    parts = ((metrics.get("段:图:表") or {}).get("实测") or "").split(":")
+    return chars, (_int(parts[2]) if len(parts) == 3 else None)  # noqa: PLR2004
+
+
+def _fill_run(run: Run, status: dict[str, Any], diagnosis: Any) -> None:
+    chars, tables = _scale(diagnosis)
+    finished = (diagnosis or {}).get("finished")
+    run.scenario = status.get("name") or "未命名"
+    run.customer = status.get("customer")
+    run.status = status.get("status") or "unknown"
+    run.writer_model = status.get("writer")
+    run.reviewer_model = status.get("reviewer")
+    run.length_target = status.get("length") or (diagnosis or {}).get("length_target")
+    run.figure_mode = status.get("figure_mode")
+    run.body_chars = chars
+    run.figure_count = status.get("figure_count")
+    run.table_count = tables
+    run.experiment = status.get("experiment") or run.experiment
+    run.parent_run_id = status.get("parent_run") or run.parent_run_id
+    run.git_commit = status.get("git_commit") or run.git_commit
+    run.config_hash = status.get("config_hash") or run.config_hash
+    run.brief_sha256 = hashlib.sha256(status.get("brief", "").encode()).hexdigest()
+    run.created_at = datetime.fromisoformat(status["created"])
+    run.finished_at = datetime.fromisoformat(finished) if finished else run.finished_at
+
+
+def _calls(run_id: str, logs: Path, created: datetime) -> list[ModelCall]:
+    shas: dict[str, str] = {}
+    for row in _read_jsonl(logs / "cassette.jsonl"):
+        if row.get("request_sha"):
+            shas.setdefault(row["label"], row["request_sha"])
+    calls = []
+    for row in _read_jsonl(logs / "context-ledger.jsonl"):
+        tokens = row.get("tokens") or {}
+        calls.append(
+            ModelCall(
+                run_id=run_id,
+                at=_time(row.get("time"), created),
+                label=row["call"],
+                role=row.get("role") or "unknown",
+                chapter=row.get("chapter"),
+                session=row.get("session"),
+                continued=bool(row.get("continued")),
+                slots=row.get("slots") or {},
+                message_chars=row.get("message_chars") or 0,
+                input_tokens=tokens.get("input") or 0,
+                output_tokens=tokens.get("output") or 0,
+                cache_read_tokens=tokens.get("cache_read") or 0,
+                seconds=row.get("seconds"),
+                exit_code=row.get("exit"),
+                replayed=bool(row.get("replayed")),
+                request_sha=shas.get(row["call"]),
+            )
+        )
+    return calls
+
+
+def _sections(run_id: str, diagnosis: Any) -> list[SectionDraft]:
+    return [
+        SectionDraft(
+            run_id=run_id,
+            section=row["section"],
+            attempt=row.get("attempts") or 1,
+            units=row.get("units"),
+            target_chars=row.get("target"),
+            actual_chars=row.get("han"),
+            passed=bool(row.get("passed")),
+            rejections=row.get("rejections") or {},
+        )
+        for row in (diagnosis or {}).get("sections") or []
+    ]
+
+
+def _new_score(session: Session, run_id: str, path: Path) -> Score | None:
+    """评分文件对应的评分行；同一份评分（同时间、同总分）已记过就返回 None。"""
+    data = _read_json(path)
+    if not data or "total" not in data:
+        return None
+    at = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    total = int(data["total"])
+    for old in session.scalars(select(Score).where(Score.run_id == run_id)):
+        same_time = old.at.replace(tzinfo=old.at.tzinfo or UTC) == at
+        if same_time and old.total == total:
+            return None
+    detail = data.get("scores") or {}
+    return Score(
+        run_id=run_id,
+        at=at,
+        model=data.get("model"),
+        total=total,
+        points={k: v.get("points") for k, v in detail.items()},
+        detail=detail,
+        issues=data.get("issues") or [],
+        verdict=data.get("state"),
+        word_sha256=data.get("word_sha256"),
+    )
+
+
+def _word(run_id: str, run_dir: Path, filename: str | None, store: ObjectStore) -> Artifact | None:
+    if not filename:
+        return None
+    for candidate in (run_dir / "交付" / filename, run_dir / "workspace/project/输出" / filename):
+        if candidate.is_file():
+            data = candidate.read_bytes()
+            key = f"runs/{run_id}/交付/{filename}"
+            store.put(key, data, _DOCX)
+            return Artifact(
+                run_id=run_id,
+                kind="word",
+                key=key,
+                sha256=hashlib.sha256(data).hexdigest(),
+                size=len(data),
+            )
+    return None
+
+
+def _resolve_id(session: Session, name: str, status: dict[str, Any]) -> tuple[str, Run | None]:
+    if is_run_id(name):
+        return name, session.get(Run, name)
+    existing = session.scalar(select(Run).where(Run.legacy_id == name))
+    if existing:
+        return existing.id, existing
+    return legacy_run_id(name, datetime.fromisoformat(status["created"])), None
+
+
+def sync_run(session: Session, run_dir: Path, store: ObjectStore) -> SyncResult:
+    """把一个运行目录同步进账本。调用方负责提交事务。
+
+    Args:
+        session: 数据库会话。
+        run_dir: 运行目录，目录名是新编号或 24 位旧编号。
+        store: 对象存储，Word 会放进去。
+
+    Returns:
+        同步结果。
+
+    Raises:
+        NotARunDirError: 目录名不对或缺 status.json。
+    """
+    name = run_dir.name
+    status = _read_json(run_dir / "status.json")
+    if not is_run_dir_name(name) or not status or "created" not in status:
+        raise NotARunDirError(f"不是运行目录：{run_dir}")
+    run_id, run = _resolve_id(session, name, status)
+    created = run is None
+    if run is None:
+        run = Run(id=run_id, legacy_id=name if is_legacy_id(name) else None)
+        session.add(run)
+    diagnosis = _read_json(run_dir / "诊断/诊断.json")
+    _fill_run(run, status, diagnosis)
+    session.flush()
+    for table in _REBUILT:
+        session.execute(delete(table).where(table.run_id == run_id))
+    started = run.created_at
+    events = [
+        Event(
+            run_id=run_id,
+            at=_time(e.get("time"), started),
+            tag=e.get("label") or "",
+            message=e.get("message") or "",
+        )
+        for e in status.get("events") or []
+    ]
+    calls = _calls(run_id, run_dir / "workspace/logs", started)
+    sections = _sections(run_id, diagnosis)
+    score = _new_score(session, run_id, run_dir / "评分/评分.json")
+    word = _word(run_id, run_dir, status.get("filename"), store)
+    extras = [x for x in (score, word) if x is not None]
+    session.add_all([*events, *calls, *sections, *extras])
+    counts = {
+        "events": len(events),
+        "model_calls": len(calls),
+        "sections": len(sections),
+        "new_scores": int(score is not None),
+        "artifacts": int(word is not None),
+    }
+    return SyncResult(run_id, name, created, counts)
+
+
+def sync_all(session: Session, projects_dir: Path, store: ObjectStore) -> list[SyncResult]:
+    """同步 projects_dir 下全部运行目录（跳过不像运行的目录）。调用方负责提交事务。"""
+    results = []
+    for run_dir in sorted(projects_dir.iterdir()):
+        if run_dir.is_dir() and is_run_dir_name(run_dir.name):
+            try:
+                results.append(sync_run(session, run_dir, store))
+            except NotARunDirError:
+                continue
+    return results
+
+
+def sync_to_ledger(settings: Settings, run_dir: Path) -> str:
+    """打开数据库同步一个运行并提交。数据库没起来时不抛错，只返回提示。
+
+    流水线、评分、诊断结束后调用：账本是附加记录，不能因为它让一轮运行失败。
+
+    Args:
+        settings: 运行配置（连接串、对象存储）。
+        run_dir: 运行目录。
+
+    Returns:
+        一句给人看的结果说明。
+    """
+    engine = make_engine(settings.database_url)
+    try:
+        with make_sessions(engine).begin() as session:
+            result = sync_run(session, run_dir, open_store(settings))
+    except (SQLAlchemyError, NotARunDirError, OSError) as error:
+        return f"账本未同步（{type(error).__name__}）：可稍后执行 presales db import {run_dir.name}"
+    finally:
+        engine.dispose()
+    return f"账本已同步：{result.run_id}"

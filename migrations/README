@@ -1,0 +1,2 @@
+数据库迁移脚本（Alembic）。改表时：改 src/presales/storage/ledger_db.py →
+`uv run alembic revision --autogenerate -m "说明"` → 检查生成的脚本 → `uv run presales db upgrade`。

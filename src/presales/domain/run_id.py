@@ -91,3 +91,30 @@ def run_date(run_id: str) -> str:
     if match is None:
         raise InvalidRunIdError(f"不是合法的执行编号：{run_id}")
     return match.group(1)
+
+
+_LEGACY = re.compile(r"^[a-f0-9]{24}$")
+
+
+def is_legacy_id(text: str) -> bool:
+    """判断是不是 V0.0.1 的 24 位十六进制旧编号。
+
+    Args:
+        text: 待检查的字符串。
+
+    Returns:
+        是旧编号返回 True。
+    """
+    return _LEGACY.match(text) is not None
+
+
+def is_run_dir_name(text: str) -> bool:
+    """运行目录名可以是新编号，也可以是旧编号（旧运行不改目录名）。
+
+    Args:
+        text: 目录名。
+
+    Returns:
+        合法返回 True。
+    """
+    return is_run_id(text) or is_legacy_id(text)

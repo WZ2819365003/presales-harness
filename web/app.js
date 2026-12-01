@@ -343,7 +343,7 @@ document.querySelector('#new').onclick = showCreate;
     document.querySelector('#providers').append(p);
   }
   const id = location.hash.slice(1);
-  if (/^[a-f0-9]{24}$/.test(id)) await selectProject(id);
+  if (/^([a-f0-9]{24}|RUN-\d{8}-[0-9A-Z]{26})$/.test(id)) await selectProject(id);
   else showCreate();
   setInterval(update,2200);
 })().catch(error => content.replaceChildren(el('p',error.message,'formerror')));

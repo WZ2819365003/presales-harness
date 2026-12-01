@@ -1,0 +1,231 @@
+"""HTTP API（FastAPI）：提交运行、查看、续跑、下载 Word、用 SSE 实时推进度。
+
+API 只登记和排队，真正干活的是 Worker；所以重启 API 不影响正在跑的运行。
+启动：uv run presales serve（默认只监听 127.0.0.1）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from presales.domain.run_id import is_run_dir_name, new_run_id
+from presales.pipeline import materials
+from presales.pipeline.stages import (
+    END_LABEL,
+    TERMINAL,
+    NewRun,
+    ReplaySource,
+    RunFiles,
+    StageDeps,
+    create_run,
+    requeue_failed,
+)
+from presales.provenance import stamp
+from presales.service.bus import EventBus
+from presales.settings import PROJECT_ROOT
+from presales.storage import stage_store
+from presales.storage.ledger_db import Run
+
+_KEEPALIVE_TICKS = 15
+_LIST_LIMIT = 50
+_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+@dataclass(frozen=True)
+class Services:
+    """API 依赖：编排依赖、事件总线、排队函数。"""
+
+    deps: StageDeps
+    bus: EventBus
+    enqueue: Callable[[str], None]
+
+
+class ReplayIn(BaseModel):
+    """录制回放：source 是录制文件（相对项目根目录）或一个历史运行编号。"""
+
+    source: str = Field(min_length=1, max_length=300)
+    nearest: bool = True
+
+
+class RunIn(BaseModel):
+    """提交一轮运行。不带 replay 就是真实运行（会调用模型 API、花钱）。"""
+
+    scenario: dict[str, Any]
+    length: int | None = None
+    writer: Literal["doubao", "deepseek"] | None = None
+    images: Literal["cache-first", "cache-only", "generate", "placeholder"] | None = None
+    experiment: str | None = Field(default=None, max_length=80)
+    parent_run: str | None = None
+    replay: ReplayIn | None = None
+
+
+def _replay_source(services: Services, replay: ReplayIn) -> ReplaySource:
+    if is_run_dir_name(replay.source):
+        path = services.deps.settings.projects_dir / replay.source
+    else:
+        path = (PROJECT_ROOT / replay.source).resolve()
+        if not path.is_relative_to(PROJECT_ROOT):
+            raise HTTPException(400, "录制文件须在项目目录内。")
+    if not path.exists():
+        raise HTTPException(404, f"录制来源不存在：{replay.source}")
+    return ReplaySource(path, replay.nearest)
+
+
+def _run_dir(services: Services, run_id: str) -> Path:
+    path = services.deps.settings.projects_dir / run_id
+    if not is_run_dir_name(run_id) or not (path / "status.json").is_file():
+        raise HTTPException(404, "运行不存在。")
+    return path
+
+
+def _sse(entry: dict[str, Any]) -> str:
+    data = json.dumps(entry, ensure_ascii=False)
+    return f"id: {entry.get('seq', '')}\nevent: progress\ndata: {data}\n\n"
+
+
+def _stream(services: Services, run_id: str, files: RunFiles, after: int) -> Iterator[str]:
+    """先补发 after 之后的历史事件，再接实时事件；运行结束就收尾。"""
+    with services.bus.subscribe(run_id) as next_event:
+        job = files.load()
+        last = after
+        for entry in job["events"][after + 1 :]:
+            last = entry.get("seq", last + 1)
+            yield _sse(entry)
+        if job["status"] in TERMINAL:
+            return
+        idle = 0
+        while True:
+            entry = next_event()
+            if entry is None:
+                idle += 1
+                if idle >= _KEEPALIVE_TICKS:
+                    idle = 0
+                    yield ": ping\n\n"
+                continue
+            idle = 0
+            if entry.get("seq", last + 1) <= last:
+                continue
+            last = entry.get("seq", last + 1)
+            yield _sse(entry)
+            if entry.get("label") == END_LABEL:
+                return
+
+
+def create_app(services: Services) -> FastAPI:
+    """组装 API。测试时传入内存版事件总线和中间人。"""
+    app = FastAPI(title="售前方案平台 API", version="0.1.0")
+    deps = services.deps
+
+    @app.post("/api/runs", status_code=202)
+    def submit(body: RunIn) -> dict[str, Any]:
+        scenario = dict(body.scenario)
+        for key, value in (("length", body.length), ("writer", body.writer)):
+            if value is not None:
+                scenario[key] = value
+        if body.images is not None:
+            scenario["figure_mode"] = body.images
+        replay = _replay_source(services, body.replay) if body.replay else None
+        new = NewRun(
+            scenario,
+            new_run_id(datetime.now().astimezone(), os.urandom(10)),
+            replay,
+            body.experiment,
+            body.parent_run,
+        )
+        try:
+            job = create_run(deps, new, stamp(deps.config))
+        except materials.InvalidPayloadError as error:
+            raise HTTPException(400, str(error)) from error
+        services.enqueue(job["id"])
+        return {"id": job["id"], "status": job["status"]}
+
+    @app.get("/api/runs")
+    def list_runs() -> list[dict[str, Any]]:
+        with deps.db() as session:
+            rows = session.scalars(select(Run).order_by(Run.created_at.desc()).limit(_LIST_LIMIT))
+            return [
+                {
+                    "id": r.id,
+                    "legacy_id": r.legacy_id,
+                    "scenario": r.scenario,
+                    "status": r.status,
+                    "created": r.created_at.isoformat(),
+                    "experiment": r.experiment,
+                }
+                for r in rows
+            ]
+
+    @app.get("/api/runs/{run_id}")
+    def detail(run_id: str) -> dict[str, Any]:
+        job = RunFiles(_run_dir(services, run_id)).load()
+        with deps.db() as session:
+            states = stage_store.stage_states(session, run_id)
+            job["stages"] = [
+                {
+                    "stage": s.stage,
+                    "status": s.status,
+                    "attempts": s.attempts,
+                    "checkpoint": s.checkpoint,
+                }
+                for s in states.values()
+            ]
+        return job
+
+    @app.post("/api/runs/{run_id}/retry", status_code=202)
+    def retry(run_id: str) -> dict[str, Any]:
+        try:
+            job = requeue_failed(deps, run_id, _run_dir(services, run_id))
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        services.enqueue(run_id)
+        return {"id": run_id, "status": job["status"]}
+
+    @app.get("/api/runs/{run_id}/events")
+    def events(
+        run_id: str, after: int = -1, last_event_id: str | None = Header(default=None)
+    ) -> StreamingResponse:
+        if last_event_id and last_event_id.isdigit():
+            after = max(after, int(last_event_id))
+        files = RunFiles(_run_dir(services, run_id))
+        return StreamingResponse(
+            _stream(services, run_id, files, after),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/runs/{run_id}/download")
+    def download(run_id: str) -> FileResponse:
+        run_dir = _run_dir(services, run_id)
+        filename = RunFiles(run_dir).load().get("filename")
+        word = run_dir / "交付" / str(filename)
+        if not filename or not word.is_file():
+            raise HTTPException(404, "这轮还没有交付 Word。")
+        return FileResponse(word, media_type=_DOCX, filename=word.name)
+
+    return app
+
+
+def create_default_app() -> FastAPI:
+    """按本机配置组装（Redis 事件总线 + Redis 中间人）。给 uvicorn --factory 用。"""
+    from presales.service.bus import RedisBus  # noqa: PLC0415
+    from presales.service.worker import (  # noqa: PLC0415
+        default_deps,
+        enqueuer,
+        redis_broker,
+        settings_and_client,
+    )
+
+    settings, client = settings_and_client()
+    deps = default_deps(settings, client)
+    return create_app(Services(deps, RedisBus(client), enqueuer(redis_broker(settings))))

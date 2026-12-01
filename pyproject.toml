@@ -27,6 +27,7 @@ dependencies = [
   "python-docx>=1.1",
   "python-pptx>=1.0",
   "openpyxl>=3.1",
+  "python-dotenv>=1.0",
 ]
 
 [project.scripts]
@@ -41,6 +42,7 @@ dev = [
   "pre-commit-hooks>=5.0",
   "import-linter>=2.1",
   "detect-secrets>=1.5",
+  "httpx>=0.29.0",
 ]
 
 [build-system]
@@ -122,7 +124,7 @@ include_external_packages = true
 name = "分层：上层可以依赖下层，下层不能依赖上层；同一行的模块互不依赖"
 type = "layers"
 layers = [
-  "presales.cli",
+  "presales.cli | presales.service",
   "presales.pipeline",
   "presales.agents | presales.publish",
   "presales.gates | presales.figures | presales.finance | presales.scenario | presales.report",
