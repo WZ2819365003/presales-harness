@@ -1,0 +1,9 @@
+import { expect, it } from "vitest";
+import { parse } from "./router";
+
+it("解析页面路由", () => {
+  expect(parse("")).toEqual({ page: "new" });
+  expect(parse("#/intakes/IN-20261201-X")).toEqual({ page: "intake", id: "IN-20261201-X" });
+  expect(parse("#/runs")).toEqual({ page: "runs" });
+  expect(parse("#/runs/RUN-1")).toEqual({ page: "run", id: "RUN-1" });
+});

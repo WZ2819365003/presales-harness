@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "presales-api",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "presales", "serve"],
+      "port": 8770
+    }
+  ]
+}

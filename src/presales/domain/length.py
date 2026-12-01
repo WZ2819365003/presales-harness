@@ -170,3 +170,26 @@ def check_allocation(
         f"各叙述节单元合计约 {total} 字，叙述预算 {budget} 字。按单元数调整：{change}。"
         "新增单元给出新的标题和覆盖范围，其余保持不变。"
     ]
+
+
+def scale_view(ruler: Ruler, length: LengthConfig, figures: FigureConfig) -> dict[str, Any]:
+    """篇幅滑杆要显示的全部数据：范围、五档（含参照方案）、超出上限的方案、出处。"""
+    beyond = [
+        f"{p['方案']} {p['正文汉字']:,} 字"
+        for p in ruler["方案"]
+        if p["正文汉字"] > length.max_target
+    ]
+    reference = ruler["单元体量参照"]
+    return {
+        "min": length.min_target,
+        "max": length.max_target,
+        "default": length.default_target,
+        "fixed": length.fixed_chars,
+        "unit": reference["叶子字数中位的中位"],
+        "unit_samples": reference["样本"],
+        "tiers": tiers(ruler, length, figures),
+        "beyond": beyond,
+        "source": ruler["来源"],
+        "figure_density": round(figure_density(ruler), 2),
+        "fixed_figures": figures.fixed,
+    }

@@ -11,3 +11,8 @@ __pycache__/
 
 # 本机其它工具（如微信 MCP）写的日志
 /logs/
+
+# 前端（P7）：依赖和构建产物不入库，npm ci && npm run build 重新生成
+/frontend/node_modules/
+/frontend/dist/
+/frontend/*.tsbuildinfo

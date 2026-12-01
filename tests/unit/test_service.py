@@ -215,3 +215,34 @@ def test_bad_uploads_are_rejected(tmp_path, monkeypatch):
     finally:
         worker.stop()
         broker.close()
+
+
+def test_length_scale_intake_list_web_and_cache_headers(tmp_path, monkeypatch):
+    client, broker, worker, deps = _intake_service(tmp_path, monkeypatch)
+    try:
+        scale = client.get("/api/length-scale")
+        assert scale.status_code == 200
+        assert [t["档"] for t in scale.json()["tiers"]] == ["简版", "规划", "标准", "决策", "满额"]
+        assert scale.headers["cache-control"] == "no-store", "接口不让浏览器缓存"
+        assert client.get("/api/intakes").json() == []
+        client.post("/api/intakes", data={"text": "稳定年可迁移电量为 48 万 kWh。"})
+        assert len(client.get("/api/intakes").json()) == 1
+    finally:
+        worker.stop()
+        broker.close()
+
+
+def test_built_web_is_served_with_fresh_index(tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>工作台</title>")
+    (dist / "assets/app-abc123.js").write_text("console.log(1)")
+    deps = make_deps(tmp_path)
+    deps.settings.web_dist = dist
+    client = TestClient(create_app(Services(deps, MemoryBus(), lambda r: None)))
+
+    page = client.get("/")
+    assert page.status_code == 200 and "工作台" in page.text
+    assert page.headers["cache-control"] == "no-cache", "入口页每次都向服务器确认"
+    asset = client.get("/assets/app-abc123.js")
+    assert asset.status_code == 200 and "no-" not in asset.headers.get("cache-control", "")

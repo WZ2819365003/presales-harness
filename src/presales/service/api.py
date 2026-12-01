@@ -8,18 +8,20 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from presales import observability
+from presales.domain.length import scale_view
 from presales.domain.run_id import is_run_dir_name, new_run_id
 from presales.intake import extract
 from presales.intake.models import Draft
@@ -41,6 +43,7 @@ from presales.runtime.sessions import Ledger
 from presales.service.bus import EventBus
 from presales.settings import PROJECT_ROOT
 from presales.storage import stage_store
+from presales.storage.files import read_json
 from presales.storage.ledger_db import Run
 
 _KEEPALIVE_TICKS = 15
@@ -108,6 +111,7 @@ class ConfirmIn(BaseModel):
     images: Literal["cache-first", "cache-only", "generate", "placeholder"] | None = None
     experiment: str | None = Field(default=None, max_length=80)
     budget_yuan: float | None = Field(default=None, gt=0, le=1000)
+    replay: ReplayIn | None = None
 
 
 class RetryIn(BaseModel):
@@ -186,6 +190,19 @@ def create_app(services: Services) -> FastAPI:
     """组装 API。测试时传入内存版事件总线和中间人。"""
     app = FastAPI(title="售前方案平台 API", version="0.1.0")
     deps = services.deps
+
+    @app.middleware("http")
+    async def no_stale_pages(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """接口和网页入口不让浏览器缓存；带哈希的静态资源照常缓存。"""
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        elif path in ("/", "/index.html"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.post("/api/runs", status_code=202)
     def submit(body: RunIn) -> dict[str, Any]:
@@ -294,6 +311,10 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(400, str(error)) from error
         return _intake_view(state)
 
+    @app.get("/api/intakes")
+    def list_intakes() -> list[dict[str, Any]]:
+        return intake_flow.recent(deps.settings)
+
     @app.get("/api/intakes/{intake_id}")
     def get_intake(intake_id: str) -> dict[str, Any]:
         return _intake_view(_intake(deps, intake_id))
@@ -340,12 +361,18 @@ def create_app(services: Services) -> FastAPI:
             RunIn(
                 scenario=scenario, length=body.length, writer=body.writer, images=body.images,
                 experiment=body.experiment, budget_yuan=body.budget_yuan,
+                replay=body.replay,
             )
         )  # fmt: skip
         intake_flow.attach_to_run(
             deps.settings, intake_id, deps.settings.projects_dir / run["id"], run["id"]
         )
         return {**run, "intake": intake_id}
+
+    @app.get("/api/length-scale")
+    def length_scale() -> dict[str, Any]:
+        config = deps.config
+        return scale_view(read_json(deps.settings.length_ruler), config.length, config.figures)
 
     @app.get("/api/runs/{run_id}/download")
     def download(run_id: str) -> FileResponse:
@@ -356,6 +383,9 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "这轮还没有交付 Word。")
         return FileResponse(word, media_type=_DOCX, filename=word.name)
 
+    if (deps.settings.web_dist / "index.html").is_file():
+        # 网页（P7，React）：先 cd frontend && npm run build；路由用 #/…，不需要服务端回退
+        app.mount("/", StaticFiles(directory=deps.settings.web_dist, html=True), name="web")
     return app
 
 

@@ -241,3 +241,27 @@ def attach_to_run(settings: Settings, intake_id: str, run_dir: Path, run_id: str
     state.update(status=CONFIRMED, run_id=run_id)
     _save(settings, state)
     write_json(target / "intake.json", state)
+
+
+def recent(settings: Settings, limit: int = 30) -> list[dict[str, Any]]:
+    """最近的整理单（新的在前），只给列表需要的字段。"""
+    if not settings.intakes_dir.is_dir():
+        return []
+    rows = []
+    for folder in sorted(settings.intakes_dir.iterdir(), reverse=True):
+        if is_intake_id(folder.name) and (folder / "intake.json").is_file():
+            state = read_json(folder / "intake.json")
+            name = (state.get("draft") or {}).get("name") or ""
+            rows.append(
+                {
+                    "id": state["id"],
+                    "created": state["created"],
+                    "status": state["status"],
+                    "name": name,
+                    "files": [f["name"] for f in state.get("files", [])],
+                    "run_id": state.get("run_id"),
+                }
+            )
+        if len(rows) >= limit:
+            break
+    return rows
