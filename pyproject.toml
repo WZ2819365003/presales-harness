@@ -1,0 +1,126 @@
+[project]
+name = "presales"
+version = "0.0.1"
+description = "面向写材料的 OpenCode 售前方案生成平台"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  # 现有流水线与 Harness 闸门脚本
+  "matplotlib>=3.9",
+  "pillow>=11",
+  # 配置与数据模型
+  "pydantic>=2.9",
+  "pydantic-settings>=2.6",
+  "pyyaml>=6",
+  # 中间件客户端
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "alembic>=1.14",
+  "redis>=5.2",
+  "dramatiq[redis]>=1.17",
+  "boto3>=1.35",
+  # 服务与日志
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+  "structlog>=24.4",
+  # 附件解析（P6）
+  "python-docx>=1.1",
+  "python-pptx>=1.0",
+  "openpyxl>=3.1",
+]
+
+[project.scripts]
+presales = "presales.cli:main"
+
+[dependency-groups]
+dev = [
+  "ruff>=0.8",
+  "pyright>=1.1.390",
+  "pytest>=8.3",
+  "pre-commit>=4.0",
+  "pre-commit-hooks>=5.0",
+  "import-linter>=2.1",
+  "detect-secrets>=1.5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/presales"]
+
+# ---------- Ruff：格式化与代码检查（开发规范第 6、13 条） ----------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+force-exclude = true
+# 旧代码迁移到 src/ 之前不纳入检查；迁移时按规范整改
+extend-exclude = [
+  "app.py", "pipeline.py", "runtime.py", "mini_gateway.py",
+  "benchmark", "materials", "vendor", ".runtime", "artifacts",
+]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F",   # 基础错误与风格
+  "I",             # 导入排序
+  "N",             # 命名规范（13.1）
+  "UP",            # 使用新版 Python 写法
+  "B",             # 常见 bug，含可变默认参数（13.2 第 6 条）
+  "SIM",           # 可简化的写法
+  "RET",           # 返回语句
+  "BLE",           # 禁止随手 except Exception（13.4）
+  "S",             # 安全检查（如 assert、硬编码密码）
+  "D",             # 文档字符串（13.5）
+  "PLR0913",       # 参数不超过 5 个（13.2 第 4 条）
+  "FBT",           # 不用布尔开关参数（13.2 第 5 条）
+  "ERA",           # 不留注释掉的旧代码
+]
+# D400/D415 只认英文句号，中文文档字符串以“。”结尾，故关闭
+ignore = ["D105", "D107", "D203", "D213", "D400", "D415"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pylint]
+max-args = 5
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "D", "PLR0913", "FBT"]
+"src/presales/cli.py" = ["S603"]
+
+# ---------- Pyright：类型检查（开发规范第 7 条，先用宽松档） ----------
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+venvPath = "."
+venv = ".venv"
+
+# ---------- pytest ----------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["integration: 需要 docker compose 中间件运行"]
+
+# ---------- import-linter：分层与单向依赖（开发规范第 5 条） ----------
+[tool.importlinter]
+root_package = "presales"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "分层：上层可以依赖下层，下层不能依赖上层"
+type = "layers"
+layers = [
+  "presales.cli",
+  "presales.storage",
+  "presales.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "领域层是纯逻辑：不碰数据库、缓存、对象存储和网络"
+type = "forbidden"
+source_modules = ["presales.domain"]
+forbidden_modules = ["presales.storage", "presales.settings", "sqlalchemy", "redis", "boto3", "urllib", "socket"]
