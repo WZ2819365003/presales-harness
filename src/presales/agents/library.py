@@ -31,6 +31,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from presales.agents.context import RunContext
 from presales.domain import messages
@@ -280,17 +281,37 @@ def _ask(
 
 
 def _parse(reply: str, fields: Mapping[str, str]) -> dict[str, str] | None:
+    """取出 JSON 并把每个字段变成文字。
+
+    模型常把概览写成“主题 → 要点列表”的对象而不是一段文字；内容一样好用，转成 Markdown 即可。
+    """
     found = _JSON.search(reply)
     if not found:
         return None
     try:
-        value = json.loads(found.group(0))
+        value = json.loads(found.group(0), strict=False)
     except ValueError:
         return None
-    if not isinstance(value, dict) or not all(isinstance(value.get(k), str) and value[k].strip()
-                                              for k in fields):  # fmt: skip
+    if not isinstance(value, dict):
         return None
-    return {k: value[k] for k in fields}
+    out = {k: _as_text(value.get(k)).strip() for k in fields}
+    return out if all(out.values()) else None
+
+
+def _as_text(value: Any, depth: int = 0) -> str:
+    """字符串原样；对象的键当小标题、值逐层展开；列表一项一行。"""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "\n".join(
+            f"- {_as_text(v, depth + 1).strip()}" for v in value if v not in (None, "")
+        )
+    if isinstance(value, dict):
+        mark = "#" * min(3 + depth, 6)
+        return "\n\n".join(
+            f"{mark} {k}\n{_as_text(v, depth + 1).strip()}" for k, v in value.items()
+        )
+    return "" if value is None else str(value)
 
 
 def _announce(ctx: RunContext, library: Library, blocks: Sequence[Block], *, calls: int) -> None:

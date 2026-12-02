@@ -140,3 +140,17 @@ def test_section_brief_uses_the_library_instead_of_the_whole_original():
                                library="资料库导引")  # fmt: skip
     assert records["11"].shared_text.startswith("资料库导引")
     assert "整份原文" not in records["11"].shared_text
+
+
+def test_overview_written_as_topics_with_point_lists_is_accepted():
+    reply = (
+        '```json\n{"摘要": "电价交底资料", "概览": {"到户电价": ["峰段 1.14 元/kWh [S002]", '
+        '"谷段 0.38 元/kWh [S002]"], "时段": ["峰段 8:00–11:00 [S002]"]}}\n```'
+    )
+    value = library._parse(reply, {"摘要": "", "概览": ""})
+    assert value["摘要"] == "电价交底资料"
+    assert "### 到户电价\n- 峰段 1.14 元/kWh [S002]\n- 谷段 0.38 元/kWh [S002]" in value["概览"]
+    assert "### 时段" in value["概览"]
+    assert library._parse('{"摘要": "", "概览": []}', {"摘要": "", "概览": ""}) is None, (
+        "空字段仍算不合格"
+    )
