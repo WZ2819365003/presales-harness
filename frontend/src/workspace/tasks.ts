@@ -1,0 +1,65 @@
+// 任务列表：运行和还没开跑的整理单合成一张表（已确认开跑的整理单只按它的运行出现一次）。
+
+import type { IntakeRow, RunRow } from "../api";
+
+export type Tone = "live" | "ok" | "warn" | "error" | "idle";
+
+export type Task = {
+  id: string;
+  kind: "run" | "intake";
+  name: string;
+  status: string;
+  label: string;
+  tone: Tone;
+  created: string;
+};
+
+const RUN_STATUS: Record<string, [string, Tone]> = {
+  queued: ["排队中", "live"],
+  writing: ["写作中", "live"],
+  publishing: ["出件中", "live"],
+  diagnosing: ["诊断中", "live"],
+  delivered: ["已交付", "ok"],
+  ready: ["已交付", "ok"],
+  failed: ["已暂停", "error"],
+  budget_halted: ["预算暂停", "warn"],
+};
+
+const INTAKE_STATUS: Record<string, [string, Tone]> = {
+  extracted: ["待整理", "idle"],
+  drafting: ["整理中", "live"],
+  drafted: ["待确认", "warn"],
+  failed: ["整理失败", "error"],
+};
+
+export function runTask(r: RunRow): Task {
+  const [label, tone] = RUN_STATUS[r.status] ?? [r.status, "idle"];
+  return { id: r.id, kind: "run", name: r.scenario || r.id, status: r.status, label, tone, created: r.created };
+}
+
+export function intakeTask(i: IntakeRow): Task {
+  const [label, tone] = INTAKE_STATUS[i.status] ?? [i.status, "idle"];
+  return { id: i.id, kind: "intake", name: i.name || i.files[0] || "文本资料", status: i.status, label, tone, created: i.created };
+}
+
+/** 合并、去重、按时间倒序。 */
+export function mergeTasks(runs: RunRow[], intakes: IntakeRow[]): Task[] {
+  const pending = intakes.filter((i) => i.status !== "confirmed" && !i.run_id).map(intakeTask);
+  return [...runs.map(runTask), ...pending].sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
+}
+
+/** 按“今天 / 更早”分组；搜索按名称和编号。 */
+export function groupTasks(tasks: Task[], query: string, now = new Date()): { title: string; tasks: Task[] }[] {
+  const q = query.trim().toLowerCase();
+  const hit = tasks.filter((t) => !q || t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q));
+  const today = now.toDateString();
+  const groups = [
+    { title: "今天", tasks: hit.filter((t) => new Date(t.created).toDateString() === today) },
+    { title: "更早", tasks: hit.filter((t) => new Date(t.created).toDateString() !== today) },
+  ];
+  return groups.filter((g) => g.tasks.length > 0);
+}
+
+export function taskKind(id: string): "run" | "intake" {
+  return id.startsWith("IN-") ? "intake" : "run";
+}

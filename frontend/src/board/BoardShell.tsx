@@ -12,8 +12,8 @@ export type FeedRow = { time: string; label: string; message: string };
 function Counter({ label, value, sub, live }: CounterItem) {
   return (
     <div className="min-w-0 border-l border-border pl-4 first:border-l-0 first:pl-0">
-      <div className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">{label}</div>
-      <div className={cn("mt-1 font-mono text-[28px] leading-none tabular-nums", live && "text-primary")}>{value}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className={cn("mt-1 font-mono text-[26px] leading-none tabular-nums", live && "text-primary")}>{value}</div>
       {sub && <div className="mt-1.5 truncate font-mono text-xs text-muted-foreground tabular-nums">{sub}</div>}
     </div>
   );
@@ -35,26 +35,7 @@ export function EventFeed({ rows }: { rows: FeedRow[] }) {
   );
 }
 
-/** 运行看板的整页骨架：页头（标题、控件、计数）、流程图、底部（事件流或结束卡片）、小节面板。 */
-export function BoardShell({
-  eyebrow,
-  title,
-  subtitle,
-  controls,
-  counters,
-  model,
-  selected,
-  onSelect,
-  panel,
-  panelOpen,
-  onPanelClose,
-  bottom,
-  footer,
-}: {
-  eyebrow: ReactNode;
-  title: string;
-  subtitle: ReactNode;
-  controls?: ReactNode;
+export type BoardBodyProps = {
   counters: CounterItem[];
   model: BoardModel;
   selected: string | null;
@@ -64,11 +45,52 @@ export function BoardShell({
   panelOpen: boolean;
   onPanelClose: () => void;
   bottom: ReactNode;
+  /** 嵌在工作台里时更紧凑。 */
+  compact?: boolean;
+};
+
+/** 看板本体：计数、五列流程图、底部（事件流或结束卡片）、滑出的小节面板。可以嵌进任何页面。 */
+export function BoardBody({ counters, model, selected, onSelect, panel, panelOpen, onPanelClose, bottom, compact }: BoardBodyProps) {
+  return (
+    <>
+      <div className={cn("grid grid-cols-2 gap-y-5 md:grid-cols-5", compact ? "px-8 pt-4 pb-3" : "px-8 pb-7")}>
+        {counters.map((c) => (
+          <Counter key={c.label} {...c} />
+        ))}
+      </div>
+      <div className={cn("border-t border-border", compact ? "h-[400px] px-6 pt-3" : "h-[540px] px-6 pt-6")}>
+        <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} />
+      </div>
+      <div className={cn("border-t border-border", compact ? "min-h-[112px] px-8 py-4" : "min-h-[160px] px-8 py-6")}>{bottom}</div>
+
+      <Sheet open={panelOpen} onOpenChange={(open) => !open && onPanelClose()}>
+        <SheetContent side="right" className="dark w-[400px] overflow-y-auto border-border bg-background p-0 text-foreground sm:max-w-[400px]">
+          <SheetTitle className="sr-only">小节详情</SheetTitle>
+          <SectionPanel panel={panel} />
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}
+
+/** 整页看板（#/board、#/demo）：页头 + 看板本体。 */
+export function BoardShell({
+  eyebrow,
+  title,
+  subtitle,
+  controls,
+  footer,
+  ...body
+}: BoardBodyProps & {
+  eyebrow: ReactNode;
+  title: string;
+  subtitle: ReactNode;
+  controls?: ReactNode;
   footer?: ReactNode;
 }) {
   return (
     <div className="dark min-h-screen bg-background font-sans text-foreground antialiased">
-      <header className="relative overflow-hidden border-b border-border">
+      <header className="relative overflow-hidden">
         <AnimatedGridPattern
           numSquares={24}
           maxOpacity={0.08}
@@ -77,34 +99,17 @@ export function BoardShell({
         />
         <div className="relative mx-auto flex max-w-[1600px] flex-wrap items-end justify-between gap-6 px-8 pt-8 pb-6">
           <div className="min-w-0">
-            <div className="flex items-center gap-3 font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">{eyebrow}</div>
+            <div className="flex items-center gap-3 font-mono text-xs text-muted-foreground">{eyebrow}</div>
             <h1 className="mt-2 font-serif text-4xl leading-tight font-semibold">{title}</h1>
             <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
           </div>
           {controls && <div className="flex items-center gap-3">{controls}</div>}
         </div>
-        <div className="relative mx-auto grid max-w-[1600px] grid-cols-2 gap-y-6 px-8 pb-7 md:grid-cols-5">
-          {counters.map((c) => (
-            <Counter key={c.label} {...c} />
-          ))}
-        </div>
       </header>
-
       <main className="mx-auto max-w-[1600px]">
-        <div className="h-[540px] px-6 pt-6">
-          <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} />
-        </div>
-        <div className="min-h-[160px] border-t border-border px-8 py-6">{bottom}</div>
+        <BoardBody {...body} />
       </main>
-
-      <Sheet open={panelOpen} onOpenChange={(open) => !open && onPanelClose()}>
-        <SheetContent side="right" className="dark w-[400px] overflow-y-auto border-border bg-background p-0 text-foreground sm:max-w-[400px]">
-          <SheetTitle className="sr-only">小节详情</SheetTitle>
-          <SectionPanel panel={panel} />
-        </SheetContent>
-      </Sheet>
-
-      {footer && <footer className="mx-auto max-w-[1600px] px-8 py-6 text-xs leading-5 text-muted-foreground">{footer}</footer>}
+      {footer && <footer className="mx-auto max-w-[1600px] border-t border-border px-8 py-6 text-xs leading-5 text-muted-foreground">{footer}</footer>}
     </div>
   );
 }
