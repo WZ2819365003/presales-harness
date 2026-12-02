@@ -95,7 +95,8 @@ export function Composer({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "relative rounded-[20px] border bg-raised shadow-[0_8px_30px_-12px_rgb(0_0_0/0.6)] transition-colors",
+        "relative rounded-[20px] border shadow-[0_12px_40px_-12px_rgb(0_0_0/0.75)] transition-colors",
+        large ? "bg-raised" : "bg-raised/80 backdrop-blur-md",
         dragging ? "border-primary/70" : "border-white/[0.08] focus-within:border-white/[0.16]",
       )}
     >

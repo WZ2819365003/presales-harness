@@ -131,7 +131,7 @@ function TaskFrame({
   }[status.tone];
   const dot = { live: "bg-primary animate-pulse motion-reduce:animate-none", ok: "bg-success", warn: "bg-warning", error: "bg-destructive", idle: "bg-muted-foreground" }[status.tone];
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <div className="relative flex h-full min-w-0 flex-col">
       <header className="flex items-center gap-3 px-8 pt-6 pb-4">
         <h1 className="min-w-0 truncate font-serif text-[22px] leading-tight font-semibold" title={title}>{title}</h1>
         <span className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs", pill)}>
@@ -147,12 +147,13 @@ function TaskFrame({
         </TabsList>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <TabsContent value="board" className="h-full">{board}</TabsContent>
-          <TabsContent value="context">{context}</TabsContent>
-          <TabsContent value="result">{result}</TabsContent>
+          <TabsContent value="context" className="pb-28">{context}</TabsContent>
+          <TabsContent value="result" className="pb-28">{result}</TabsContent>
         </div>
       </Tabs>
-      <div className="px-8 pt-2 pb-5">
-        <div className="mx-auto max-w-3xl">{footer}</div>
+      {/* 输入框浮在内容（拓扑图）下沿，拉长、靠下；只有输入框本身接收鼠标 */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-10 pb-5">
+        <div className="pointer-events-auto mx-auto w-full max-w-[1120px]">{footer}</div>
       </div>
     </div>
   );
