@@ -26,6 +26,8 @@ export type FlowState = {
   schema: string;
   version: number;
   status: RunStatus;
+  /** 有来源事件没能投影时出现：树落后于实际执行，等后端重建。 */
+  sync?: { status: string; error?: string; at?: number };
   nodes: Record<string, FlowNode>;
   edges: Record<string, FlowEdge>;
 };
@@ -85,6 +87,7 @@ export function receive(replica: Replica, envelope: Envelope): [Replica, Outcome
   const { seq, event } = envelope;
   if (event.type === "STATE_SNAPSHOT") {
     if (seq < replica.seq) return [replica, "duplicate"];
+    if (event.snapshot.version !== seq) return [replica, "resync"];
     return [{ state: event.snapshot, seq }, "applied"];
   }
   if (seq <= replica.seq) return [replica, "duplicate"];

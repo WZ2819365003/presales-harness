@@ -131,20 +131,19 @@ def fixture() -> None:
 
 
 def live(delay: float) -> None:
-    """写进账本库（先清掉上一次的同名模拟树），网页订阅 #/flows/MOCK-power 实时看。"""
-    from sqlalchemy import delete
+    """写进账本库，网页订阅打印出来的地址实时看。每次用新编号，不复用旧树。"""
+    from datetime import datetime
 
     from presales.settings import load_settings
     from presales.storage import flow_store
-    from presales.storage.ledger_db import FlowEvent, FlowState, make_engine, make_sessions
+    from presales.storage.ledger_db import make_engine, make_sessions
 
+    flow_id = f"MOCK-power-{datetime.now():%H%M%S}"
+    print(f"打开 #/flows/{flow_id}")
     engine = make_engine(load_settings().database_url)
     db = make_sessions(engine)
-    with db.begin() as session:
-        session.execute(delete(FlowEvent).where(FlowEvent.flow_id == FLOW_ID))
-        session.execute(delete(FlowState).where(FlowState.flow_id == FLOW_ID))
     for i, ops in enumerate(steps()):
-        flow_store.commit(db, FLOW_ID, lambda s, ops=ops: ops, key=f"step:{i}")
+        flow_store.commit(db, flow_id, lambda s, ops=ops: ops, key=f"step:{i}")
         time.sleep(delay)
     engine.dispose()
     print("完成")

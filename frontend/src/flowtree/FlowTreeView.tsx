@@ -183,7 +183,12 @@ export function FlowTreeView({ state, bottomInset = 0 }: { state: FlowState; bot
   }, [shape, fitOptions]);
 
   return (
-    <div ref={wrapper} className="size-full">
+    <div ref={wrapper} className="relative size-full">
+      {state.sync && (
+        <div role="status" className="absolute left-3 top-3 z-10 rounded-md border border-warning/50 bg-background/90 px-3 py-1.5 text-xs text-warning">
+          可视化落后于实际执行（第 {state.sync.at} 条事件没能显示），已记录，等待重建
+        </div>
+      )}
       <ReactFlow
         nodes={nodes}
         onNodesChange={onNodesChange}

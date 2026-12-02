@@ -107,3 +107,36 @@ def test_concurrent_processes_get_contiguous_seq(temp_db_url):
     assert bases == list(range(1, 101)), "每条增量都基于前一个版本，没有基于旧树的覆盖"
     assert flow_store.snapshot(db, "P")["seq"] == 101
     engine.dispose()
+
+
+def _create_and_send(url, worker):
+    """各进程同时第一次写同一棵还不存在的树，并且都发同一个幂等键。"""
+    from presales.flowtree.core import declare, message, note
+    from presales.storage import flow_store
+
+    engine = make_engine(url)
+    db = make_sessions(engine)
+    flow_store.commit(db, "NEW", lambda s: [] if s["nodes"] else [declare("n", "N")], key="base")
+    flow_store.commit(db, "NEW", lambda s: [note("n", message("t", "同一条"))], key="same")
+    flow_store.commit(db, "NEW", lambda s, w=worker: [note("n", message("t", f"{w}"))])
+    engine.dispose()
+
+
+def test_concurrent_first_creation_and_same_key(temp_db_url):
+    from concurrent.futures import ProcessPoolExecutor
+
+    from presales.storage import flow_store
+
+    command.upgrade(_alembic(temp_db_url), "head")
+    with ProcessPoolExecutor(4) as pool:
+        list(pool.map(_create_and_send, [temp_db_url] * 4, range(4)))
+    engine = make_engine(temp_db_url)
+    db = make_sessions(engine)
+    events = flow_store.events_after(db, "NEW", 0, limit=100)
+    assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
+    sources = flow_store.sources(db, "NEW")
+    keyed = [s for s in sources if s["body"] == {"direct": True}]
+    assert len(sources) == 1 + 1 + 4, "建树一次、同键一次、各自的一次"
+    assert len(keyed) == len(sources)
+    assert events[0]["event"]["type"] == "STATE_SNAPSHOT"
+    engine.dispose()

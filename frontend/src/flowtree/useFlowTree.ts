@@ -29,9 +29,10 @@ export function useFlowTree(id: string | null): FlowTree {
     let closed = false;
     let opened = 0;
     let heard = Date.now();
+    let retry = 0;
     // 中间有代理时，服务端挂了浏览器可能收不到断开：12 秒没听到任何消息（心跳 5 秒一次）就主动重连
     const watchdog = window.setInterval(() => {
-      if (closed || !source || source.readyState === EventSource.CLOSED) return;
+      if (closed || !source || source.readyState === EventSource.CLOSED) return; // 已结束或在等再探
       if (Date.now() - heard > 12_000) {
         setLink("retrying");
         source.close();
@@ -68,8 +69,10 @@ export function useFlowTree(id: string | null): FlowTree {
         setLink("complete");
       });
       source.addEventListener("missing", () => {
+        // 还没有这棵树（历史运行，或刚建还没写入）：过一会儿再探，树建好了就接上
         source?.close();
         setLink("missing");
+        if (!closed) retry = window.setTimeout(open, 10_000);
       });
       source.onerror = () => {
         if (source?.readyState === EventSource.CLOSED) return;
@@ -80,6 +83,7 @@ export function useFlowTree(id: string | null): FlowTree {
     return () => {
       closed = true;
       window.clearInterval(watchdog);
+      window.clearTimeout(retry);
       source?.close();
     };
   }, [id]);

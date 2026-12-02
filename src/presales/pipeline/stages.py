@@ -14,9 +14,10 @@ from __future__ import annotations
 import statistics
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -148,6 +149,8 @@ class _Run:
     run_id: str
     files: RunFiles
     deps: StageDeps
+    attempt: str | None = None
+    """执行者标识（如 write#2）：本阶段这次尝试发出的事件都带上它，过期执行者的事件不会改树。"""
 
     def event(
         self, label: str, message: str, detail: str = "", *, ag: dict[str, Any] | None = None
@@ -156,7 +159,28 @@ class _Run:
         with self.deps.db.begin() as session:
             stage_store.add_event(session, self.run_id, _now(), entry)
         # 先提交容器树，再推通知：订阅者被唤醒时新的树事件已经在库里
-        flow_projection.observe(self.deps.db, self.run_id, entry, strict=self.deps.flow_strict)
+        flow_projection.observe(self.deps.db, self.run_id, entry.get("ag"),
+                                strict=self.deps.flow_strict, writer=self.attempt,
+                                event_id=uuid.uuid4().hex)  # fmt: skip
+        self.deps.sink(self.run_id, entry)
+
+    def terminal(
+        self, status: str, label: str, message: str, *, ag: dict[str, Any], **fields: Any
+    ) -> None:
+        """终态（交付、失败、预算暂停）：业务状态、进度事件和容器树终态在同一个数据库事务里提交。
+
+        数据库提交之后才改 status.json；若中间进程退出，status.json 仍是旧状态，
+        续跑会把收尾重做一遍，
+        而重做的终止事件对树来说是“无变化”。
+        """
+        entry = self.files.append_event(label, message, "", ag)
+        with self.deps.db.begin() as session:
+            flow_projection.observe(self.deps.db, self.run_id, entry.get("ag"),
+                                    strict=self.deps.flow_strict, writer=self.attempt,
+                                    event_id=uuid.uuid4().hex, session=session)  # fmt: skip
+            stage_store.set_status(session, self.run_id, status)
+            stage_store.add_event(session, self.run_id, _now(), entry)
+        self.files.update(status=status, **fields)
         self.deps.sink(self.run_id, entry)
 
     def set_status(self, status: str, **fields: Any) -> None:
@@ -277,11 +301,18 @@ def _stage_publish(run: _Run) -> dict[str, Any]:
     parts = assemble.Assembly(
         saved["project_config"], saved["locked"], saved["sections"], saved["figures"]
     )
-    approved = assemble.finalize(work, job, parts)
+    approved = assemble.finalize(work, job, parts, run.event)
     result = assemble.publish(work, saved["project_config"], approved, saved["figures"], run.event)
+    # 下载接口靠 status.json 里的文件名：先写好，再宣布“Word 可下载”
+    run.files.update(**result)
+    run.event(
+        "交付",
+        f"Word 已放入 交付/{result['filename']}",
+        ag=ag.custom("delivered", {"filename": result["filename"],
+                                   "figures": result["figure_count"]}),
+    )  # fmt: skip
     paths = run.paths(job)
     materials.learn(LessonsStore(paths.lessons, run.deps.config.lessons), work, run.event)
-    run.files.update(**result)
     return {"word": f"交付/{result['filename']}", "figures": result["figure_count"]}
 
 
@@ -338,6 +369,7 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         # 新开的或续跑重新排队的一轮：在 AG-UI 里各算一次运行
         run.event("开始", "运行开始。", ag=ag.run_started(run_id))
     run.set_status(STAGE_STATUS[stage], error=None)
+    run = replace(run, attempt=flow_projection.writer_token(stage, attempt))
     run.event(
         "阶段",
         f"开始{stage}阶段（第 {attempt} 次）",
@@ -358,13 +390,11 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
                 session, run_id, stage, _now(), {"error": message, "budget": True}
             )
         _sync_paused_calls(run)
-        run.set_status(BUDGET_HALTED, error=message, retry_phase=stage)
         run.event("预算", f"{message}；已停在{stage}阶段。", message)
-        run.event(
-            END_LABEL,
-            "运行因预算暂停：提高预算后 retry 会从检查点接着跑。",
-            ag=ag.run_error(message, "budget"),
-        )
+        run.terminal(
+            BUDGET_HALTED, END_LABEL, "运行因预算暂停：提高预算后 retry 会从检查点接着跑。",
+            ag=ag.run_error(message, "budget"), error=message, retry_phase=stage,
+        )  # fmt: skip
         raise StageFailedError(message) from error
     except Exception as error:  # noqa: BLE001 - 任何失败都要落进检查点，再交给人工续跑
         message = _redact(str(error) or type(error).__name__)[:6600]
@@ -372,13 +402,11 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         with deps.db.begin() as session:
             stage_store.end_stage(session, run_id, stage, _now(), {"error": message})
         _sync_paused_calls(run)
-        run.set_status(FAILED, error=message, retry_phase=stage)
         run.event("失败", f"{stage}阶段失败，可从检查点续跑。", message)
-        run.event(
-            END_LABEL,
-            "运行暂停：修好原因后 retry 会从这个阶段接着跑。",
-            ag=ag.run_error(message, stage),
-        )
+        run.terminal(
+            FAILED, END_LABEL, "运行暂停：修好原因后 retry 会从这个阶段接着跑。",
+            ag=ag.run_error(message, stage), error=message, retry_phase=stage,
+        )  # fmt: skip
         raise StageFailedError(message) from error
     with deps.db.begin() as session:
         stage_store.end_stage(session, run_id, stage, _now(), checkpoint)
@@ -412,27 +440,30 @@ def _finish(run: _Run, run_dir: Path) -> None:
     状态一旦是 delivered，就不会再有阶段去补同步；所以同步成功之前状态必须还不是 delivered。
     收尾可以重复执行（同步是覆盖式的）。
     """
+    run.event("收尾", "开始归档：同步运行目录进账本。", ag=ag.step_started("finish"))
     try:
         _register_run(run.deps, run_dir)
-        run.set_status(DELIVERED, retry_phase=None, error=None)
     except Exception as error:  # noqa: BLE001 - 失败时允许只续跑收尾
         message = _redact(str(error) or type(error).__name__)[:6600]
         observability.log.error("final_sync_failed", error=message[:500])
         _sync_paused_calls(run)
-        run.set_status(FAILED, error=message, retry_phase="finish")
         run.event("失败", "交付归档失败，可从收尾续跑。", message)
-        run.event(END_LABEL, "运行暂停：修好归档问题后可续跑。", ag=ag.run_error(message, "finish"))
+        run.terminal(
+            FAILED, END_LABEL, "运行暂停：修好归档问题后可续跑。",
+            ag=ag.run_error(message, "finish"), error=message, retry_phase="finish",
+        )  # fmt: skip
         raise StageFailedError(message) from error
     job = run.files.load()
-    run.event(
-        END_LABEL,
-        "运行完成，Word 已交付并已写入账本。",
+    # 交付状态、结束事件、树的终态同一事务提交：不会出现“已交付但树还在进行中”
+    run.terminal(
+        DELIVERED, END_LABEL, "运行完成，Word 已交付并已写入账本。",
         ag=ag.run_finished(
             run.run_id,
             filename=job.get("filename"),
             cost=round(sessions.Ledger(run.files.work).spent(), 4),
         ),
-    )
+        retry_phase=None, error=None,
+    )  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -532,8 +563,9 @@ def create_run(
     run_dir = deps.settings.projects_dir / new.run_id
     files = RunFiles(run_dir)
     if prepare_input is not None and files.path.is_file():
-        # 输入和初始状态都已落盘，上一次可能只剩账本登记未完成。
+        # 输入和初始状态都已落盘，上一次可能只剩账本登记或建树未完成。
         _register_run(deps, run_dir)
+        flow_projection.declare_baseline(deps.db, new.run_id, strict=deps.flow_strict)
         return files.load()
     scenario = dict(new.scenario)
     if new.replay is not None:
@@ -575,7 +607,7 @@ def create_run(
         prepare_input(run_dir)
     write_json(files.path, {k: v for k, v in job.items() if v is not None})
     _register_run(deps, run_dir)
-    flow_projection.declare_baseline(deps.db, new.run_id)
+    flow_projection.declare_baseline(deps.db, new.run_id, strict=deps.flow_strict)
     return files.load()
 
 

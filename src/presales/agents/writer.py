@@ -212,6 +212,8 @@ def write_section(
     """
     cached, cached_problems = _cached_body(ctx, spec)
     if cached is not None:
+        ctx.event("写作", f"{spec.key} 复用已通过检查的旧稿",
+                  ag=ag.custom("section.reused", {"section": spec.key}))  # fmt: skip
         return cached
     if cached_problems:
         ctx.event("退改", f"{spec.key} 旧稿在同口径草稿检查中退回", "\n".join(cached_problems))

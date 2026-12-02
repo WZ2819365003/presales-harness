@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import time
 from collections.abc import Callable
@@ -48,6 +49,7 @@ def _figure_event(slot: str, data: dict[str, Any], *, inline: bool) -> dict[str,
         "figure",
         {
             "slot": slot,
+            "kind": "inline" if inline else "technical",
             "caption": data.get("caption"),
             "inline": inline,
             "placeholder": bool(data.get("placeholder")),
@@ -77,18 +79,30 @@ def _render_with_retry(
     cache: images.CacheLike,
     generator: images.ImageGenerator | None,
 ) -> dict[str, Any]:
+    event("生图", f"图位 {slot} 开始生成", ag=run_events.custom("figure.started", {"slot": slot}))
     for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
             return images.render(work, slot, cache, generator=generator)
         except (ImageConnectionError, ConnectionError, TimeoutError) as error:
             if attempt == len(_RETRY_DELAYS):
+                _failed(event, slot, error)
                 raise FigurePlacementError(f"插图 {slot} 生成失败：{error}") from error
             delay = _RETRY_DELAYS[attempt]
-            event("生图重试", f"图位 {slot} 连接失败，{delay} 秒后自动重试。")
+            event("生图重试", f"图位 {slot} 连接失败，{delay} 秒后自动重试。",
+                  ag=run_events.custom("figure.retry", {"slot": slot, "delay": delay}))  # fmt: skip
             time.sleep(delay)
         except (images.FigureError, RuntimeError, ValueError) as error:
+            _failed(event, slot, error)
             raise FigurePlacementError(f"插图 {slot} 生成失败：{error}") from error
     raise AssertionError("生图重试循环未返回")  # pragma: no cover
+
+
+def _failed(event: EventFn, slot: str, error: Exception) -> None:
+    event(
+        "生图",
+        f"图位 {slot} 生成失败：{str(error)[:300]}",
+        ag=run_events.custom("figure.failed", {"slot": slot, "error": str(error)[:200]}),
+    )
 
 
 def render_marked(
@@ -115,16 +129,29 @@ def render_marked(
             prompt = IMAGE_STYLE + scene.strip() + IMAGE_TAIL
             jobs[slot] = {"caption": caption.strip()[:_CAPTION_CHARS], "prompt": prompt}
             marks.append((key, slot, caption, scene))
+    # 图位清单随定稿正文一起持久化；每个图位记下所在小节和那一版正文的指纹
+    declared = [
+        {"slot": slot, "section": key, "caption": caption.strip()[:_CAPTION_CHARS],
+         "text": hashlib.sha256(sections[key].encode()).hexdigest()[:12]}
+        for key, slot, caption, _ in marks
+    ]  # fmt: skip
+    event(
+        "配图",
+        f"正文插图 {len(marks)} 张",
+        ag=run_events.custom("figures.declared", {"kind": "inline", "slots": declared}),
+    )
     if not marks:
         return {}
     write_json(work / "figure-jobs.json", jobs)
     results: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=_WORKERS) as pool:
         futures = {
-            slot: pool.submit(_render_with_retry, work, slot, event, cache, generator)
+            pool.submit(_render_with_retry, work, slot, event, cache, generator): slot
             for _, slot, _, _ in marks
         }
-        for slot, future in futures.items():
+        # 按实际完成顺序报告，慢图不压住已经出好的图
+        for future in concurrent.futures.as_completed(futures):
+            slot = futures[future]
             data = future.result()
             results[slot] = data
             event(

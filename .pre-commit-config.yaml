@@ -26,7 +26,8 @@ repos:
         language: system
         # 金样本里是内容哈希（sha256），会被误报为高熵字符串；录制文件本身仍然扫描。
         # ui-ux-pro-max 的数据目录同理（数据文件的 sha256 清单），审阅见 .claude/skills/ui-ux-pro-max/来源.md
-        exclude: ^(uv\.lock|\.secrets\.baseline|tests/cassettes/.*\.golden\.json|\.claude/skills/ui-ux-pro-max/data/.*\.json)$
+        # 容器树样例由回放测试生成，图位带正文指纹（sha256 前 12 位），同样会被误报
+        exclude: ^(uv\.lock|\.secrets\.baseline|tests/cassettes/.*\.golden\.json|\.claude/skills/ui-ux-pro-max/data/.*\.json|frontend/src/flowtree/fixtures/.*\.json)$
       - id: check-added-large-files
         name: 大文件拦截（>1 MB）
         entry: uv run check-added-large-files --maxkb=1024

@@ -6,8 +6,10 @@ API 只登记和排队，真正干活的是 Worker；所以重启 API 不影响�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import time
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -180,37 +182,59 @@ def _flow_stream(services: Services, flow_id: str) -> Iterator[str]:
     """容器树事件流：每次连上先发整棵树（快照），再按 seq 发之后的事件。
 
     浏览器刷新、断线重连都从快照开始，不依赖上次收到哪里；快照几十个节点，代价很小。
-    树完成就收尾；失败的树保持连接，续跑后的事件照样推过来。
+    Redis 只用来尽快唤醒；订阅失败或读消息出错就退回每秒查一次库，照样不漏（按 seq 补读）。
+    整棵树完成就收尾；失败的树保持连接，续跑后的事件照样推过来。
     """
     db = services.deps.db
-    with services.bus.subscribe(flow_id) as next_event:
+    with contextlib.ExitStack() as stack:
+        try:
+            wake = stack.enter_context(services.bus.subscribe(flow_id))
+        except Exception:  # noqa: BLE001 - 总线不可用：只靠查库
+            wake = None
         first = flow_store.snapshot(db, flow_id)
         if first is None:
             yield "event: missing\ndata: {}\n\n"
             return
         yield _flow_sse(first)
-        last, done = first["seq"], first["event"]["snapshot"]["status"] == "done"
-        while not done:
-            for _ in range(_FLOW_PING_TICKS):
-                if next_event() is not None:
-                    break
-                fresh = flow_store.events_after(db, flow_id, last, limit=1)
-                if fresh:
-                    break
-            else:
-                # 具名心跳（注释行浏览器收不到）：网页据此判断连接是否还活着
-                yield "event: ping\ndata: {}\n\n"
-                continue
-            for envelope in flow_store.events_after(db, flow_id, last):
+        last, run = first["seq"], first["event"]["snapshot"]["status"]
+        idle = 0
+        while run != "done":
+            fresh = flow_store.events_after(db, flow_id, last)
+            for envelope in fresh:
                 last = envelope["seq"]
                 yield _flow_sse(envelope)
-                event = envelope["event"]
-                if event["type"] == "STATE_SNAPSHOT":
-                    done = event["snapshot"]["status"] == "done"
-                else:
-                    done = any(op["path"] == "/status" and op.get("value") == "done"
-                               for op in event["delta"])  # fmt: skip
+                run = _run_status_after(envelope["event"], run)
+            if fresh:
+                idle = 0
+                continue
+            idle += 1
+            if idle % _FLOW_PING_TICKS == 0:
+                # 具名心跳（注释行浏览器收不到）：网页据此判断连接是否还活着
+                yield "event: ping\ndata: {}\n\n"
+            wake = _wait(wake)
         yield "event: complete\ndata: {}\n\n"
+
+
+def _run_status_after(event: dict[str, Any], current: str) -> str:
+    """只在快照或真的改了 /status 的增量里更新整轮状态。"""
+    if event["type"] == "STATE_SNAPSHOT":
+        return event["snapshot"]["status"]
+    for op in event["delta"]:
+        if op["path"] == "/status":
+            current = op["value"]
+    return current
+
+
+def _wait(wake: Any) -> Any:
+    """等一下：有总线就等它的通知（最多 1 秒），总线坏了就睡 1 秒并从此只靠查库。"""
+    if wake is not None:
+        try:
+            wake()
+            return wake
+        except Exception:  # noqa: BLE001 - 总线读消息出错：降级为查库
+            observability.log.warning("flow_bus_degraded")
+    time.sleep(1.0)
+    return None
 
 
 def _intake(deps: StageDeps, intake_id: str) -> dict[str, Any]:
