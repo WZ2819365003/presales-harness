@@ -5,13 +5,15 @@ export type Route =
   | { page: "new" }
   | { page: "intake"; id: string }
   | { page: "runs" }
-  | { page: "run"; id: string };
+  | { page: "run"; id: string }
+  | { page: "demo" };
 
 export function parse(hash: string): Route {
   const [, page, id] = hash.replace(/^#\/?/, "/").split("/");
   if (page === "intakes" && id) return { page: "intake", id };
   if (page === "runs" && id) return { page: "run", id };
   if (page === "runs") return { page: "runs" };
+  if (page === "demo") return { page: "demo" };
   return { page: "new" };
 }
 

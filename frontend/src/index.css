@@ -1,13 +1,23 @@
+/* 层级顺序：旧版样式（legacy）高于 Tailwind 的重置（base），低于 Tailwind 的类（utilities）。
+   旧页面不用 Tailwind 类，外观不变；新页面的类能盖过旧样式里的 button、input 等元素规则。 */
+@layer theme, base, legacy, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/noto-serif-sc";
+@import "./styles.css" layer(legacy);
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    --font-sans: 'Geist Variable', "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    --font-serif: 'Noto Serif SC Variable', "Songti SC", serif;
+    --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+    --color-warning: var(--warning);
+    --color-success: var(--success);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -72,7 +82,9 @@
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
+    --radius: 0.5rem;
+    --warning: #b86e00;
+    --success: #2e7d4f;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
@@ -84,37 +96,40 @@
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    /* 设计规范 frontend/DESIGN.md：近黑炭色底、暖米白字；谷蓝只表示“正在发生”，峰琥珀只表示“待确认” */
+    --background: #0b0c0e;
+    --foreground: #edeae3;
+    --card: #121418;
+    --card-foreground: #edeae3;
+    --popover: #121418;
+    --popover-foreground: #edeae3;
+    --primary: #5bc0eb;
+    --primary-foreground: #0b0c0e;
+    --secondary: #181b20;
+    --secondary-foreground: #edeae3;
+    --muted: #181b20;
+    --muted-foreground: #8b8f98;
+    --accent: #1c2027;
+    --accent-foreground: #edeae3;
+    --destructive: #e5534b;
+    --warning: #e0a03a;
+    --success: #4fb286;
+    --border: #23262d;
+    --input: #2b2f37;
+    --ring: #5bc0eb;
+    --chart-1: #5bc0eb;
+    --chart-2: #4fb286;
+    --chart-3: #e0a03a;
+    --chart-4: #8b8f98;
+    --chart-5: #edeae3;
+    --sidebar: #0b0c0e;
+    --sidebar-foreground: #edeae3;
+    --sidebar-primary: #5bc0eb;
+    --sidebar-primary-foreground: #0b0c0e;
+    --sidebar-accent: #181b20;
+    --sidebar-accent-foreground: #edeae3;
+    --sidebar-border: #23262d;
+    --sidebar-ring: #5bc0eb;
 }
 
 @layer base {
@@ -127,4 +142,18 @@
   html {
     @apply font-sans;
     }
+}
+/* 运行现场：进行中小节的扫描条 */
+@keyframes demo-scan {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+
+/* React Flow 在深色演示页里的署名放低调 */
+.dark .react-flow__attribution {
+  background: transparent;
+  opacity: 0.4;
+}
+.dark .react-flow__attribution a {
+  color: var(--muted-foreground);
 }

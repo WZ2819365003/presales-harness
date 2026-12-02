@@ -1,0 +1,43 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const TICK_MS = 50;
+
+/** 回放时钟：按倍速推进到 duration 为止，可暂停、拖动。 */
+export function useReplay(duration: number, initialSpeed = 8) {
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [speed, setSpeed] = useState(initialSpeed);
+  const last = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!playing) {
+      last.current = null;
+      return;
+    }
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      const dt = last.current === null ? 0 : (now - last.current) / 1000;
+      last.current = now;
+      setT((value) => {
+        const next = Math.min(duration, value + dt * speed);
+        if (next >= duration) setPlaying(false);
+        return next;
+      });
+    }, TICK_MS);
+    return () => window.clearInterval(id);
+  }, [playing, speed, duration]);
+
+  const seek = useCallback((value: number) => setT(Math.max(0, Math.min(duration, value))), [duration]);
+  const toggle = useCallback(() => {
+    setPlaying((p) => {
+      if (!p) setT((value) => (value >= duration ? 0 : value));
+      return !p;
+    });
+  }, [duration]);
+  const restart = useCallback(() => {
+    setT(0);
+    setPlaying(true);
+  }, []);
+
+  return { t, playing, speed, setSpeed, seek, toggle, restart };
+}
