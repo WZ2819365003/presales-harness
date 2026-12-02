@@ -47,6 +47,11 @@ SESSION_PREFIX = "lib"
 MAX_SESSIONS = 24
 """整理资料库最多开的会话数（每次整理一个目录用一个新会话，互不干扰）。"""
 
+_OPTIONAL = frozenset({"要求"})
+REQUIREMENTS_PER_FOLDER = 8
+"""每份资料最多列几条具体要求（交给规划逐条分配）。"""
+MANIFEST_VERSION = 2
+"""资料库格式版本：加了“要求”之后旧资料库要重建。"""
 PART_CHARS = 15_000
 """原文分段的大小；一个目录的原文超过两段时先分段概括，再汇总成目录概览。"""
 ABSTRACT_CHARS = 200
@@ -61,6 +66,11 @@ _FOLDER_FIELDS = {
     "概览": (
         f"按主题分小标题的要点，不超过 {OVERVIEW_CHARS - 1000} 字；"
         "数字、单位、日期、条件、客户原话照抄并标注块号，如 [S012]；前后不一致的说法都写出并注明"
+    ),
+    "要求": (
+        f"列表，最多 {REQUIREMENTS_PER_FOLDER} 条：这份资料里客户或甲方提出的具体要求、限制和条件"
+        "（会影响方案怎么写或怎么做的那种，例如必须满足的指标、不允许的做法、商务条件、时间安排），"
+        "每条不超过 60 字，数字照抄并标注块号；没有就给空列表"
     ),
 }
 _ROOT_FIELDS = {
@@ -87,11 +97,20 @@ class Library:
     """整理好的资料库。"""
 
     root: Path
-    folders: list[dict[str, str]]
-    """每个目录：path（相对工作区）、name、abstract。"""
+    folders: list[dict[str, Any]]
+    """每个目录：path（相对工作区）、name、abstract、requirements（具体要求列表）。"""
     overview: str
     """整个资料包的总览。"""
     reused: bool
+
+    @property
+    def requirements(self) -> list[dict[str, str]]:
+        """全部资料里的具体要求，编号 R1、R2……（交给规划逐条分配到小节）。"""
+        rows = []
+        for folder in self.folders:
+            for text in folder.get("requirements") or []:
+                rows.append({"id": f"R{len(rows) + 1}", "text": text, "source": folder["name"]})
+        return rows
 
     def writer_brief(self) -> str:
         """写作用的交底：总览 + 目录清单 + 怎么往下翻。"""
@@ -156,8 +175,8 @@ def build(ctx: RunContext, blocks: Sequence[Block], roles: Mapping[str, str]) ->
     root = ctx.work / FOLDER
     fingerprint = _fingerprint(blocks, roles)
     manifest = root / "manifest.json"
-    if manifest.is_file() and read_json(manifest).get("fingerprint") == fingerprint:
-        saved = read_json(manifest)
+    saved = read_json(manifest) if manifest.is_file() else {}
+    if saved.get("fingerprint") == fingerprint and saved.get("version") == MANIFEST_VERSION:
         library = Library(root, saved["folders"], (root / OVERVIEW).read_text(), reused=True)
         _announce(ctx, library, blocks, calls=0)
         return library
@@ -169,7 +188,8 @@ def build(ctx: RunContext, blocks: Sequence[Block], roles: Mapping[str, str]) ->
         folder = root / f"{index:02}-{_safe(name)}"
         folders.append(_build_folder(ctx, folder, name, roles.get(name, "其他"), group, calls))
     overview = _build_root(ctx, root, folders, calls)
-    write_json(manifest, {"fingerprint": fingerprint, "folders": folders})
+    write_json(manifest, {"fingerprint": fingerprint, "version": MANIFEST_VERSION,
+                          "folders": folders})  # fmt: skip
     library = Library(root, folders, overview, reused=False)
     _announce(ctx, library, blocks, calls=calls.n)
     return library
@@ -246,9 +266,12 @@ def _build_folder(  # noqa: PLR0913 - 目录整理需要这几样
         material = "各段概要：\n\n" + "\n\n".join(summaries)
     value = _ask(ctx, calls, "目录", head + "\n" + material, _FOLDER_FIELDS)
     abstract = value["摘要"].strip()[:ABSTRACT_CHARS]
+    requirements = _requirements(value["要求"])
+    (folder / "要求.md").write_text("".join(f"- {r}\n" for r in requirements) or "（无）\n")
     (folder / ABSTRACT).write_text(abstract + "\n")
     (folder / OVERVIEW).write_text(value["概览"].strip()[:OVERVIEW_CHARS] + "\n")
-    return {"path": f"{FOLDER}/{folder.name}", "name": name, "abstract": abstract}
+    return {"path": f"{FOLDER}/{folder.name}", "name": name, "abstract": abstract,
+            "requirements": requirements}  # fmt: skip
 
 
 def _build_root(
@@ -300,7 +323,15 @@ def _parse(reply: str, fields: Mapping[str, str]) -> dict[str, str] | None:
     if not isinstance(value, dict):
         return None
     out = {k: _as_text(value.get(k)).strip() for k in fields}
-    return out if all(out.values()) else None
+    # “要求”可以为空（这份资料里没有具体要求），其余字段必须有内容
+    return out if all(v for k, v in out.items() if k not in _OPTIONAL) else None
+
+
+def _requirements(text: str) -> list[str]:
+    """“要求”字段（已转成 “- …” 行）→ 列表；“无”、空行去掉，最多 REQUIREMENTS_PER_FOLDER 条。"""
+    rows = [line.strip().lstrip("-•*").strip() for line in text.splitlines()]
+    rows = [r[:80] for r in rows if r and r not in ("无", "（无）", "没有")]
+    return rows[:REQUIREMENTS_PER_FOLDER]
 
 
 def _as_text(value: Any, depth: int = 0) -> str:

@@ -297,6 +297,17 @@ def write_waves(
                 extra = {"分工": plan_rules.division(value, key, headings)}
                 if key in evidence:
                     extra["小节事实"] = evidence[key].text
+                asks = (
+                    plan_rules.assigned(value, key, ctx.library.requirements)
+                    if ctx.library is not None
+                    else []
+                )
+                if asks:
+                    extra["小节事实"] = (
+                        extra.get("小节事实", "")
+                        + "\n\n本节须落实的客户要求（逐条写到，写清具体数字和做法，不要泛化）：\n"
+                        + "\n".join(f"- {a}" for a in asks)
+                    ).strip()
                 if others:
                     extra["定稿摘要"] = plan_rules.board_text(others)
                 jobs[key] = pool.submit(writer.write_section, ctx, spec, done, extra)

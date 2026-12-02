@@ -48,7 +48,11 @@ def _reuse_saved(work: Path, brief: str, keys: Sequence[str], budget: UnitBudget
 
 
 def _parse(
-    reply: str, brief: str, keys: Sequence[str], budget: UnitBudget
+    reply: str,
+    brief: str,
+    keys: Sequence[str],
+    budget: UnitBudget,
+    requirement_ids: Sequence[str] = (),
 ) -> tuple[Plan, list[str]]:
     try:
         value = plan.normalize(plan.load_json(reply))
@@ -57,7 +61,20 @@ def _parse(
         pos = getattr(error, "pos", 0)
         near = raw[max(0, pos - _JSON_CONTEXT_BEFORE) : pos + _JSON_CONTEXT_AFTER]
         return {}, [f"JSON 无法解析：{error}。出错位置附近：{near}。检查括号是否配对。"]
-    return value, plan.validate(value, brief, keys, budget)
+    return value, plan.validate(value, brief, keys, budget, requirement_ids)
+
+
+def _note_requirements(ctx: RunContext, value: Plan, ids: Sequence[str]) -> None:
+    if not ids:
+        return
+    given = value.get("要求") or {}
+    skipped = [i for i in ids if str(given.get(i, "")).startswith(plan.NOT_APPLICABLE)]
+    ctx.event(
+        "规划",
+        f"资料里的 {len(ids)} 条具体要求：分到小节 {len(ids) - len(skipped)} 条，"
+        f"不适用 {len(skipped)} 条",
+        "\n".join(f"{i}：{given.get(i)}" for i in skipped),
+    )
 
 
 def _note_orphans(ctx: RunContext, value: Plan, keys: Sequence[str]) -> None:
@@ -124,12 +141,15 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
         _announce(ctx, saved, budget, headings, reused=True)
         return saved
     ctx.event("规划", "统稿规划开始", ag=ag.step_started(ag.PLAN, sections=keys))
-    slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget)}
+    requirements = shelf.requirements if shelf is not None else []
+    ids = [r["id"] for r in requirements]
+    slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget, requirements)}
     errors: list[str] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
         reply, _ = ctx.sessions.ask(PLAN_SESSION, f"规划-{attempt}", slots, agent="planner")
-        value, errors = _parse(reply, brief, keys, budget)
+        value, errors = _parse(reply, brief, keys, budget, ids)
         if not errors:
+            _note_requirements(ctx, value, ids)
             _note_orphans(ctx, value, keys)
             _save_board(ctx.work, value, budget)
             _announce(ctx, value, budget, headings)

@@ -41,7 +41,10 @@ ALIASES = {
     "units": "单元",
     "expand": "须展开",
     "exclude": "不写",
+    "requirements": "要求",
 }
+NOT_APPLICABLE = "不适用"
+REASON_MIN_CHARS = 4
 POINTS_RANGE = (8, 16)
 POINTS_HARD_MAX = 20  # 提示词要 8 至 16 个；略超不退回，免得模型为凑数删掉某节的要点
 EXPAND_RANGE = (2, 4)
@@ -66,13 +69,19 @@ class UnitBudget:
     min_inline_figures: int = 0
 
 
-def plan_prompt(brief: str, sections: Mapping[str, Sequence[Any]], budget: UnitBudget) -> str:
+def plan_prompt(
+    brief: str,
+    sections: Mapping[str, Sequence[Any]],
+    budget: UnitBudget,
+    requirements: Sequence[Mapping[str, str]] = (),
+) -> str:
     """规划代理的提示词。
 
     Args:
         brief: 客户交底。
         sections: 小节编号 → (标题, 锚点, 块型, 分工范围)。
         budget: 篇幅目标、各叙述节单元体量与参数。
+        requirements: 资料里的具体要求（R1、R2……），给了就要求逐条分配到小节。
     """
     rules, sizes, target = budget.rules, budget.sizes, budget.target
     rows = "\n".join(f"- {key}《{u[0]}》：{u[3]}" for key, u in sections.items())
@@ -84,12 +93,20 @@ def plan_prompt(brief: str, sections: Mapping[str, Sequence[Any]], budget: UnitB
         if budget.min_inline_figures
         else ""
     )
+    asks = ""
+    if requirements:
+        listed = "\n".join(f"- {r['id']}（{r['source']}）：{r['text']}" for r in requirements)
+        asks = (
+            f"\n客户资料里的具体要求（每条都要分配）：\n{listed}\n"
+            f'在 JSON 里加 "要求"：{{"R1":"小节编号"}}，把每条要求分给最该落实它的一个小节；'
+            f"只有确实和本方案无关时才写“{NOT_APPLICABLE}：理由”。\n"
+        )
     return f"""客户交底：
 {brief}
 
 全文小节与分工范围：
 {rows}
-
+{asks}
 输出一个 JSON 对象，格式：
 {{"要点":[{{"id":"K1","内容":"不超过50字，来自交底","主述":"小节编号","指回":["可一句指回的小节编号"]}}],
  "各节":{{"11":{{"须展开":["不超过40字的展开项，2至4条"],"不写":["交给其他小节的内容，0至3条"]}}}},
@@ -250,8 +267,41 @@ def _check_numbers(brief: str, texts: Sequence[str]) -> list[str]:
     ]
 
 
+def _check_requirements(plan: Plan, keys: Sequence[str], ids: Sequence[str]) -> list[str]:
+    """每条具体要求都要分给一个小节，或写明不适用的理由。"""
+    if not ids:
+        return []
+    given = plan.get("要求")
+    if not isinstance(given, dict):
+        return [f"缺少“要求”分配：{', '.join(ids)} 每条都要分给一个小节。"]
+    errors = []
+    for rid in ids:
+        value = str(given.get(rid) or "").strip()
+        if value in keys:
+            continue
+        if value.startswith(NOT_APPLICABLE):
+            if len(value[len(NOT_APPLICABLE) :].strip("：: ")) >= REASON_MIN_CHARS:
+                continue
+            errors.append(f"要求 {rid} 写了{NOT_APPLICABLE}但没写理由。")
+        elif not value:
+            errors.append(f"要求 {rid} 没有分配到小节。")
+        else:
+            errors.append(f"要求 {rid} 分到了不存在的小节「{value}」。")
+    return errors
+
+
+def assigned(plan: Plan, key: str, requirements: Sequence[Mapping[str, str]]) -> list[str]:
+    """分给某个小节的具体要求（写作时逐条落实）。"""
+    given = plan.get("要求") or {}
+    return [f"{r['id']} {r['text']}" for r in requirements if str(given.get(r["id"])) == key]
+
+
 def validate(
-    plan: Plan, brief: str, keys: Sequence[str], budget: UnitBudget | None = None
+    plan: Plan,
+    brief: str,
+    keys: Sequence[str],
+    budget: UnitBudget | None = None,
+    requirement_ids: Sequence[str] = (),
 ) -> list[str]:
     """校验规划结果，返回问题清单（空表示通过）。会就地清理指回和多余的单元键。
 
@@ -260,11 +310,13 @@ def validate(
         brief: 客户交底，规划里的数字必须出自这里。
         keys: 全部小节编号。
         budget: 篇幅信息；不给时不校验单元。
+        requirement_ids: 资料里具体要求的编号；给了就要求每条都分到小节或写明不适用的理由。
     """
     errors = _check_units(plan, budget) if budget else []
     texts: list[str] = []
     errors += _check_points(plan, keys, texts)
     errors += _check_sections(plan, keys, texts)
+    errors += _check_requirements(plan, keys, requirement_ids)
     return errors + _check_numbers(brief, texts)
 
 

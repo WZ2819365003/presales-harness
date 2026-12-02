@@ -173,3 +173,37 @@ def test_writer_slot_gets_the_library_guide_not_the_whole_original(tmp_path, mon
     brief = writer.section_slots(ctx, spec)["交底"]
     assert "必须先翻查资料" in brief and "资料库/01-调研纪要/" in brief
     assert "整份客户原文" not in brief
+
+
+class RequirementsPool(FakePool):
+    """目录整理时给出具体要求：电费账单给两条，调研纪要给空列表。"""
+
+    def ask(self, session, label, slots, *, agent="writer"):
+        self.calls.append((session, label, agent))
+        if "分段" in label:
+            return json.dumps({"概要": "分段要点"}, ensure_ascii=False), {}
+        text = slots[next(iter(slots))]
+        reqs = ["峰段电价 1.14 元/kWh [S101]", "储能舱防火间距不小于 12 米 [S102]"]
+        value = {"摘要": "摘要", "概览": "概览", "要求": reqs if "电费账单" in text else []}
+        return json.dumps(value, ensure_ascii=False), {}
+
+
+def test_requirements_are_listed_per_folder_and_numbered_across_the_library(tmp_path):
+    lib = library.build(_ctx(tmp_path, RequirementsPool())[0], _blocks(), {})
+    reqs = lib.requirements
+    assert [r["id"] for r in reqs] == ["R1", "R2"]
+    assert reqs[1]["text"].startswith("储能舱防火间距") and reqs[1]["source"] == "三年电费账单.xlsx"
+    root = tmp_path / library.FOLDER
+    assert (root / "01-调研纪要" / "要求.md").read_text() == "（无）\n", "没有要求也算合格"
+    assert "防火间距" in (root / "02-三年电费账单" / "要求.md").read_text()
+
+
+def test_library_without_requirements_is_rebuilt(tmp_path):
+    library.build(_ctx(tmp_path, FakePool())[0], _blocks(), {})
+    manifest = tmp_path / library.FOLDER / "manifest.json"
+    old = json.loads(manifest.read_text())
+    old.pop("version")
+    manifest.write_text(json.dumps(old, ensure_ascii=False))
+    again = RequirementsPool()
+    lib = library.build(_ctx(tmp_path, again)[0], _blocks(), {})
+    assert again.calls and not lib.reused and len(lib.requirements) == 2
