@@ -7,7 +7,7 @@ import { focusOf, liveBoard, livePanel } from "./adapt";
 import type { LiveState } from "./live";
 import { useRunBoard } from "./useRunBoard";
 
-function Finish({ id, state, replay }: { id: string; state: LiveState; replay: () => void }) {
+function Finish({ id, state, replay, download }: { id: string; state: LiveState; replay: () => void; download: boolean }) {
   const seconds = state.first && state.last ? (state.last - state.first) / 1000 : 0;
   return (
     <div className="flex flex-wrap items-end justify-between gap-6">
@@ -22,9 +22,11 @@ function Finish({ id, state, replay }: { id: string; state: LiveState; replay: (
         <button type="button" onClick={replay} className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm transition-colors hover:border-foreground/40">
           <RotateCcw className="size-4" /> 从头回放
         </button>
-        <a href={`/api/runs/${id}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
-          <Download className="size-4" /> 下载 Word
-        </a>
+        {download && (
+          <a href={`/api/runs/${id}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
+            <Download className="size-4" /> 下载 Word
+          </a>
+        )}
       </div>
     </div>
   );
@@ -63,9 +65,10 @@ export function useBoardProps(id: string, board: ReturnType<typeof useRunBoard>,
           <p className="mt-1 text-muted-foreground">修好原因或提高预算后续跑，会从检查点接着跑。</p>
         </div>
       ) : state.run.status === "finished" && (atEnd || !terminal) ? (
-        <Finish id={id} state={state} replay={() => { setPicked(null); replay.restart(); }} />
+        // 工作台里下载按钮在最底下的进度条右端，这里不重复
+        <Finish id={id} state={state} download={!compact} replay={() => { setPicked(null); replay.restart(); }} />
       ) : (
-        <EventFeed rows={state.feed.map((e) => ({ time: fmt(e.at), label: e.label, message: e.message }))} />
+        <EventFeed max={compact ? 3 : 6} rows={state.feed.map((e) => ({ time: fmt(e.at), label: e.label, message: e.message }))} />
       ),
   };
 }
@@ -78,15 +81,5 @@ export function RunBoardView({ id, board }: { id: string; board: ReturnType<type
   if (!board.structured) {
     return <p className="p-8 text-sm text-muted-foreground">这一轮运行早于结构化事件（2026-12-02 之前），没有看板数据。</p>;
   }
-  return (
-    <div>
-      {board.terminal && (
-        <div className="flex items-center justify-end gap-3 px-8 pt-3">
-          <span className="text-xs text-muted-foreground">回放这一轮</span>
-          <Playback {...board.replay} duration={board.duration} />
-        </div>
-      )}
-      <BoardBody {...props} />
-    </div>
-  );
+  return <BoardBody {...props} toolbar={board.terminal ? <Playback {...board.replay} duration={board.duration} /> : undefined} />;
 }

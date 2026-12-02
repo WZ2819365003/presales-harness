@@ -7,7 +7,7 @@ import { clock } from "../demo/replay";
 import type { LiveState } from "../run/live";
 import { RunBoardView } from "../run/RunBoardView";
 import { useRunBoard } from "../run/useRunBoard";
-import { ArtifactRow } from "./ArtifactRow";
+import { TaskFooter } from "./ArtifactRow";
 import { Composer } from "./Composer";
 import { taskKind } from "./tasks";
 
@@ -126,7 +126,7 @@ function TaskFrame({
   const tone = { live: "text-primary", ok: "text-success", warn: "text-warning", error: "text-destructive", idle: "text-muted-foreground" }[status.tone];
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <header className="flex items-baseline gap-4 px-8 pt-6 pb-4">
+      <header className="flex items-baseline gap-4 px-8 pt-5 pb-3">
         <h1 className="min-w-0 truncate font-serif text-2xl font-semibold">{title}</h1>
         <span className={cn("shrink-0 text-sm", tone)}>{status.label}</span>
       </header>
@@ -137,12 +137,12 @@ function TaskFrame({
           <TabsTrigger value="result" className="flex-none rounded-none px-0 pb-2.5">成品</TabsTrigger>
         </TabsList>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <TabsContent value="board">{board}</TabsContent>
+          <TabsContent value="board" className="h-full">{board}</TabsContent>
           <TabsContent value="context">{context}</TabsContent>
           <TabsContent value="result">{result}</TabsContent>
         </div>
       </Tabs>
-      <footer className="space-y-3 border-t border-border bg-background px-8 py-4">{footer}</footer>
+      {footer}
     </div>
   );
 }
@@ -163,10 +163,12 @@ function RunTask({ id }: { id: string }) {
       context={meta ? <RunContext state={state} /> : null}
       result={meta ? <RunResult id={id} state={state} /> : null}
       footer={
-        <>
-          <Composer disabledNote="修改要求（如“第三章写保守一点”）在第一版之后开放" />
-          <ArtifactRow state={meta ? state : null} downloadHref={state.run.status === "finished" ? `/api/runs/${id}/download` : null} onOpen={setTab} />
-        </>
+        <TaskFooter
+          state={meta ? state : null}
+          downloadHref={state.run.status === "finished" ? `/api/runs/${id}/download` : null}
+          onOpen={setTab}
+          composer={<Composer disabledNote="修改要求（如“第三章写保守一点”）在第一版之后开放" />}
+        />
       }
     />
   );
@@ -252,10 +254,13 @@ function IntakeTask({ id }: { id: string }) {
       }
       result={<Empty>确认开写、写完之后，Word 会出现在这里。</Empty>}
       footer={
-        <>
-          <Composer disabledNote="资料确认开写后，可以在这里提修改要求（第一版之后开放）" />
-          <ArtifactRow state={null} intakeStatus={intake.status} downloadHref={null} onOpen={setTab} />
-        </>
+        <TaskFooter
+          state={null}
+          intakeStatus={intake.status}
+          downloadHref={null}
+          onOpen={setTab}
+          composer={<Composer disabledNote="资料确认开写后，可以在这里提修改要求（第一版之后开放）" />}
+        />
       }
     />
   );
