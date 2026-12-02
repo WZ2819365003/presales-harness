@@ -14,7 +14,7 @@ import re
 import subprocess
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -78,11 +78,20 @@ def _now() -> str:
 class Ledger:
     """上下文账本：每次模型调用一行。"""
 
-    def __init__(self, work: Path, meter: BudgetMeter | None = None) -> None:
-        """账本写在 work/logs/context-ledger.jsonl；给了计费表就顺带记费用、查预算。"""
+    def __init__(
+        self,
+        work: Path,
+        meter: BudgetMeter | None = None,
+        on_record: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
+        """账本写在 work/logs/context-ledger.jsonl；给了计费表就顺带记费用、查预算。
+
+        on_record：每记一行就把这行交给它（运行看板用来实时推“模型调用”事件）。
+        """
         self.path = work / "logs/context-ledger.jsonl"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.meter = meter
+        self.on_record = on_record
         self._lock = threading.Lock()
 
     def record(self, **row: Any) -> None:
@@ -94,11 +103,12 @@ class Ledger:
         cost = 0.0
         if self.meter is not None and not row.get("replayed") and "cost" not in row:
             cost = self.meter.price_call(row.get("tokens") or {})
-        line = json.dumps(
-            {"time": _now(), **row, "cost": row.get("cost", cost)}, ensure_ascii=False
-        )
+        entry = {"time": _now(), **row, "cost": row.get("cost", cost)}
+        line = json.dumps(entry, ensure_ascii=False)
         with self._lock, self.path.open("a") as out:
             out.write(line + "\n")
+        if self.on_record is not None:
+            self.on_record(entry)
         tokens = row.get("tokens") or {}
         observability.log.info(
             "model_call", call=row.get("call"), role=row.get("role"), chapter=row.get("chapter"),

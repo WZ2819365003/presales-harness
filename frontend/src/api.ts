@@ -65,7 +65,19 @@ export type Estimate = {
   budget_per_run: number;
 };
 
-export type RunEvent = { label: string; message: string; time: string; seq: number; detail?: string };
+/** 结构化事件（AG-UI 格式，后端见 presales/domain/run_events.py）。 */
+export type AgEvent = {
+  type: string;
+  timestamp?: number;
+  stepName?: string;
+  metadata?: Record<string, unknown>;
+  name?: string;
+  value?: unknown;
+  message?: string;
+  code?: string;
+  result?: Record<string, unknown>;
+};
+export type RunEvent = { label: string; message: string; time: string; seq: number; detail?: string; ag?: AgEvent };
 export type Stage = { stage: string; status: string; attempts: number };
 export type RunDetail = {
   id: string;

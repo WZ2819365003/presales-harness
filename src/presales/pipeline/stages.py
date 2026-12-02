@@ -28,6 +28,7 @@ from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
 from presales.domain import pricing as pricing_rules
+from presales.domain import run_events as ag
 from presales.domain.evidence import CUSTOMER_TEXT
 from presales.domain.pricing import TokenPrice
 from presales.llm import mini_bridge
@@ -109,13 +110,18 @@ class RunFiles:
             write_json(self.path, job)
             return job
 
-    def append_event(self, label: str, message: str, detail: str = "") -> dict[str, Any]:
-        """追加事件并返回它（带顺序号 seq，从 0 开始）。"""
+    def append_event(
+        self, label: str, message: str, detail: str = "", ag: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """追加事件并返回它（带顺序号 seq，从 0 开始）。ag 是结构化事件，补上毫秒时间戳。"""
         with self._lock:
             job = self.load()
-            entry: dict[str, Any] = {"label": label, "message": message, "time": _now().isoformat()}
+            now = _now()
+            entry: dict[str, Any] = {"label": label, "message": message, "time": now.isoformat()}
             if detail:
                 entry["detail"] = detail[:10000]
+            if ag:
+                entry["ag"] = {**ag, "timestamp": int(now.timestamp() * 1000)}
             entry["seq"] = len(job["events"])
             job["events"].append(entry)
             write_json(self.path, job)
@@ -141,10 +147,12 @@ class _Run:
     files: RunFiles
     deps: StageDeps
 
-    def event(self, label: str, message: str, detail: str = "") -> None:
-        entry = self.files.append_event(label, message, detail)
+    def event(
+        self, label: str, message: str, detail: str = "", *, ag: dict[str, Any] | None = None
+    ) -> None:
+        entry = self.files.append_event(label, message, detail, ag)
         with self.deps.db.begin() as session:
-            stage_store.add_event(session, self.run_id, _now(), label, message)
+            stage_store.add_event(session, self.run_id, _now(), entry)
         self.deps.sink(self.run_id, entry)
 
     def set_status(self, status: str, **fields: Any) -> None:
@@ -172,7 +180,18 @@ def _writer_pool(run: _Run, job: dict[str, Any]) -> Iterator[tuple[Any, Any]]:
     work, config = run.files.work, run.deps.config
     cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
     meter = _meter(run, job)
-    ledger = sessions.Ledger(work, meter)
+
+    def announce(row: dict[str, Any]) -> None:
+        tokens = row.get("tokens") or {}
+        run.event(
+            "调用",
+            f"{row.get('call')} 完成，{row.get('seconds') or 0} 秒，"
+            f"输入 {tokens.get('input', 0)} / 缓存 {tokens.get('cache_read', 0)} / "
+            f"输出 {tokens.get('output', 0)} token",
+            ag=ag.model_call(row),
+        )
+
+    ledger = sessions.Ledger(work, meter, on_record=announce)
     if job.get("replay") is not None:
         rows = replay.load(run.files.run_dir / REPLAY_CASSETTE)
         pool = replay.ReplaySessions(work, ledger, cap, config.context, rows)
@@ -311,8 +330,15 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
     stage = pending[0]
     with deps.db.begin() as session:
         attempt = stage_store.begin_stage(session, run_id, stage, _now())
+    if run.files.load()["status"] == QUEUED:
+        # 新开的或续跑重新排队的一轮：在 AG-UI 里各算一次运行
+        run.event("开始", "运行开始。", ag=ag.run_started(run_id))
     run.set_status(STAGE_STATUS[stage], error=None)
-    run.event("阶段", f"开始{stage}阶段（第 {attempt} 次）")
+    run.event(
+        "阶段",
+        f"开始{stage}阶段（第 {attempt} 次）",
+        ag=ag.step_started(ag.STAGE + stage, attempt=attempt),
+    )
     observability.bind_run(run_id=run_id, stage=stage, attempt=attempt)
     observability.log.info("stage_started")
     started = time.time()
@@ -330,7 +356,11 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         _sync_paused_calls(run)
         run.set_status(BUDGET_HALTED, error=message, retry_phase=stage)
         run.event("预算", f"{message}；已停在{stage}阶段。", message)
-        run.event(END_LABEL, "运行因预算暂停：提高预算后 retry 会从检查点接着跑。")
+        run.event(
+            END_LABEL,
+            "运行因预算暂停：提高预算后 retry 会从检查点接着跑。",
+            ag=ag.run_error(message, "budget"),
+        )
         raise StageFailedError(message) from error
     except Exception as error:  # noqa: BLE001 - 任何失败都要落进检查点，再交给人工续跑
         message = _redact(str(error) or type(error).__name__)[:6600]
@@ -340,13 +370,17 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         _sync_paused_calls(run)
         run.set_status(FAILED, error=message, retry_phase=stage)
         run.event("失败", f"{stage}阶段失败，可从检查点续跑。", message)
-        run.event(END_LABEL, "运行暂停：修好原因后 retry 会从这个阶段接着跑。")
+        run.event(
+            END_LABEL,
+            "运行暂停：修好原因后 retry 会从这个阶段接着跑。",
+            ag=ag.run_error(message, stage),
+        )
         raise StageFailedError(message) from error
     with deps.db.begin() as session:
         stage_store.end_stage(session, run_id, stage, _now(), checkpoint)
     spent = sessions.Ledger(run.files.work).spent()
     observability.log.info("stage_finished", seconds=round(time.time() - started, 1), spent=spent)
-    run.event("阶段", f"{stage}阶段完成")
+    run.event("阶段", f"{stage}阶段完成", ag=ag.step_finished(ag.STAGE + stage, attempt=attempt))
     if len(pending) > 1:
         return pending[1]
     _finish(run, run_dir)
@@ -383,9 +417,18 @@ def _finish(run: _Run, run_dir: Path) -> None:
         _sync_paused_calls(run)
         run.set_status(FAILED, error=message, retry_phase="finish")
         run.event("失败", "交付归档失败，可从收尾续跑。", message)
-        run.event(END_LABEL, "运行暂停：修好归档问题后可续跑。")
+        run.event(END_LABEL, "运行暂停：修好归档问题后可续跑。", ag=ag.run_error(message, "finish"))
         raise StageFailedError(message) from error
-    run.event(END_LABEL, "运行完成，Word 已交付并已写入账本。")
+    job = run.files.load()
+    run.event(
+        END_LABEL,
+        "运行完成，Word 已交付并已写入账本。",
+        ag=ag.run_finished(
+            run.run_id,
+            filename=job.get("filename"),
+            cost=round(sessions.Ledger(run.files.work).spent(), 4),
+        ),
+    )
 
 
 @dataclass(frozen=True)

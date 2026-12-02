@@ -46,6 +46,7 @@ dev = [
   "import-linter>=2.1",
   "detect-secrets>=1.5",
   "httpx>=0.29.0",
+  "ag-ui-protocol==1.0.0",
 ]
 
 [build-system]

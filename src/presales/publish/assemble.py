@@ -15,6 +15,7 @@ from typing import Any
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
+from presales.domain import run_events
 from presales.domain.text import insert_blocks
 from presales.finance import charts, report
 from presales.runtime import harness, harness_hooks
@@ -154,7 +155,11 @@ def _commit_chapters(work: Path, approved: Mapping[str, Mapping[str, str]], even
                 harness_hooks.commit_chapter(work, key)
             except harness_hooks.HookBlockedError as error:
                 raise PublishError(f"第{key}章写后 Hook 未放行：{str(error)[-3300:]}") from error
-        event("Hook", f"第 {key} 章写后检查通过（五个原有钩子）")
+        event(
+            "Hook",
+            f"第 {key} 章写后检查通过（五个原有钩子）",
+            ag=run_events.custom("gate.chapter", {"chapter": key, "passed": True}),
+        )
 
 
 def _write_provenance(
@@ -219,7 +224,11 @@ def publish(
             if not manifest.is_file():
                 raise PublishError("装配未生成 Word 暂存清单。")
             _check_word_figures(project / read_json(manifest)["docx"], floor)
-        event("发布", f"{args[-1]} 已完成，退出码 {result.returncode}")
+        event(
+            "发布",
+            f"{args[-1]} 已完成，退出码 {result.returncode}",
+            ag=run_events.custom("publish.step", {"step": args[-1], "exit": result.returncode}),
+        )
     output = work / "project/输出" / project_config["单文件输出名"]
     if not output.is_file():
         raise PublishError("发布未生成 Word。")
@@ -228,5 +237,9 @@ def publish(
     deliver = work.parent / "交付"
     deliver.mkdir(exist_ok=True)
     shutil.copy2(output, deliver / output.name)
-    event("交付", f"Word 已放入 交付/{output.name}")
+    event(
+        "交付",
+        f"Word 已放入 交付/{output.name}",
+        ag=run_events.custom("delivered", {"filename": output.name, "figures": count}),
+    )
     return {"filename": output.name, "material_path": "workspace", "figure_count": count}

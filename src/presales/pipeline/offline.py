@@ -54,8 +54,8 @@ def run_offline(
     job = {**scenario, **materials.validate_payload(payload, config), "writer": options.writer}
     events: list[tuple[str, str]] = []
 
-    def event(label: str, message: str, detail: str = "") -> None:
-        del detail
+    def event(label: str, message: str, detail: str = "", *, ag: dict | None = None) -> None:
+        del detail, ag
         events.append((label, message))
 
     prepared = materials.prepare(work, job, event, paths.engine)

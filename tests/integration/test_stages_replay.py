@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
@@ -107,3 +108,51 @@ def test_images_failure_after_writing_reuses_final_drafts(tmp_path, monkeypatch)
     monkeypatch.setattr(writer, "write_section", lambda *a, **kw: pytest.fail("正文不应重写"))
     stages.requeue_failed(deps, run_id, run_dir)
     assert stages.run_next_stage(deps, run_id, run_dir) == "publish"
+
+
+def test_replayed_run_emits_valid_ag_ui_events(tmp_path):
+    """运行看板靠结构化事件还原状态：每条都要符合 AG-UI 官方模型，并且覆盖整条流水线。"""
+    import os
+
+    from ag_ui.core import Event
+    from pydantic import TypeAdapter
+
+    from presales.storage.ledger_db import Event as EventRow
+
+    deps, run_id, run_dir = _replayed_run(tmp_path, "agui")
+    while stages.run_next_stage(deps, run_id, run_dir):
+        pass
+    events = stages.RunFiles(run_dir).load()["events"]
+    structured = [e["ag"] for e in events if "ag" in e]
+
+    adapter = TypeAdapter(Event)
+    for ag in structured:
+        adapter.validate_python(ag)  # 字段名、类型都要过官方校验
+
+    kinds = [a["type"] for a in structured]
+    steps = lambda kind: [a["stepName"] for a in structured if a["type"] == kind]  # noqa: E731
+    customs = lambda name: [a["value"] for a in structured if a.get("name") == name]  # noqa: E731
+    assert kinds[0] == "RUN_STARTED" and kinds[-1] == "RUN_FINISHED"
+    assert steps("STEP_STARTED")[:2] == ["stage:write", "material"]
+    for stage in ("write", "publish", "diagnose"):
+        assert f"stage:{stage}" in steps("STEP_FINISHED")
+    assert "plan" in steps("STEP_FINISHED")
+    sections = {s for s in steps("STEP_FINISHED") if s.startswith("section:")}
+    assert len(sections) == 8, sections
+    assert {s for s in steps("STEP_STARTED") if s.startswith("section:")} == sections
+    ledger = (run_dir / "workspace/logs/context-ledger.jsonl").read_text().splitlines()
+    assert len(customs("model.call")) == len(ledger), "每次模型调用都有一条事件"
+    assert customs("figure") and customs("delivered")
+    assert all(a["timestamp"] > 0 for a in structured)
+
+    with deps.db() as session:
+        query = session.query(EventRow).filter(EventRow.run_id == run_id)
+        rows = query.filter(EventRow.kind.isnot(None)).all()
+        assert len(rows) == len(structured), "结构化事件也进了数据库"
+
+    # 给前端测试用的样本：PRESALES_WRITE_EVENT_FIXTURE=路径 时写出（不带时间，便于比对）
+    target = os.environ.get("PRESALES_WRITE_EVENT_FIXTURE")
+    if target:
+        keep = ("label", "message", "seq", "ag", "time")
+        sample = [{k: e[k] for k in keep if k in e} for e in events]
+        Path(target).write_text(json.dumps(sample, ensure_ascii=False, indent=1))
