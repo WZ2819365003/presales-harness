@@ -108,3 +108,30 @@ def test_replica_orders_dedupes_and_asks_for_resync():
     assert replica.receive({"seq": 3, "event": d3}) == "applied"
     assert replica.state == s3
     assert replica.receive(snap) == "duplicate"  # 旧快照不会把状态拉回去
+
+
+def test_first_commit_is_always_a_snapshot_the_receiver_accepts():
+    state, event = core.apply(core.empty(), [core.run_status("running")])
+    assert event["type"] == "STATE_SNAPSHOT"
+    replica = core.Replica()
+    assert replica.receive({"seq": 1, "event": event}) == "applied"
+    assert replica.receive({"seq": 2, "event": event}) == "resync", "快照版本与序号对不上"
+
+
+def test_unsafe_keys_and_out_of_subtree_nodes_are_rejected():
+    state = _tree()
+    with pytest.raises(FlowError):
+        core.apply(state, [core.note("d", core.message("x", "y"), meta={"constructor": 1})])
+    with pytest.raises(FlowError):
+        core.apply(state, [core.replace_children("a", [declare("z", "Z")])])  # parent=None
+
+
+def test_new_attempt_restarts_from_any_status_and_interrupt_fails_live_nodes():
+    state = _tree()
+    state, _ = core.apply(state, [status("d", "running"), status("d", "done")])
+    state, _ = core.apply(state, [status("d", "running", attempt=5)])
+    assert state["nodes"]["d"]["attempt"] == 5
+    again, nothing = core.apply(state, [status("d", "running", attempt=5)])
+    assert nothing is None, "同一次尝试重复开始什么也不改"
+    state, _ = core.apply(state, [core.interrupt(core.message("i", "中断"))])
+    assert state["nodes"]["d"]["status"] == "failed"

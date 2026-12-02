@@ -259,13 +259,15 @@ def write_waves(
         min_inline_figures=floor - figure_rules.fixed,
     )
     resume = _resume_waves(ctx)
+    if resume:
+        ctx.event("规划", "复用检查点里的规划", ag=ag.custom("plan.reused", {}))
     value = resume["plan"] if resume else planner.make_plan(ctx, sections, budget)
     evidence = _section_evidence(ctx, value, headings, resume)
     need = _figure_need(ctx, floor, value, budget)
     waves: dict[int, list[str]] = {}
     for key in materials:
         waves.setdefault(int(key[1:]), []).append(key)
-    # 分工定了（新规划或续跑复用）：一次性告诉看板这轮写作分几批、每批哪几节
+    # 分工定了、复用哪些批次也定了（检查点和会话已核对）：这是本次写作尝试的起点
     ctx.event(
         "分工",
         "；".join(f"第 {o} 批 {len(keys)} 节" for o, keys in sorted(waves.items())),
@@ -275,6 +277,7 @@ def write_waves(
                 "waves": {str(o): keys for o, keys in sorted(waves.items())},
                 "headings": headings,
                 "resumed": resume is not None,
+                "reused_waves": list(resume["waves_done"]) if resume else [],
             },
         ),  # fmt: skip
     )
@@ -301,13 +304,14 @@ def write_waves(
                 bodies[key] = future.result()
                 cards[key] = plan_rules.card(key, headings[key], bodies[key], value)
             planner.save_cards(ctx.work, cards)
-            ctx.event(
-                "状态板",
-                f"第 {order} 批 {len(jobs)} 节定稿，摘要卡已更新",
-                ag=ag.custom("wave.done", {"wave": order, "sections": list(jobs)}),
-            )
             finished_waves.append(order)
             _save_waves(ctx, value, (bodies, cards), finished_waves, complete=order == max(waves))
+            # 检查点写成之后才算这一批完成：此前崩溃，续跑会重写这一批
+            ctx.event(
+                "状态板",
+                f"第 {order} 批 {len(jobs)} 节定稿，摘要卡与检查点已保存",
+                ag=ag.custom("wave.done", {"wave": order, "sections": list(jobs)}),
+            )
     return bodies
 
 
@@ -471,6 +475,12 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
     inject_lessons(ctx, store)
     ruler = read_json(paths.ruler)
     slots = sorted(ctx.config.figures.technical_slots)
+    ctx.event(
+        "配图",
+        f"技术图 {len(slots)} 张与写作并行生成",
+        ag=ag.custom("figures.declared", {"kind": "technical",
+                                          "slots": [{"slot": s} for s in slots]}),
+    )  # fmt: skip
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(slots)) as pool:
         technical = {
             slot: pool.submit(

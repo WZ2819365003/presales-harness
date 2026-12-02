@@ -124,6 +124,8 @@ class FlowState(Base):
     """已提交的事件数；等于最后一条事件的 seq。"""
     state: Mapped[dict[str, Any]] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    """已收下的来源事件数（flow_sources 的最大序号）。"""
 
 
 class FlowEvent(Base):
@@ -143,6 +145,32 @@ class FlowEvent(Base):
     body: Mapped[dict[str, Any]] = mapped_column(JSON)
     source_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
     """来源事件的幂等键（同一来源事件重复投递只记一次）。"""
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class FlowSource(Base):
+    """投影的来源事件（发件箱）：业务每发一条结构化事件就按序记一行，树由这些行推导。
+
+    和树的更新同一事务写入；投影失败也照样记下（outcome=failed），之后可以从头重建整棵树。
+    """
+
+    __tablename__ = "flow_sources"
+    __table_args__ = (
+        UniqueConstraint("flow_id", "src_seq", name="uq_flow_sources_seq"),
+        UniqueConstraint("flow_id", "event_id", name="uq_flow_sources_event"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    flow_id: Mapped[str] = mapped_column(String(80), index=True)
+    src_seq: Mapped[int] = mapped_column(Integer)
+    event_id: Mapped[str] = mapped_column(String(64))
+    """来源事件的唯一编号（发事件时生成）；同一条重复投递只记一次。"""
+    writer: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    """发出事件的执行者（尝试标识，如 write#2）；与运行无关的事件为空。"""
+    body: Mapped[dict[str, Any]] = mapped_column(JSON)
+    outcome: Mapped[str] = mapped_column(String(12))
+    """applied（改了树）、unchanged、rejected（过期执行者）、failed（投影出错）、pending（等重建）。"""
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

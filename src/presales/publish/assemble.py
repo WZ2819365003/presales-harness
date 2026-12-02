@@ -112,14 +112,27 @@ def move_trailing_table_captions(body: str) -> str:
     return _TRAILING_CAPTION.sub(move, body)
 
 
-def finalize(work: Path, job: Mapping[str, Any], parts: Assembly) -> dict[str, dict[str, str]]:
+def finalize(
+    work: Path, job: Mapping[str, Any], parts: Assembly, event: EventFn | None = None
+) -> dict[str, dict[str, str]]:
     """画测算图、放图、拼测算章，把四章候选稿写进 中间件/已审。
 
     Returns:
         已审清单：章号 → {"draft": 草稿文件名}。
     """
     project = work / "project"
+    if event is not None:
+        slots = [{"slot": k, "caption": FIGURE_SLOTS[k][2]} for k in NUMERIC_SLOTS]
+        event(
+            "测算图",
+            f"绘制测算图 {len(slots)} 张",
+            ag=run_events.custom("figures.declared", {"kind": "calc", "slots": slots}),
+        )
     scenarios = _place_numeric_charts(work, parts)
+    for key in NUMERIC_SLOTS if event is not None else ():
+        event("测算图", f"{key} 由锁定测算引擎绘制",
+              ag=run_events.custom("figure", {"slot": key, "kind": "calc",
+                                              "caption": FIGURE_SLOTS[key][2]}))  # fmt: skip
     _place_figures(work, parts)
     low = min(row["净现值万元"] for row in scenarios)
     high = max(row["净现值万元"] for row in scenarios)
@@ -149,12 +162,27 @@ def _commit_chapters(work: Path, approved: Mapping[str, Mapping[str, str]], even
     project = work / "project"
     for ack in ("逐块撰写", "收益测算"):
         (project / "配置" / f".skill_ack_{ack}").touch()
+    event("Hook", f"{len(approved)} 章依次过写后检查",
+          ag=run_events.custom("gates.declared", {"chapters": list(approved)}))  # fmt: skip
     for key in approved:
-        if not harness_hooks.chapter_checked(work, key):
-            try:
-                harness_hooks.commit_chapter(work, key)
-            except harness_hooks.HookBlockedError as error:
-                raise PublishError(f"第{key}章写后 Hook 未放行：{str(error)[-3300:]}") from error
+        if harness_hooks.chapter_checked(work, key):
+            event("Hook", f"第 {key} 章上次已通过写后检查，复用",
+                  ag=run_events.custom("gate.chapter", {"chapter": key, "passed": True,
+                                                        "reused": True}))  # fmt: skip
+            continue
+        event(
+            "Hook",
+            f"第 {key} 章写后检查开始",
+            ag=run_events.custom("gate.chapter", {"chapter": key, "phase": "started"}),
+        )
+        try:
+            harness_hooks.commit_chapter(work, key)
+        except harness_hooks.HookBlockedError as error:
+            reason = str(error)[-3300:]
+            event("Hook", f"第 {key} 章写后检查未放行", reason,
+                  ag=run_events.custom("gate.chapter", {"chapter": key, "passed": False,
+                                                        "reason": reason[-200:]}))  # fmt: skip
+            raise PublishError(f"第{key}章写后 Hook 未放行：{reason}") from error
         event(
             "Hook",
             f"第 {key} 章写后检查通过（五个原有钩子）",
@@ -197,6 +225,10 @@ def _check_word_figures(word: Path, floor: int) -> int:
     return count
 
 
+def _step_name(args: tuple[str, ...]) -> str:
+    return args[-1].lstrip("-")
+
+
 def publish(
     work: Path,
     project_config: Mapping[str, Any],
@@ -210,15 +242,28 @@ def publish(
         PublishError: 钩子没放行或没有生成 Word。
     """
     _commit_chapters(work, approved, event)
+    event("检查", "登记配图留痕、收尾预检",
+          ag=run_events.custom("publish.check", {"phase": "started"}))  # fmt: skip
     _write_provenance(work, approved, figures)
     harness.run_gate(work, "check_figure_provenance.py")
     harness_hooks.closeout(work)
+    event(
+        "检查", "配图留痕与收尾预检通过", ag=run_events.custom("publish.check", {"phase": "done"})
+    )
+    steps = [_step_name(args) for _, args in _RELEASE_STEPS]
+    event("发布", f"出件 {len(steps)} 步：{'、'.join(steps)}",
+          ag=run_events.custom("publish.planned", {"steps": steps}))  # fmt: skip
     floor = read_json(work / "logs/figure-floor.json")["floor"]
     project = work / "project"
     manifest = project / _STAGING_MANIFEST
     for script, args in _RELEASE_STEPS:
         if args == ("--stage-only",):
             manifest.unlink(missing_ok=True)
+        event(
+            "发布",
+            f"{_step_name(args)} 开始",
+            ag=run_events.custom("publish.step", {"step": _step_name(args), "phase": "started"}),
+        )
         result = harness.run_gate(work, script, *args)
         if args == ("--stage-only",):
             if not manifest.is_file():
@@ -227,7 +272,10 @@ def publish(
         event(
             "发布",
             f"{args[-1]} 已完成，退出码 {result.returncode}",
-            ag=run_events.custom("publish.step", {"step": args[-1], "exit": result.returncode}),
+            ag=run_events.custom(
+                "publish.step",
+                {"step": _step_name(args), "phase": "done", "exit": result.returncode},
+            ),  # fmt: skip
         )
     output = work / "project/输出" / project_config["单文件输出名"]
     if not output.is_file():
@@ -237,9 +285,5 @@ def publish(
     deliver = work.parent / "交付"
     deliver.mkdir(exist_ok=True)
     shutil.copy2(output, deliver / output.name)
-    event(
-        "交付",
-        f"Word 已放入 交付/{output.name}",
-        ag=run_events.custom("delivered", {"filename": output.name, "figures": count}),
-    )
+    # “Word 可下载”由调用方在写好下载所需的文件名之后再宣布
     return {"filename": output.name, "material_path": "workspace", "figure_count": count}

@@ -52,3 +52,31 @@ def test_snapshot_then_ordered_deltas_then_complete(tmp_path):
     again = _frames(client.get("/api/flows/X/stream").text)
     assert again[0][1]["seq"] == 5 and again[-1][0] == "complete"
     assert client.get("/api/flows/X/snapshot").json()["seq"] == 5
+
+
+class _BrokenBus(MemoryBus):
+    """Redis 坏了：订阅直接抛错。"""
+
+    def subscribe(self, run_id):
+        raise ConnectionError("模拟：Redis 不可用")
+
+
+def test_stream_survives_a_broken_bus_and_a_failed_then_resumed_flow(tmp_path):
+    deps = make_deps(tmp_path, Sink())
+    client = TestClient(create_app(Services(deps, _BrokenBus(), lambda run_id: None)))
+    flow_store.commit(deps.db, "Y", lambda s: [declare("a", "A"), run_status("running")])
+
+    def later():
+        for ops in ([status("a", "running")], [status("a", "failed"), run_status("failed")],
+                    [status("a", "running"), run_status("running")],
+                    [status("a", "done"), status("a", "done")], [run_status("done")]):  # fmt: skip
+            time.sleep(0.3)
+            flow_store.commit(deps.db, "Y", lambda s, ops=ops: ops)
+
+    worker = threading.Thread(target=later)
+    worker.start()
+    frames = _frames(client.get("/api/flows/Y/stream").text)
+    worker.join()
+    flows = [f[1] for f in frames if f[0] == "flow"]
+    assert frames[-1][0] == "complete", "总线坏了也靠查库收到全部事件"
+    assert [f["seq"] for f in flows] == list(range(1, 7)), "失败后不断流，续跑的事件照样推送"

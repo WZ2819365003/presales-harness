@@ -2,7 +2,7 @@
  "name": "售前方案（录制回放）",
  "events": [
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
    "seq": 1,
    "event": {
     "type": "STATE_SNAPSHOT",
@@ -76,12 +76,94 @@
         "text": "等规划分工"
        }
       },
+      "figures": {
+       "id": "figures",
+       "parent": "write",
+       "kind": "group",
+       "label": "配图",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:technical": {
+       "id": "fig:technical",
+       "parent": "figures",
+       "kind": "group",
+       "label": "技术图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:inline": {
+       "id": "fig:inline",
+       "parent": "figures",
+       "kind": "group",
+       "label": "正文插图",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "figures.waiting",
+        "params": {},
+        "text": "等两批正文定稿"
+       }
+      },
       "publish": {
        "id": "publish",
        "parent": null,
        "kind": "stage",
        "label": "出件",
        "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:calc": {
+       "id": "fig:calc",
+       "parent": "publish",
+       "kind": "group",
+       "label": "测算图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "gates": {
+       "id": "gates",
+       "parent": "publish",
+       "kind": "group",
+       "label": "章节闸",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "checks": {
+       "id": "checks",
+       "parent": "publish",
+       "kind": "task",
+       "label": "留痕与收尾检查",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "release": {
+       "id": "release",
+       "parent": "publish",
+       "kind": "group",
+       "label": "出件步骤",
+       "order": 3,
        "layout": "column",
        "origin": "harness",
        "status": "declared",
@@ -137,10 +219,35 @@
        "source": "plan",
        "target": "writing"
       },
-      "writing->publish": {
-       "id": "writing->publish",
+      "material->fig:technical": {
+       "id": "material->fig:technical",
+       "source": "material",
+       "target": "fig:technical"
+      },
+      "writing->fig:inline": {
+       "id": "writing->fig:inline",
        "source": "writing",
-       "target": "publish"
+       "target": "fig:inline"
+      },
+      "figures->fig:calc": {
+       "id": "figures->fig:calc",
+       "source": "figures",
+       "target": "fig:calc"
+      },
+      "fig:calc->gates": {
+       "id": "fig:calc->gates",
+       "source": "fig:calc",
+       "target": "gates"
+      },
+      "gates->checks": {
+       "id": "gates->checks",
+       "source": "gates",
+       "target": "checks"
+      },
+      "checks->release": {
+       "id": "checks->release",
+       "source": "checks",
+       "target": "release"
       },
       "publish->word": {
        "id": "publish->word",
@@ -162,7 +269,7 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
    "seq": 2,
    "event": {
     "type": "STATE_DELTA",
@@ -182,7 +289,7 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
    "seq": 3,
    "event": {
     "type": "STATE_DELTA",
@@ -207,16 +314,27 @@
       "op": "add",
       "path": "/nodes/write/message",
       "value": {
-       "code": "step.started",
+       "code": "stage.started",
        "params": {},
-       "text": "进行中"
+       "text": "第 1 次"
+      }
+     },
+     {
+      "op": "add",
+      "path": "/lease",
+      "value": {
+       "token": "write#1",
+       "rank": [
+        0,
+        1
+       ]
       }
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
    "seq": 4,
    "event": {
     "type": "STATE_DELTA",
@@ -250,7 +368,7 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
    "seq": 5,
    "event": {
     "type": "STATE_DELTA",
@@ -285,16 +403,469 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
    "seq": 6,
    "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 6,
+     "status": "running",
+     "nodes": {
+      "intake": {
+       "id": "intake",
+       "parent": null,
+       "kind": "stage",
+       "label": "资料与交底",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "intake.confirmed",
+        "params": {},
+        "text": "已整理并确认"
+       }
+      },
+      "write": {
+       "id": "write",
+       "parent": null,
+       "kind": "stage",
+       "label": "撰写",
+       "order": 1,
+       "layout": "row",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1,
+       "message": {
+        "code": "stage.started",
+        "params": {},
+        "text": "第 1 次"
+       }
+      },
+      "material": {
+       "id": "material",
+       "parent": "write",
+       "kind": "task",
+       "label": "取材",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "material.done",
+        "params": {
+         "sections": 8
+        },
+        "text": "8 节取材"
+       }
+      },
+      "plan": {
+       "id": "plan",
+       "parent": "write",
+       "kind": "task",
+       "label": "统稿规划",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "writing": {
+       "id": "writing",
+       "parent": "write",
+       "kind": "group",
+       "label": "写作",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "writing.waiting",
+        "params": {},
+        "text": "等规划分工"
+       }
+      },
+      "figures": {
+       "id": "figures",
+       "parent": "write",
+       "kind": "group",
+       "label": "配图",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:technical": {
+       "id": "fig:technical",
+       "parent": "figures",
+       "kind": "group",
+       "label": "技术图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:inline": {
+       "id": "fig:inline",
+       "parent": "figures",
+       "kind": "group",
+       "label": "正文插图",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "figures.waiting",
+        "params": {},
+        "text": "等两批正文定稿"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "stage",
+       "label": "出件",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:calc": {
+       "id": "fig:calc",
+       "parent": "publish",
+       "kind": "group",
+       "label": "测算图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "gates": {
+       "id": "gates",
+       "parent": "publish",
+       "kind": "group",
+       "label": "章节闸",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "checks": {
+       "id": "checks",
+       "parent": "publish",
+       "kind": "task",
+       "label": "留痕与收尾检查",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "release": {
+       "id": "release",
+       "parent": "publish",
+       "kind": "group",
+       "label": "出件步骤",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "diagnose": {
+       "id": "diagnose",
+       "parent": null,
+       "kind": "stage",
+       "label": "诊断",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "word": {
+       "id": "word",
+       "parent": null,
+       "kind": "task",
+       "label": "Word 可下载",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "finish": {
+       "id": "finish",
+       "parent": null,
+       "kind": "task",
+       "label": "运行完成",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "img:11": {
+       "id": "img:11",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "11",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": null,
+        "text": null
+       }
+      },
+      "img:21": {
+       "id": "img:21",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "21",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": null,
+        "text": null
+       }
+      },
+      "img:22": {
+       "id": "img:22",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "22",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": null,
+        "text": null
+       }
+      }
+     },
+     "edges": {
+      "intake->material": {
+       "id": "intake->material",
+       "source": "intake",
+       "target": "material"
+      },
+      "material->plan": {
+       "id": "material->plan",
+       "source": "material",
+       "target": "plan"
+      },
+      "plan->writing": {
+       "id": "plan->writing",
+       "source": "plan",
+       "target": "writing"
+      },
+      "material->fig:technical": {
+       "id": "material->fig:technical",
+       "source": "material",
+       "target": "fig:technical"
+      },
+      "writing->fig:inline": {
+       "id": "writing->fig:inline",
+       "source": "writing",
+       "target": "fig:inline"
+      },
+      "figures->fig:calc": {
+       "id": "figures->fig:calc",
+       "source": "figures",
+       "target": "fig:calc"
+      },
+      "fig:calc->gates": {
+       "id": "fig:calc->gates",
+       "source": "fig:calc",
+       "target": "gates"
+      },
+      "gates->checks": {
+       "id": "gates->checks",
+       "source": "gates",
+       "target": "checks"
+      },
+      "checks->release": {
+       "id": "checks->release",
+       "source": "checks",
+       "target": "release"
+      },
+      "publish->word": {
+       "id": "publish->word",
+       "source": "publish",
+       "target": "word"
+      },
+      "publish->diagnose": {
+       "id": "publish->diagnose",
+       "source": "publish",
+       "target": "diagnose"
+      },
+      "diagnose->finish": {
+       "id": "diagnose->finish",
+       "source": "diagnose",
+       "target": "finish"
+      }
+     },
+     "lease": {
+      "token": "write#1",
+      "rank": [
+       0,
+       1
+      ]
+     }
+    }
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 7,
+   "event": {
     "type": "STATE_DELTA",
-    "base": 5,
+    "base": 6,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 6
+      "value": 7
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/figures/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/figures/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:technical/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:technical/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:11/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:11/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:11/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 8,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 7,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 8
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:21/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 9,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 8,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 9
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:22/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 10,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 9,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 10
      },
      {
       "op": "replace",
@@ -319,16 +890,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 7,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 11,
    "event": {
     "type": "STATE_DELTA",
-    "base": 6,
+    "base": 10,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 7
+      "value": 11
      },
      {
       "op": "replace",
@@ -359,13 +930,13 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 8,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 12,
    "event": {
     "type": "STATE_SNAPSHOT",
     "snapshot": {
      "schema": "flowtree/1",
-     "version": 8,
+     "version": 12,
      "status": "running",
      "nodes": {
       "intake": {
@@ -395,9 +966,9 @@
        "status": "running",
        "attempt": 1,
        "message": {
-        "code": "step.started",
+        "code": "stage.started",
         "params": {},
-        "text": "进行中"
+        "text": "第 1 次"
        }
       },
       "material": {
@@ -456,12 +1027,94 @@
         "text": "2 批 8 节"
        }
       },
+      "figures": {
+       "id": "figures",
+       "parent": "write",
+       "kind": "group",
+       "label": "配图",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1
+      },
+      "fig:technical": {
+       "id": "fig:technical",
+       "parent": "figures",
+       "kind": "group",
+       "label": "技术图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1
+      },
+      "fig:inline": {
+       "id": "fig:inline",
+       "parent": "figures",
+       "kind": "group",
+       "label": "正文插图",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "figures.waiting",
+        "params": {},
+        "text": "等两批正文定稿"
+       }
+      },
       "publish": {
        "id": "publish",
        "parent": null,
        "kind": "stage",
        "label": "出件",
        "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:calc": {
+       "id": "fig:calc",
+       "parent": "publish",
+       "kind": "group",
+       "label": "测算图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "gates": {
+       "id": "gates",
+       "parent": "publish",
+       "kind": "group",
+       "label": "章节闸",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "checks": {
+       "id": "checks",
+       "parent": "publish",
+       "kind": "task",
+       "label": "留痕与收尾检查",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "release": {
+       "id": "release",
+       "parent": "publish",
+       "kind": "group",
+       "label": "出件步骤",
+       "order": 3,
        "layout": "column",
        "origin": "harness",
        "status": "declared",
@@ -500,6 +1153,66 @@
        "status": "declared",
        "attempt": 0
       },
+      "img:11": {
+       "id": "img:11",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "11",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "running",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.started",
+        "params": {},
+        "text": "生成中"
+       }
+      },
+      "img:21": {
+       "id": "img:21",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "21",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "running",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.started",
+        "params": {},
+        "text": "生成中"
+       }
+      },
+      "img:22": {
+       "id": "img:22",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "22",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "running",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.started",
+        "params": {},
+        "text": "生成中"
+       }
+      },
       "wave:1": {
        "id": "wave:1",
        "parent": "writing",
@@ -508,7 +1221,7 @@
        "order": 0,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:11": {
@@ -519,7 +1232,7 @@
        "order": 0,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:21": {
@@ -530,7 +1243,7 @@
        "order": 1,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:31": {
@@ -541,7 +1254,7 @@
        "order": 2,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:41": {
@@ -552,7 +1265,7 @@
        "order": 3,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "wave:2": {
@@ -563,7 +1276,7 @@
        "order": 1,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:12": {
@@ -574,7 +1287,7 @@
        "order": 0,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:22": {
@@ -585,7 +1298,7 @@
        "order": 1,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:32": {
@@ -596,7 +1309,7 @@
        "order": 2,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       },
       "sec:42": {
@@ -607,7 +1320,7 @@
        "order": 3,
        "layout": "column",
        "origin": "plan",
-       "status": "declared",
+       "status": "planned",
        "attempt": 0
       }
      },
@@ -627,10 +1340,35 @@
        "source": "plan",
        "target": "writing"
       },
-      "writing->publish": {
-       "id": "writing->publish",
+      "material->fig:technical": {
+       "id": "material->fig:technical",
+       "source": "material",
+       "target": "fig:technical"
+      },
+      "writing->fig:inline": {
+       "id": "writing->fig:inline",
        "source": "writing",
-       "target": "publish"
+       "target": "fig:inline"
+      },
+      "figures->fig:calc": {
+       "id": "figures->fig:calc",
+       "source": "figures",
+       "target": "fig:calc"
+      },
+      "fig:calc->gates": {
+       "id": "fig:calc->gates",
+       "source": "fig:calc",
+       "target": "gates"
+      },
+      "gates->checks": {
+       "id": "gates->checks",
+       "source": "gates",
+       "target": "checks"
+      },
+      "checks->release": {
+       "id": "checks->release",
+       "source": "checks",
+       "target": "release"
       },
       "publish->word": {
        "id": "publish->word",
@@ -652,21 +1390,58 @@
        "source": "wave:1",
        "target": "wave:2"
       }
+     },
+     "lease": {
+      "token": "write#1",
+      "rank": [
+       0,
+       1
+      ]
      }
     }
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 9,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 13,
    "event": {
     "type": "STATE_DELTA",
-    "base": 8,
+    "base": 12,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 9
+      "value": 13
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22/message/text",
+      "value": "占位图：试点三阶段与放行依据"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 14,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 13,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 14
      },
      {
       "op": "replace",
@@ -687,114 +1462,6 @@
       "op": "replace",
       "path": "/nodes/wave:1/attempt",
       "value": 1
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:21/status",
-      "value": "running"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:21/attempt",
-      "value": 1
-     },
-     {
-      "op": "add",
-      "path": "/nodes/sec:21/message",
-      "value": {
-       "code": "section.draft",
-       "params": {
-        "draft": 1
-       },
-       "text": "第 1 稿"
-      }
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 10,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 9,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 10
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:41/status",
-      "value": "running"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:41/attempt",
-      "value": 1
-     },
-     {
-      "op": "add",
-      "path": "/nodes/sec:41/message",
-      "value": {
-       "code": "section.draft",
-       "params": {
-        "draft": 1
-       },
-       "text": "第 1 稿"
-      }
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 11,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 10,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 11
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:31/status",
-      "value": "running"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:31/attempt",
-      "value": 1
-     },
-     {
-      "op": "add",
-      "path": "/nodes/sec:31/message",
-      "value": {
-       "code": "section.draft",
-       "params": {
-        "draft": 1
-       },
-       "text": "第 1 稿"
-      }
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 12,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 11,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 12
      },
      {
       "op": "replace",
@@ -821,46 +1488,184 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 13,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 15,
    "event": {
     "type": "STATE_DELTA",
-    "base": 12,
+    "base": 14,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 13
+      "value": 15
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:41/status",
-      "value": "returned"
+      "path": "/nodes/img:11/status",
+      "value": "done"
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:41/message/code",
-      "value": "section.returned"
+      "path": "/nodes/img:11/message/code",
+      "value": "figure.done"
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:41/message/text",
-      "value": "第 1 稿退回修改"
+      "path": "/nodes/img:11/message/text",
+      "value": "占位图：洁净厂房动力区与公共动力站接入示意"
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 14,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 16,
    "event": {
     "type": "STATE_DELTA",
-    "base": 13,
+    "base": 15,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 14
+      "value": 16
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:21/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:21/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/sec:21/message",
+      "value": {
+       "code": "section.draft",
+       "params": {
+        "draft": 1
+       },
+       "text": "第 1 稿"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 17,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 16,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 17
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:31/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:31/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/sec:31/message",
+      "value": {
+       "code": "section.draft",
+       "params": {
+        "draft": 1
+       },
+       "text": "第 1 稿"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 18,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 17,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 18
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21/message/text",
+      "value": "占位图：只读接入、基线回放与人工审批的平台分层"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 19,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 18,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 19
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/sec:41/message",
+      "value": {
+       "code": "section.draft",
+       "params": {
+        "draft": 1
+       },
+       "text": "第 1 稿"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 20,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 19,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 20
      },
      {
       "op": "replace",
@@ -891,51 +1696,71 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 15,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 21,
    "event": {
     "type": "STATE_DELTA",
-    "base": 14,
+    "base": 20,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 15
+      "value": 21
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:41/status",
-      "value": "running"
+      "path": "/nodes/sec:21/message/code",
+      "value": "section.expand"
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:41/message/code",
+      "path": "/nodes/sec:21/message/text",
+      "value": "第 1 稿篇幅不足，扩写"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 22,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 21,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 22
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:21/message/code",
       "value": "section.draft"
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:41/message/params/draft",
+      "path": "/nodes/sec:21/message/params/draft",
       "value": 2
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:41/message/text",
+      "path": "/nodes/sec:21/message/text",
       "value": "第 2 稿（改写）"
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 16,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 23,
    "event": {
     "type": "STATE_DELTA",
-    "base": 15,
+    "base": 22,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 16
+      "value": 23
      },
      {
       "op": "replace",
@@ -956,16 +1781,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 17,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 24,
    "event": {
     "type": "STATE_DELTA",
-    "base": 16,
+    "base": 23,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 17
+      "value": 24
      },
      {
       "op": "replace",
@@ -991,96 +1816,51 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 18,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 25,
    "event": {
     "type": "STATE_DELTA",
-    "base": 17,
+    "base": 24,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 18
+      "value": 25
      },
      {
       "op": "replace",
-      "path": "/nodes/sec:21/message/code",
-      "value": "section.expand"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:21/message/text",
-      "value": "第 1 稿篇幅不足，扩写"
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 19,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 18,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 19
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:21/message/code",
-      "value": "section.draft"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:21/message/params/draft",
-      "value": 2
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:21/message/text",
-      "value": "第 2 稿（改写）"
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 20,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 19,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 20
+      "path": "/nodes/sec:41/status",
+      "value": "returned"
      },
      {
       "op": "replace",
       "path": "/nodes/sec:41/message/code",
-      "value": "section.expand"
+      "value": "section.returned"
      },
      {
       "op": "replace",
       "path": "/nodes/sec:41/message/text",
-      "value": "第 2 稿篇幅不足，扩写"
+      "value": "第 1 稿退回修改"
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 21,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 26,
    "event": {
     "type": "STATE_DELTA",
-    "base": 20,
+    "base": 25,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 21
+      "value": 26
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/status",
+      "value": "running"
      },
      {
       "op": "replace",
@@ -1090,67 +1870,27 @@
      {
       "op": "replace",
       "path": "/nodes/sec:41/message/params/draft",
-      "value": 3
+      "value": 2
      },
      {
       "op": "replace",
       "path": "/nodes/sec:41/message/text",
-      "value": "第 3 稿（改写）"
+      "value": "第 2 稿（改写）"
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 22,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 27,
    "event": {
     "type": "STATE_DELTA",
-    "base": 21,
+    "base": 26,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 22
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:11/status",
-      "value": "done"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:11/message/code",
-      "value": "section.accepted"
-     },
-     {
-      "op": "add",
-      "path": "/nodes/sec:11/message/params/han",
-      "value": 2531
-     },
-     {
-      "op": "add",
-      "path": "/nodes/sec:11/message/params/target",
-      "value": 2980
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:11/message/text",
-      "value": "第 2 稿通过 · 2531 字 / 2980"
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 23,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 22,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 23
+      "value": 27
      },
      {
       "op": "replace",
@@ -1181,21 +1921,111 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 24,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 28,
    "event": {
     "type": "STATE_DELTA",
-    "base": 23,
+    "base": 27,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 24
+      "value": 28
      },
      {
       "op": "replace",
-      "path": "/nodes/wave:1/status",
+      "path": "/nodes/sec:11/status",
       "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:11/message/code",
+      "value": "section.accepted"
+     },
+     {
+      "op": "add",
+      "path": "/nodes/sec:11/message/params/han",
+      "value": 2531
+     },
+     {
+      "op": "add",
+      "path": "/nodes/sec:11/message/params/target",
+      "value": 2980
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:11/message/text",
+      "value": "第 2 稿通过 · 2531 字 / 2980"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 29,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 28,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 29
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/message/code",
+      "value": "section.expand"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/message/text",
+      "value": "第 2 稿篇幅不足，扩写"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 30,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 29,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 30
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/message/code",
+      "value": "section.draft"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/message/params/draft",
+      "value": 3
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:41/message/text",
+      "value": "第 3 稿（改写）"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 31,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 30,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 31
      },
      {
       "op": "replace",
@@ -1226,16 +2056,21 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 25,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 32,
    "event": {
     "type": "STATE_DELTA",
-    "base": 24,
+    "base": 31,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 25
+      "value": 32
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/wave:1/status",
+      "value": "done"
      },
      {
       "op": "add",
@@ -1243,23 +2078,23 @@
       "value": {
        "code": "wave.done",
        "params": {},
-       "text": "定稿"
+       "text": "定稿，检查点已保存"
       }
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 26,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 33,
    "event": {
     "type": "STATE_DELTA",
-    "base": 25,
+    "base": 32,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 26
+      "value": 33
      },
      {
       "op": "replace",
@@ -1296,16 +2131,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 27,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 34,
    "event": {
     "type": "STATE_DELTA",
-    "base": 26,
+    "base": 33,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 27
+      "value": 34
      },
      {
       "op": "replace",
@@ -1332,16 +2167,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 28,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 35,
    "event": {
     "type": "STATE_DELTA",
-    "base": 27,
+    "base": 34,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 28
+      "value": 35
      },
      {
       "op": "replace",
@@ -1368,16 +2203,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 29,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 36,
    "event": {
     "type": "STATE_DELTA",
-    "base": 28,
+    "base": 35,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 29
+      "value": 36
      },
      {
       "op": "replace",
@@ -1404,16 +2239,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 30,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 37,
    "event": {
     "type": "STATE_DELTA",
-    "base": 29,
+    "base": 36,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 30
+      "value": 37
      },
      {
       "op": "replace",
@@ -1444,16 +2279,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 31,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 38,
    "event": {
     "type": "STATE_DELTA",
-    "base": 30,
+    "base": 37,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 31
+      "value": 38
      },
      {
       "op": "replace",
@@ -1474,41 +2309,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 32,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 39,
    "event": {
     "type": "STATE_DELTA",
-    "base": 31,
+    "base": 38,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 32
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:42/message/code",
-      "value": "section.expand"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:42/message/text",
-      "value": "第 1 稿篇幅不足，扩写"
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 33,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 32,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 33
+      "value": 39
      },
      {
       "op": "replace",
@@ -1534,46 +2344,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 34,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 40,
    "event": {
     "type": "STATE_DELTA",
-    "base": 33,
+    "base": 39,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 34
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:42/message/code",
-      "value": "section.draft"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:42/message/params/draft",
-      "value": 2
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:42/message/text",
-      "value": "第 2 稿（改写）"
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 35,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 34,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 35
+      "value": 40
      },
      {
       "op": "replace",
@@ -1604,16 +2384,126 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 36,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 41,
    "event": {
     "type": "STATE_DELTA",
-    "base": 35,
+    "base": 40,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 36
+      "value": 41
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:42/message/code",
+      "value": "section.expand"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:42/message/text",
+      "value": "第 1 稿篇幅不足，扩写"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 42,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 41,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 42
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:42/message/code",
+      "value": "section.draft"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:42/message/params/draft",
+      "value": 2
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:42/message/text",
+      "value": "第 2 稿（改写）"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 43,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 42,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 43
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:22/message/code",
+      "value": "section.expand"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:22/message/text",
+      "value": "第 2 稿篇幅不足，扩写"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 44,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 43,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 44
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:22/message/code",
+      "value": "section.draft"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:22/message/params/draft",
+      "value": 3
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/sec:22/message/text",
+      "value": "第 3 稿（改写）"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 45,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 44,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 45
      },
      {
       "op": "replace",
@@ -1644,86 +2534,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 37,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 46,
    "event": {
     "type": "STATE_DELTA",
-    "base": 36,
+    "base": 45,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 37
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:22/message/code",
-      "value": "section.expand"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:22/message/text",
-      "value": "第 2 稿篇幅不足，扩写"
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 38,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 37,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 38
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:22/message/code",
-      "value": "section.draft"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:22/message/params/draft",
-      "value": 3
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/sec:22/message/text",
-      "value": "第 3 稿（改写）"
-     }
-    ]
-   }
-  },
-  {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 39,
-   "event": {
-    "type": "STATE_DELTA",
-    "base": 38,
-    "delta": [
-     {
-      "op": "replace",
-      "path": "/version",
-      "value": 39
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/write/status",
-      "value": "done"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/writing/status",
-      "value": "done"
-     },
-     {
-      "op": "replace",
-      "path": "/nodes/wave:2/status",
-      "value": "done"
+      "value": 46
      },
      {
       "op": "replace",
@@ -1754,16 +2574,21 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 40,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 47,
    "event": {
     "type": "STATE_DELTA",
-    "base": 39,
+    "base": 46,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 40
+      "value": 47
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/wave:2/status",
+      "value": "done"
      },
      {
       "op": "add",
@@ -1771,23 +2596,1224 @@
       "value": {
        "code": "wave.done",
        "params": {},
-       "text": "定稿"
+       "text": "定稿，检查点已保存"
       }
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 41,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 48,
+   "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 48,
+     "status": "running",
+     "nodes": {
+      "intake": {
+       "id": "intake",
+       "parent": null,
+       "kind": "stage",
+       "label": "资料与交底",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "intake.confirmed",
+        "params": {},
+        "text": "已整理并确认"
+       }
+      },
+      "write": {
+       "id": "write",
+       "parent": null,
+       "kind": "stage",
+       "label": "撰写",
+       "order": 1,
+       "layout": "row",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1,
+       "message": {
+        "code": "stage.started",
+        "params": {},
+        "text": "第 1 次"
+       }
+      },
+      "material": {
+       "id": "material",
+       "parent": "write",
+       "kind": "task",
+       "label": "取材",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "material.done",
+        "params": {
+         "sections": 8
+        },
+        "text": "8 节取材"
+       }
+      },
+      "plan": {
+       "id": "plan",
+       "parent": "write",
+       "kind": "task",
+       "label": "统稿规划",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "plan.done",
+        "params": {
+         "points": 12,
+         "units": 30
+        },
+        "text": "12 个要点 · 30 个单元"
+       }
+      },
+      "writing": {
+       "id": "writing",
+       "parent": "write",
+       "kind": "group",
+       "label": "写作",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1,
+       "message": {
+        "code": "writing.planned",
+        "params": {
+         "waves": 2,
+         "sections": 8
+        },
+        "text": "2 批 8 节"
+       }
+      },
+      "figures": {
+       "id": "figures",
+       "parent": "write",
+       "kind": "group",
+       "label": "配图",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1
+      },
+      "fig:technical": {
+       "id": "fig:technical",
+       "parent": "figures",
+       "kind": "group",
+       "label": "技术图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1
+      },
+      "fig:inline": {
+       "id": "fig:inline",
+       "parent": "figures",
+       "kind": "group",
+       "label": "正文插图",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "figures.planned",
+        "params": {},
+        "text": "8 张"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "stage",
+       "label": "出件",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fig:calc": {
+       "id": "fig:calc",
+       "parent": "publish",
+       "kind": "group",
+       "label": "测算图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "gates": {
+       "id": "gates",
+       "parent": "publish",
+       "kind": "group",
+       "label": "章节闸",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "checks": {
+       "id": "checks",
+       "parent": "publish",
+       "kind": "task",
+       "label": "留痕与收尾检查",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "release": {
+       "id": "release",
+       "parent": "publish",
+       "kind": "group",
+       "label": "出件步骤",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "diagnose": {
+       "id": "diagnose",
+       "parent": null,
+       "kind": "stage",
+       "label": "诊断",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "word": {
+       "id": "word",
+       "parent": null,
+       "kind": "task",
+       "label": "Word 可下载",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "finish": {
+       "id": "finish",
+       "parent": null,
+       "kind": "task",
+       "label": "运行完成",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "img:11": {
+       "id": "img:11",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "11",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：洁净厂房动力区与公共动力站接入示意"
+       }
+      },
+      "img:21": {
+       "id": "img:21",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "21",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：只读接入、基线回放与人工审批的平台分层"
+       }
+      },
+      "img:22": {
+       "id": "img:22",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "22",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：试点三阶段与放行依据"
+       }
+      },
+      "wave:1": {
+       "id": "wave:1",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 1 批",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:11": {
+       "id": "sec:11",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "11 资源现状与证据缺口",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2531,
+         "target": 2980
+        },
+        "text": "第 2 稿通过 · 2531 字 / 2980"
+       }
+      },
+      "sec:21": {
+       "id": "sec:21",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "21 平台分层与业务闭环",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2829,
+         "target": 3110
+        },
+        "text": "第 2 稿通过 · 2829 字 / 3110"
+       }
+      },
+      "sec:31": {
+       "id": "sec:31",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "31 测算边界与参数口径",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 702,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 702 字"
+       }
+      },
+      "sec:41": {
+       "id": "sec:41",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "41 投资决策与推进条件",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 2418,
+         "target": 2950
+        },
+        "text": "第 3 稿通过 · 2418 字 / 2950"
+       }
+      },
+      "wave:2": {
+       "id": "wave:2",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 2 批",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:12": {
+       "id": "sec:12",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "12 建设需求与验收口径",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 3430,
+         "target": 3015
+        },
+        "text": "第 1 稿通过 · 3430 字 / 3015"
+       }
+      },
+      "sec:22": {
+       "id": "sec:22",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "22 实施阶段与进入条件",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 3342,
+         "target": 4005
+        },
+        "text": "第 3 稿通过 · 3342 字 / 4005"
+       }
+      },
+      "sec:32": {
+       "id": "sec:32",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "32 现金流与投资回收",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 633,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 633 字"
+       }
+      },
+      "sec:42": {
+       "id": "sec:42",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "42 风险归属与处置安排",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2173,
+         "target": 4005
+        },
+        "text": "第 2 稿通过 · 2173 字 / 4005"
+       }
+      },
+      "img:11a": {
+       "id": "img:11a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "11a GMP质量把关边界",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "11",
+        "text": "3b259ab99b80"
+       }
+      },
+      "img:12a": {
+       "id": "img:12a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12a 甲站只读点表确认关系",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       }
+      },
+      "img:12b": {
+       "id": "img:12b",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12b 乙站离线仿真产物关系",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       }
+      },
+      "img:12c": {
+       "id": "img:12c",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12c 暂停与恢复记录链路",
+       "order": 3,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       }
+      },
+      "img:21a": {
+       "id": "img:21a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "21a 分层数据与计划流",
+       "order": 4,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "21",
+        "text": "eae93978beaa"
+       }
+      },
+      "img:22a": {
+       "id": "img:22a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "22a 三阶段串行放行",
+       "order": 5,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "22",
+        "text": "27ef72fb3b2a"
+       }
+      },
+      "img:41a": {
+       "id": "img:41a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "41a 有条件实施决策路径",
+       "order": 6,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "41",
+        "text": "930c8808e295"
+       }
+      },
+      "img:42a": {
+       "id": "img:42a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "42a 点号通信异常处置路径",
+       "order": 7,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": "42",
+        "text": "fdc18509de18"
+       }
+      }
+     },
+     "edges": {
+      "intake->material": {
+       "id": "intake->material",
+       "source": "intake",
+       "target": "material"
+      },
+      "material->plan": {
+       "id": "material->plan",
+       "source": "material",
+       "target": "plan"
+      },
+      "plan->writing": {
+       "id": "plan->writing",
+       "source": "plan",
+       "target": "writing"
+      },
+      "material->fig:technical": {
+       "id": "material->fig:technical",
+       "source": "material",
+       "target": "fig:technical"
+      },
+      "writing->fig:inline": {
+       "id": "writing->fig:inline",
+       "source": "writing",
+       "target": "fig:inline"
+      },
+      "figures->fig:calc": {
+       "id": "figures->fig:calc",
+       "source": "figures",
+       "target": "fig:calc"
+      },
+      "fig:calc->gates": {
+       "id": "fig:calc->gates",
+       "source": "fig:calc",
+       "target": "gates"
+      },
+      "gates->checks": {
+       "id": "gates->checks",
+       "source": "gates",
+       "target": "checks"
+      },
+      "checks->release": {
+       "id": "checks->release",
+       "source": "checks",
+       "target": "release"
+      },
+      "publish->word": {
+       "id": "publish->word",
+       "source": "publish",
+       "target": "word"
+      },
+      "publish->diagnose": {
+       "id": "publish->diagnose",
+       "source": "publish",
+       "target": "diagnose"
+      },
+      "diagnose->finish": {
+       "id": "diagnose->finish",
+       "source": "diagnose",
+       "target": "finish"
+      },
+      "wave:1->wave:2": {
+       "id": "wave:1->wave:2",
+       "source": "wave:1",
+       "target": "wave:2"
+      }
+     },
+     "lease": {
+      "token": "write#1",
+      "rank": [
+       0,
+       1
+      ]
+     }
+    }
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 49,
    "event": {
     "type": "STATE_DELTA",
-    "base": 40,
+    "base": 48,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 41
+      "value": 49
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:inline/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:inline/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:11a/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:11a/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:11a/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 50,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 49,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 50
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12a/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12a/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:12a/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 51,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 50,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 51
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12b/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12b/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:12b/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 52,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 51,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 52
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12c/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12c/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:12c/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 53,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 52,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 53
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21a/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21a/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:21a/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 54,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 53,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 54
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:11a/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:11a/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:11a/message/text",
+      "value": "占位图：GMP质量把关边界"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 55,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 54,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 55
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22a/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22a/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:22a/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 56,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 55,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 56
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:42a/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:42a/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:42a/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 57,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 56,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 57
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12a/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12a/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12a/message/text",
+      "value": "占位图：甲站只读点表确认关系"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 58,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 57,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 58
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:41a/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:41a/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:41a/message",
+      "value": {
+       "code": "figure.started",
+       "params": {},
+       "text": "生成中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 59,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 58,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 59
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12b/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12b/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12b/message/text",
+      "value": "占位图：乙站离线仿真产物关系"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 60,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 59,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 60
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12c/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12c/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:12c/message/text",
+      "value": "占位图：暂停与恢复记录链路"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 61,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 60,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 61
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21a/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21a/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:21a/message/text",
+      "value": "占位图：分层数据与计划流"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 62,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 61,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 62
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22a/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22a/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:22a/message/text",
+      "value": "占位图：三阶段串行放行"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 63,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 62,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 63
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:42a/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:42a/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:42a/message/text",
+      "value": "占位图：点号通信异常处置路径"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 64,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 63,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 64
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:41a/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:41a/message/code",
+      "value": "figure.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:41a/message/text",
+      "value": "占位图：有条件实施决策路径"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 65,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 64,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 65
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/write/status",
+      "value": "done"
      },
      {
       "op": "replace",
@@ -1798,21 +3824,41 @@
       "op": "replace",
       "path": "/nodes/write/message/text",
       "value": "完成"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/writing/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/figures/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:technical/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:inline/status",
+      "value": "done"
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 42,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 66,
    "event": {
     "type": "STATE_DELTA",
-    "base": 41,
+    "base": 65,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 42
+      "value": 66
      },
      {
       "op": "replace",
@@ -1828,6 +3874,2974 @@
       "op": "add",
       "path": "/nodes/publish/message",
       "value": {
+       "code": "stage.started",
+       "params": {},
+       "text": "第 1 次"
+      }
+     },
+     {
+      "op": "replace",
+      "path": "/lease/token",
+      "value": "publish#1"
+     },
+     {
+      "op": "replace",
+      "path": "/lease/rank",
+      "value": [
+       1,
+       1
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 67,
+   "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 67,
+     "status": "running",
+     "nodes": {
+      "intake": {
+       "id": "intake",
+       "parent": null,
+       "kind": "stage",
+       "label": "资料与交底",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "intake.confirmed",
+        "params": {},
+        "text": "已整理并确认"
+       }
+      },
+      "write": {
+       "id": "write",
+       "parent": null,
+       "kind": "stage",
+       "label": "撰写",
+       "order": 1,
+       "layout": "row",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "step.done",
+        "params": {},
+        "text": "完成"
+       }
+      },
+      "material": {
+       "id": "material",
+       "parent": "write",
+       "kind": "task",
+       "label": "取材",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "material.done",
+        "params": {
+         "sections": 8
+        },
+        "text": "8 节取材"
+       }
+      },
+      "plan": {
+       "id": "plan",
+       "parent": "write",
+       "kind": "task",
+       "label": "统稿规划",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "plan.done",
+        "params": {
+         "points": 12,
+         "units": 30
+        },
+        "text": "12 个要点 · 30 个单元"
+       }
+      },
+      "writing": {
+       "id": "writing",
+       "parent": "write",
+       "kind": "group",
+       "label": "写作",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "writing.planned",
+        "params": {
+         "waves": 2,
+         "sections": 8
+        },
+        "text": "2 批 8 节"
+       }
+      },
+      "figures": {
+       "id": "figures",
+       "parent": "write",
+       "kind": "group",
+       "label": "配图",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "fig:technical": {
+       "id": "fig:technical",
+       "parent": "figures",
+       "kind": "group",
+       "label": "技术图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "fig:inline": {
+       "id": "fig:inline",
+       "parent": "figures",
+       "kind": "group",
+       "label": "正文插图",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "figures.planned",
+        "params": {},
+        "text": "8 张"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "stage",
+       "label": "出件",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1,
+       "message": {
+        "code": "stage.started",
+        "params": {},
+        "text": "第 1 次"
+       }
+      },
+      "fig:calc": {
+       "id": "fig:calc",
+       "parent": "publish",
+       "kind": "group",
+       "label": "测算图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "gates": {
+       "id": "gates",
+       "parent": "publish",
+       "kind": "group",
+       "label": "章节闸",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "checks": {
+       "id": "checks",
+       "parent": "publish",
+       "kind": "task",
+       "label": "留痕与收尾检查",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "release": {
+       "id": "release",
+       "parent": "publish",
+       "kind": "group",
+       "label": "出件步骤",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "diagnose": {
+       "id": "diagnose",
+       "parent": null,
+       "kind": "stage",
+       "label": "诊断",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "word": {
+       "id": "word",
+       "parent": null,
+       "kind": "task",
+       "label": "Word 可下载",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "finish": {
+       "id": "finish",
+       "parent": null,
+       "kind": "task",
+       "label": "运行完成",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "img:11": {
+       "id": "img:11",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "11",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：洁净厂房动力区与公共动力站接入示意"
+       }
+      },
+      "img:21": {
+       "id": "img:21",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "21",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：只读接入、基线回放与人工审批的平台分层"
+       }
+      },
+      "img:22": {
+       "id": "img:22",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "22",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：试点三阶段与放行依据"
+       }
+      },
+      "wave:1": {
+       "id": "wave:1",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 1 批",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:11": {
+       "id": "sec:11",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "11 资源现状与证据缺口",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2531,
+         "target": 2980
+        },
+        "text": "第 2 稿通过 · 2531 字 / 2980"
+       }
+      },
+      "sec:21": {
+       "id": "sec:21",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "21 平台分层与业务闭环",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2829,
+         "target": 3110
+        },
+        "text": "第 2 稿通过 · 2829 字 / 3110"
+       }
+      },
+      "sec:31": {
+       "id": "sec:31",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "31 测算边界与参数口径",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 702,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 702 字"
+       }
+      },
+      "sec:41": {
+       "id": "sec:41",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "41 投资决策与推进条件",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 2418,
+         "target": 2950
+        },
+        "text": "第 3 稿通过 · 2418 字 / 2950"
+       }
+      },
+      "wave:2": {
+       "id": "wave:2",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 2 批",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:12": {
+       "id": "sec:12",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "12 建设需求与验收口径",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 3430,
+         "target": 3015
+        },
+        "text": "第 1 稿通过 · 3430 字 / 3015"
+       }
+      },
+      "sec:22": {
+       "id": "sec:22",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "22 实施阶段与进入条件",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 3342,
+         "target": 4005
+        },
+        "text": "第 3 稿通过 · 3342 字 / 4005"
+       }
+      },
+      "sec:32": {
+       "id": "sec:32",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "32 现金流与投资回收",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 633,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 633 字"
+       }
+      },
+      "sec:42": {
+       "id": "sec:42",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "42 风险归属与处置安排",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2173,
+         "target": 4005
+        },
+        "text": "第 2 稿通过 · 2173 字 / 4005"
+       }
+      },
+      "img:11a": {
+       "id": "img:11a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "11a GMP质量把关边界",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "11",
+        "text": "3b259ab99b80"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：GMP质量把关边界"
+       }
+      },
+      "img:12a": {
+       "id": "img:12a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12a 甲站只读点表确认关系",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：甲站只读点表确认关系"
+       }
+      },
+      "img:12b": {
+       "id": "img:12b",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12b 乙站离线仿真产物关系",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：乙站离线仿真产物关系"
+       }
+      },
+      "img:12c": {
+       "id": "img:12c",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12c 暂停与恢复记录链路",
+       "order": 3,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：暂停与恢复记录链路"
+       }
+      },
+      "img:21a": {
+       "id": "img:21a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "21a 分层数据与计划流",
+       "order": 4,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "21",
+        "text": "eae93978beaa"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：分层数据与计划流"
+       }
+      },
+      "img:22a": {
+       "id": "img:22a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "22a 三阶段串行放行",
+       "order": 5,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "22",
+        "text": "27ef72fb3b2a"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：三阶段串行放行"
+       }
+      },
+      "img:41a": {
+       "id": "img:41a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "41a 有条件实施决策路径",
+       "order": 6,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "41",
+        "text": "930c8808e295"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：有条件实施决策路径"
+       }
+      },
+      "img:42a": {
+       "id": "img:42a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "42a 点号通信异常处置路径",
+       "order": 7,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "42",
+        "text": "fdc18509de18"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：点号通信异常处置路径"
+       }
+      },
+      "img:31": {
+       "id": "img:31",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "31 稳定年收益、现金支出与净额",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": null,
+        "text": null
+       }
+      },
+      "img:32": {
+       "id": "img:32",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "32 试算期累计净现金流走势",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": null,
+        "text": null
+       }
+      },
+      "img:41": {
+       "id": "img:41",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "41 迁移电量及价差变动对净现值的影响",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "planned",
+       "attempt": 0,
+       "meta": {
+        "section": null,
+        "text": null
+       }
+      }
+     },
+     "edges": {
+      "intake->material": {
+       "id": "intake->material",
+       "source": "intake",
+       "target": "material"
+      },
+      "material->plan": {
+       "id": "material->plan",
+       "source": "material",
+       "target": "plan"
+      },
+      "plan->writing": {
+       "id": "plan->writing",
+       "source": "plan",
+       "target": "writing"
+      },
+      "material->fig:technical": {
+       "id": "material->fig:technical",
+       "source": "material",
+       "target": "fig:technical"
+      },
+      "writing->fig:inline": {
+       "id": "writing->fig:inline",
+       "source": "writing",
+       "target": "fig:inline"
+      },
+      "figures->fig:calc": {
+       "id": "figures->fig:calc",
+       "source": "figures",
+       "target": "fig:calc"
+      },
+      "fig:calc->gates": {
+       "id": "fig:calc->gates",
+       "source": "fig:calc",
+       "target": "gates"
+      },
+      "gates->checks": {
+       "id": "gates->checks",
+       "source": "gates",
+       "target": "checks"
+      },
+      "checks->release": {
+       "id": "checks->release",
+       "source": "checks",
+       "target": "release"
+      },
+      "publish->word": {
+       "id": "publish->word",
+       "source": "publish",
+       "target": "word"
+      },
+      "publish->diagnose": {
+       "id": "publish->diagnose",
+       "source": "publish",
+       "target": "diagnose"
+      },
+      "diagnose->finish": {
+       "id": "diagnose->finish",
+       "source": "diagnose",
+       "target": "finish"
+      },
+      "wave:1->wave:2": {
+       "id": "wave:1->wave:2",
+       "source": "wave:1",
+       "target": "wave:2"
+      }
+     },
+     "lease": {
+      "token": "publish#1",
+      "rank": [
+       1,
+       1
+      ]
+     }
+    }
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 68,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 67,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 68
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:31/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:31/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:31/message",
+      "value": {
+       "code": "figure.done",
+       "params": {},
+       "text": "已生成：稳定年收益、现金支出与净额"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 69,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 68,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 69
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:32/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:32/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:32/message",
+      "value": {
+       "code": "figure.done",
+       "params": {},
+       "text": "已生成：试算期累计净现金流走势"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 70,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 69,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 70
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:41/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/img:41/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/img:41/message",
+      "value": {
+       "code": "figure.done",
+       "params": {},
+       "text": "已生成：迁移电量及价差变动对净现值的影响"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 71,
+   "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 71,
+     "status": "running",
+     "nodes": {
+      "intake": {
+       "id": "intake",
+       "parent": null,
+       "kind": "stage",
+       "label": "资料与交底",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "intake.confirmed",
+        "params": {},
+        "text": "已整理并确认"
+       }
+      },
+      "write": {
+       "id": "write",
+       "parent": null,
+       "kind": "stage",
+       "label": "撰写",
+       "order": 1,
+       "layout": "row",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "step.done",
+        "params": {},
+        "text": "完成"
+       }
+      },
+      "material": {
+       "id": "material",
+       "parent": "write",
+       "kind": "task",
+       "label": "取材",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "material.done",
+        "params": {
+         "sections": 8
+        },
+        "text": "8 节取材"
+       }
+      },
+      "plan": {
+       "id": "plan",
+       "parent": "write",
+       "kind": "task",
+       "label": "统稿规划",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "plan.done",
+        "params": {
+         "points": 12,
+         "units": 30
+        },
+        "text": "12 个要点 · 30 个单元"
+       }
+      },
+      "writing": {
+       "id": "writing",
+       "parent": "write",
+       "kind": "group",
+       "label": "写作",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "writing.planned",
+        "params": {
+         "waves": 2,
+         "sections": 8
+        },
+        "text": "2 批 8 节"
+       }
+      },
+      "figures": {
+       "id": "figures",
+       "parent": "write",
+       "kind": "group",
+       "label": "配图",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "fig:technical": {
+       "id": "fig:technical",
+       "parent": "figures",
+       "kind": "group",
+       "label": "技术图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "fig:inline": {
+       "id": "fig:inline",
+       "parent": "figures",
+       "kind": "group",
+       "label": "正文插图",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "figures.planned",
+        "params": {},
+        "text": "8 张"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "stage",
+       "label": "出件",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1,
+       "message": {
+        "code": "stage.started",
+        "params": {},
+        "text": "第 1 次"
+       }
+      },
+      "fig:calc": {
+       "id": "fig:calc",
+       "parent": "publish",
+       "kind": "group",
+       "label": "测算图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "gates": {
+       "id": "gates",
+       "parent": "publish",
+       "kind": "group",
+       "label": "章节闸",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "checks": {
+       "id": "checks",
+       "parent": "publish",
+       "kind": "task",
+       "label": "留痕与收尾检查",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "release": {
+       "id": "release",
+       "parent": "publish",
+       "kind": "group",
+       "label": "出件步骤",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "diagnose": {
+       "id": "diagnose",
+       "parent": null,
+       "kind": "stage",
+       "label": "诊断",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "word": {
+       "id": "word",
+       "parent": null,
+       "kind": "task",
+       "label": "Word 可下载",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "finish": {
+       "id": "finish",
+       "parent": null,
+       "kind": "task",
+       "label": "运行完成",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "img:11": {
+       "id": "img:11",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "11",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：洁净厂房动力区与公共动力站接入示意"
+       }
+      },
+      "img:21": {
+       "id": "img:21",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "21",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：只读接入、基线回放与人工审批的平台分层"
+       }
+      },
+      "img:22": {
+       "id": "img:22",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "22",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：试点三阶段与放行依据"
+       }
+      },
+      "wave:1": {
+       "id": "wave:1",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 1 批",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:11": {
+       "id": "sec:11",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "11 资源现状与证据缺口",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2531,
+         "target": 2980
+        },
+        "text": "第 2 稿通过 · 2531 字 / 2980"
+       }
+      },
+      "sec:21": {
+       "id": "sec:21",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "21 平台分层与业务闭环",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2829,
+         "target": 3110
+        },
+        "text": "第 2 稿通过 · 2829 字 / 3110"
+       }
+      },
+      "sec:31": {
+       "id": "sec:31",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "31 测算边界与参数口径",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 702,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 702 字"
+       }
+      },
+      "sec:41": {
+       "id": "sec:41",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "41 投资决策与推进条件",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 2418,
+         "target": 2950
+        },
+        "text": "第 3 稿通过 · 2418 字 / 2950"
+       }
+      },
+      "wave:2": {
+       "id": "wave:2",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 2 批",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:12": {
+       "id": "sec:12",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "12 建设需求与验收口径",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 3430,
+         "target": 3015
+        },
+        "text": "第 1 稿通过 · 3430 字 / 3015"
+       }
+      },
+      "sec:22": {
+       "id": "sec:22",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "22 实施阶段与进入条件",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 3342,
+         "target": 4005
+        },
+        "text": "第 3 稿通过 · 3342 字 / 4005"
+       }
+      },
+      "sec:32": {
+       "id": "sec:32",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "32 现金流与投资回收",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 633,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 633 字"
+       }
+      },
+      "sec:42": {
+       "id": "sec:42",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "42 风险归属与处置安排",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2173,
+         "target": 4005
+        },
+        "text": "第 2 稿通过 · 2173 字 / 4005"
+       }
+      },
+      "img:11a": {
+       "id": "img:11a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "11a GMP质量把关边界",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "11",
+        "text": "3b259ab99b80"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：GMP质量把关边界"
+       }
+      },
+      "img:12a": {
+       "id": "img:12a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12a 甲站只读点表确认关系",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：甲站只读点表确认关系"
+       }
+      },
+      "img:12b": {
+       "id": "img:12b",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12b 乙站离线仿真产物关系",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：乙站离线仿真产物关系"
+       }
+      },
+      "img:12c": {
+       "id": "img:12c",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12c 暂停与恢复记录链路",
+       "order": 3,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：暂停与恢复记录链路"
+       }
+      },
+      "img:21a": {
+       "id": "img:21a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "21a 分层数据与计划流",
+       "order": 4,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "21",
+        "text": "eae93978beaa"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：分层数据与计划流"
+       }
+      },
+      "img:22a": {
+       "id": "img:22a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "22a 三阶段串行放行",
+       "order": 5,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "22",
+        "text": "27ef72fb3b2a"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：三阶段串行放行"
+       }
+      },
+      "img:41a": {
+       "id": "img:41a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "41a 有条件实施决策路径",
+       "order": 6,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "41",
+        "text": "930c8808e295"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：有条件实施决策路径"
+       }
+      },
+      "img:42a": {
+       "id": "img:42a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "42a 点号通信异常处置路径",
+       "order": 7,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "42",
+        "text": "fdc18509de18"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：点号通信异常处置路径"
+       }
+      },
+      "img:31": {
+       "id": "img:31",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "31 稳定年收益、现金支出与净额",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "已生成：稳定年收益、现金支出与净额"
+       }
+      },
+      "img:32": {
+       "id": "img:32",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "32 试算期累计净现金流走势",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "已生成：试算期累计净现金流走势"
+       }
+      },
+      "img:41": {
+       "id": "img:41",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "41 迁移电量及价差变动对净现值的影响",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "已生成：迁移电量及价差变动对净现值的影响"
+       }
+      },
+      "gate:01": {
+       "id": "gate:01",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 1 章",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      },
+      "gate:02": {
+       "id": "gate:02",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 2 章",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      },
+      "gate:03": {
+       "id": "gate:03",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 3 章",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      },
+      "gate:04": {
+       "id": "gate:04",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 4 章",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      }
+     },
+     "edges": {
+      "intake->material": {
+       "id": "intake->material",
+       "source": "intake",
+       "target": "material"
+      },
+      "material->plan": {
+       "id": "material->plan",
+       "source": "material",
+       "target": "plan"
+      },
+      "plan->writing": {
+       "id": "plan->writing",
+       "source": "plan",
+       "target": "writing"
+      },
+      "material->fig:technical": {
+       "id": "material->fig:technical",
+       "source": "material",
+       "target": "fig:technical"
+      },
+      "writing->fig:inline": {
+       "id": "writing->fig:inline",
+       "source": "writing",
+       "target": "fig:inline"
+      },
+      "figures->fig:calc": {
+       "id": "figures->fig:calc",
+       "source": "figures",
+       "target": "fig:calc"
+      },
+      "fig:calc->gates": {
+       "id": "fig:calc->gates",
+       "source": "fig:calc",
+       "target": "gates"
+      },
+      "gates->checks": {
+       "id": "gates->checks",
+       "source": "gates",
+       "target": "checks"
+      },
+      "checks->release": {
+       "id": "checks->release",
+       "source": "checks",
+       "target": "release"
+      },
+      "publish->word": {
+       "id": "publish->word",
+       "source": "publish",
+       "target": "word"
+      },
+      "publish->diagnose": {
+       "id": "publish->diagnose",
+       "source": "publish",
+       "target": "diagnose"
+      },
+      "diagnose->finish": {
+       "id": "diagnose->finish",
+       "source": "diagnose",
+       "target": "finish"
+      },
+      "wave:1->wave:2": {
+       "id": "wave:1->wave:2",
+       "source": "wave:1",
+       "target": "wave:2"
+      }
+     },
+     "lease": {
+      "token": "publish#1",
+      "rank": [
+       1,
+       1
+      ]
+     }
+    }
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 72,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 71,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 72
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gates/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gates/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:01/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:01/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/gate:01/message",
+      "value": {
+       "code": "gate.started",
+       "params": {},
+       "text": "写后检查中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 73,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 72,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 73
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:01/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:01/message/code",
+      "value": "gate.passed"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:01/message/text",
+      "value": "五个写后钩子通过"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 74,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 73,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 74
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:02/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:02/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/gate:02/message",
+      "value": {
+       "code": "gate.started",
+       "params": {},
+       "text": "写后检查中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 75,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 74,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 75
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:02/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:02/message/code",
+      "value": "gate.passed"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:02/message/text",
+      "value": "五个写后钩子通过"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 76,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 75,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 76
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:03/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:03/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/gate:03/message",
+      "value": {
+       "code": "gate.started",
+       "params": {},
+       "text": "写后检查中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 77,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 76,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 77
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:03/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:03/message/code",
+      "value": "gate.passed"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:03/message/text",
+      "value": "五个写后钩子通过"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 78,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 77,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 78
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:04/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:04/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/gate:04/message",
+      "value": {
+       "code": "gate.started",
+       "params": {},
+       "text": "写后检查中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 79,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 78,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 79
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:04/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:04/message/code",
+      "value": "gate.passed"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gate:04/message/text",
+      "value": "五个写后钩子通过"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 80,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 79,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 80
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/checks/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/checks/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/checks/message",
+      "value": {
+       "code": "checks.started",
+       "params": {},
+       "text": "登记配图留痕、收尾预检"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 81,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 80,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 81
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/checks/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/checks/message/code",
+      "value": "checks.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/checks/message/text",
+      "value": "通过"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 82,
+   "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 82,
+     "status": "running",
+     "nodes": {
+      "intake": {
+       "id": "intake",
+       "parent": null,
+       "kind": "stage",
+       "label": "资料与交底",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "intake.confirmed",
+        "params": {},
+        "text": "已整理并确认"
+       }
+      },
+      "write": {
+       "id": "write",
+       "parent": null,
+       "kind": "stage",
+       "label": "撰写",
+       "order": 1,
+       "layout": "row",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "step.done",
+        "params": {},
+        "text": "完成"
+       }
+      },
+      "material": {
+       "id": "material",
+       "parent": "write",
+       "kind": "task",
+       "label": "取材",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "material.done",
+        "params": {
+         "sections": 8
+        },
+        "text": "8 节取材"
+       }
+      },
+      "plan": {
+       "id": "plan",
+       "parent": "write",
+       "kind": "task",
+       "label": "统稿规划",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "plan.done",
+        "params": {
+         "points": 12,
+         "units": 30
+        },
+        "text": "12 个要点 · 30 个单元"
+       }
+      },
+      "writing": {
+       "id": "writing",
+       "parent": "write",
+       "kind": "group",
+       "label": "写作",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "writing.planned",
+        "params": {
+         "waves": 2,
+         "sections": 8
+        },
+        "text": "2 批 8 节"
+       }
+      },
+      "figures": {
+       "id": "figures",
+       "parent": "write",
+       "kind": "group",
+       "label": "配图",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "fig:technical": {
+       "id": "fig:technical",
+       "parent": "figures",
+       "kind": "group",
+       "label": "技术图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "fig:inline": {
+       "id": "fig:inline",
+       "parent": "figures",
+       "kind": "group",
+       "label": "正文插图",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "figures.planned",
+        "params": {},
+        "text": "8 张"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "stage",
+       "label": "出件",
+       "order": 2,
+       "layout": "row",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1,
+       "message": {
+        "code": "stage.started",
+        "params": {},
+        "text": "第 1 次"
+       }
+      },
+      "fig:calc": {
+       "id": "fig:calc",
+       "parent": "publish",
+       "kind": "group",
+       "label": "测算图",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "gates": {
+       "id": "gates",
+       "parent": "publish",
+       "kind": "group",
+       "label": "章节闸",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "running",
+       "attempt": 1
+      },
+      "checks": {
+       "id": "checks",
+       "parent": "publish",
+       "kind": "task",
+       "label": "留痕与收尾检查",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "checks.done",
+        "params": {},
+        "text": "通过"
+       }
+      },
+      "release": {
+       "id": "release",
+       "parent": "publish",
+       "kind": "group",
+       "label": "出件步骤",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "diagnose": {
+       "id": "diagnose",
+       "parent": null,
+       "kind": "stage",
+       "label": "诊断",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "word": {
+       "id": "word",
+       "parent": null,
+       "kind": "task",
+       "label": "Word 可下载",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "finish": {
+       "id": "finish",
+       "parent": null,
+       "kind": "task",
+       "label": "运行完成",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "img:11": {
+       "id": "img:11",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "11",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：洁净厂房动力区与公共动力站接入示意"
+       }
+      },
+      "img:21": {
+       "id": "img:21",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "21",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：只读接入、基线回放与人工审批的平台分层"
+       }
+      },
+      "img:22": {
+       "id": "img:22",
+       "parent": "fig:technical",
+       "kind": "task",
+       "label": "22",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：试点三阶段与放行依据"
+       }
+      },
+      "wave:1": {
+       "id": "wave:1",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 1 批",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:11": {
+       "id": "sec:11",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "11 资源现状与证据缺口",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2531,
+         "target": 2980
+        },
+        "text": "第 2 稿通过 · 2531 字 / 2980"
+       }
+      },
+      "sec:21": {
+       "id": "sec:21",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "21 平台分层与业务闭环",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2829,
+         "target": 3110
+        },
+        "text": "第 2 稿通过 · 2829 字 / 3110"
+       }
+      },
+      "sec:31": {
+       "id": "sec:31",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "31 测算边界与参数口径",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 702,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 702 字"
+       }
+      },
+      "sec:41": {
+       "id": "sec:41",
+       "parent": "wave:1",
+       "kind": "task",
+       "label": "41 投资决策与推进条件",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 2418,
+         "target": 2950
+        },
+        "text": "第 3 稿通过 · 2418 字 / 2950"
+       }
+      },
+      "wave:2": {
+       "id": "wave:2",
+       "parent": "writing",
+       "kind": "group",
+       "label": "第 2 批",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "wave.done",
+        "params": {},
+        "text": "定稿，检查点已保存"
+       }
+      },
+      "sec:12": {
+       "id": "sec:12",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "12 建设需求与验收口径",
+       "order": 0,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 3430,
+         "target": 3015
+        },
+        "text": "第 1 稿通过 · 3430 字 / 3015"
+       }
+      },
+      "sec:22": {
+       "id": "sec:22",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "22 实施阶段与进入条件",
+       "order": 1,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 3,
+         "han": 3342,
+         "target": 4005
+        },
+        "text": "第 3 稿通过 · 3342 字 / 4005"
+       }
+      },
+      "sec:32": {
+       "id": "sec:32",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "32 现金流与投资回收",
+       "order": 2,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 1,
+         "han": 633,
+         "target": null
+        },
+        "text": "第 1 稿通过 · 633 字"
+       }
+      },
+      "sec:42": {
+       "id": "sec:42",
+       "parent": "wave:2",
+       "kind": "task",
+       "label": "42 风险归属与处置安排",
+       "order": 3,
+       "layout": "column",
+       "origin": "plan",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "section.accepted",
+        "params": {
+         "draft": 2,
+         "han": 2173,
+         "target": 4005
+        },
+        "text": "第 2 稿通过 · 2173 字 / 4005"
+       }
+      },
+      "img:11a": {
+       "id": "img:11a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "11a GMP质量把关边界",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "11",
+        "text": "3b259ab99b80"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：GMP质量把关边界"
+       }
+      },
+      "img:12a": {
+       "id": "img:12a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12a 甲站只读点表确认关系",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：甲站只读点表确认关系"
+       }
+      },
+      "img:12b": {
+       "id": "img:12b",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12b 乙站离线仿真产物关系",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：乙站离线仿真产物关系"
+       }
+      },
+      "img:12c": {
+       "id": "img:12c",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "12c 暂停与恢复记录链路",
+       "order": 3,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "12",
+        "text": "9aa3709caec9"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：暂停与恢复记录链路"
+       }
+      },
+      "img:21a": {
+       "id": "img:21a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "21a 分层数据与计划流",
+       "order": 4,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "21",
+        "text": "eae93978beaa"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：分层数据与计划流"
+       }
+      },
+      "img:22a": {
+       "id": "img:22a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "22a 三阶段串行放行",
+       "order": 5,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "22",
+        "text": "27ef72fb3b2a"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：三阶段串行放行"
+       }
+      },
+      "img:41a": {
+       "id": "img:41a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "41a 有条件实施决策路径",
+       "order": 6,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "41",
+        "text": "930c8808e295"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：有条件实施决策路径"
+       }
+      },
+      "img:42a": {
+       "id": "img:42a",
+       "parent": "fig:inline",
+       "kind": "task",
+       "label": "42a 点号通信异常处置路径",
+       "order": 7,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": "42",
+        "text": "fdc18509de18"
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "占位图：点号通信异常处置路径"
+       }
+      },
+      "img:31": {
+       "id": "img:31",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "31 稳定年收益、现金支出与净额",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "已生成：稳定年收益、现金支出与净额"
+       }
+      },
+      "img:32": {
+       "id": "img:32",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "32 试算期累计净现金流走势",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "已生成：试算期累计净现金流走势"
+       }
+      },
+      "img:41": {
+       "id": "img:41",
+       "parent": "fig:calc",
+       "kind": "task",
+       "label": "41 迁移电量及价差变动对净现值的影响",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "meta": {
+        "section": null,
+        "text": null
+       },
+       "message": {
+        "code": "figure.done",
+        "params": {},
+        "text": "已生成：迁移电量及价差变动对净现值的影响"
+       }
+      },
+      "gate:01": {
+       "id": "gate:01",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 1 章",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "gate.passed",
+        "params": {},
+        "text": "五个写后钩子通过"
+       }
+      },
+      "gate:02": {
+       "id": "gate:02",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 2 章",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "gate.passed",
+        "params": {},
+        "text": "五个写后钩子通过"
+       }
+      },
+      "gate:03": {
+       "id": "gate:03",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 3 章",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "gate.passed",
+        "params": {},
+        "text": "五个写后钩子通过"
+       }
+      },
+      "gate:04": {
+       "id": "gate:04",
+       "parent": "gates",
+       "kind": "task",
+       "label": "第 4 章",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "gate.passed",
+        "params": {},
+        "text": "五个写后钩子通过"
+       }
+      },
+      "step:p3": {
+       "id": "step:p3",
+       "parent": "release",
+       "kind": "task",
+       "label": "p3",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      },
+      "step:stage-only": {
+       "id": "step:stage-only",
+       "parent": "release",
+       "kind": "task",
+       "label": "stage-only",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      },
+      "step:p4": {
+       "id": "step:p4",
+       "parent": "release",
+       "kind": "task",
+       "label": "p4",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      },
+      "step:p5": {
+       "id": "step:p5",
+       "parent": "release",
+       "kind": "task",
+       "label": "p5",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "planned",
+       "attempt": 0
+      }
+     },
+     "edges": {
+      "intake->material": {
+       "id": "intake->material",
+       "source": "intake",
+       "target": "material"
+      },
+      "material->plan": {
+       "id": "material->plan",
+       "source": "material",
+       "target": "plan"
+      },
+      "plan->writing": {
+       "id": "plan->writing",
+       "source": "plan",
+       "target": "writing"
+      },
+      "material->fig:technical": {
+       "id": "material->fig:technical",
+       "source": "material",
+       "target": "fig:technical"
+      },
+      "writing->fig:inline": {
+       "id": "writing->fig:inline",
+       "source": "writing",
+       "target": "fig:inline"
+      },
+      "figures->fig:calc": {
+       "id": "figures->fig:calc",
+       "source": "figures",
+       "target": "fig:calc"
+      },
+      "fig:calc->gates": {
+       "id": "fig:calc->gates",
+       "source": "fig:calc",
+       "target": "gates"
+      },
+      "gates->checks": {
+       "id": "gates->checks",
+       "source": "gates",
+       "target": "checks"
+      },
+      "checks->release": {
+       "id": "checks->release",
+       "source": "checks",
+       "target": "release"
+      },
+      "publish->word": {
+       "id": "publish->word",
+       "source": "publish",
+       "target": "word"
+      },
+      "publish->diagnose": {
+       "id": "publish->diagnose",
+       "source": "publish",
+       "target": "diagnose"
+      },
+      "diagnose->finish": {
+       "id": "diagnose->finish",
+       "source": "diagnose",
+       "target": "finish"
+      },
+      "wave:1->wave:2": {
+       "id": "wave:1->wave:2",
+       "source": "wave:1",
+       "target": "wave:2"
+      }
+     },
+     "lease": {
+      "token": "publish#1",
+      "rank": [
+       1,
+       1
+      ]
+     }
+    }
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 83,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 82,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 83
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/release/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/release/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p3/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p3/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/step:p3/message",
+      "value": {
        "code": "step.started",
        "params": {},
        "text": "进行中"
@@ -1837,16 +6851,238 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 43,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 84,
    "event": {
     "type": "STATE_DELTA",
-    "base": 42,
+    "base": 83,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 43
+      "value": 84
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p3/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p3/message/code",
+      "value": "step.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p3/message/text",
+      "value": "退出码 1"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 85,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 84,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 85
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:stage-only/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:stage-only/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/step:stage-only/message",
+      "value": {
+       "code": "step.started",
+       "params": {},
+       "text": "进行中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 86,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 85,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 86
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:stage-only/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:stage-only/message/code",
+      "value": "step.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:stage-only/message/text",
+      "value": "退出码 1"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 87,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 86,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 87
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p4/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p4/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/step:p4/message",
+      "value": {
+       "code": "step.started",
+       "params": {},
+       "text": "进行中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 88,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 87,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 88
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p4/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p4/message/code",
+      "value": "step.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p4/message/text",
+      "value": "退出码 0"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 89,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 88,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 89
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p5/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p5/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/step:p5/message",
+      "value": {
+       "code": "step.started",
+       "params": {},
+       "text": "进行中"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 90,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 89,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 90
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p5/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p5/message/code",
+      "value": "step.done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/step:p5/message/text",
+      "value": "退出码 1"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 91,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 90,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 91
      },
      {
       "op": "replace",
@@ -1871,16 +7107,16 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 44,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 92,
    "event": {
     "type": "STATE_DELTA",
-    "base": 43,
+    "base": 91,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 44
+      "value": 92
      },
      {
       "op": "replace",
@@ -1896,21 +7132,41 @@
       "op": "replace",
       "path": "/nodes/publish/message/text",
       "value": "完成"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:calc/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fig:calc/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/gates/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/release/status",
+      "value": "done"
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 45,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 93,
    "event": {
     "type": "STATE_DELTA",
-    "base": 44,
+    "base": 92,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 45
+      "value": 93
      },
      {
       "op": "replace",
@@ -1926,25 +7182,38 @@
       "op": "add",
       "path": "/nodes/diagnose/message",
       "value": {
-       "code": "step.started",
+       "code": "stage.started",
        "params": {},
-       "text": "进行中"
+       "text": "第 1 次"
       }
+     },
+     {
+      "op": "replace",
+      "path": "/lease/token",
+      "value": "diagnose#1"
+     },
+     {
+      "op": "replace",
+      "path": "/lease/rank",
+      "value": [
+       2,
+       1
+      ]
      }
     ]
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 46,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 94,
    "event": {
     "type": "STATE_DELTA",
-    "base": 45,
+    "base": 93,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 46
+      "value": 94
      },
      {
       "op": "replace",
@@ -1965,16 +7234,50 @@
    }
   },
   {
-   "flow": "RUN-20261202-01M8V0KED0CSTPRV2ZBXFNYQTZ",
-   "seq": 47,
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 95,
    "event": {
     "type": "STATE_DELTA",
-    "base": 46,
+    "base": 94,
     "delta": [
      {
       "op": "replace",
       "path": "/version",
-      "value": 47
+      "value": 95
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/finish/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/finish/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/finish/message",
+      "value": {
+       "code": "stage.started",
+       "params": {},
+       "text": "第 1 次"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "RUN-20261201-01M8S1XAC0CSTPRV2ZBXFNYQTZ",
+   "seq": 96,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 95,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 96
      },
      {
       "op": "replace",
@@ -1988,17 +7291,13 @@
      },
      {
       "op": "replace",
-      "path": "/nodes/finish/attempt",
-      "value": 1
+      "path": "/nodes/finish/message/code",
+      "value": "run.finished"
      },
      {
-      "op": "add",
-      "path": "/nodes/finish/message",
-      "value": {
-       "code": "run.finished",
-       "params": {},
-       "text": "已完成并归档"
-      }
+      "op": "replace",
+      "path": "/nodes/finish/message/text",
+      "value": "已完成并归档"
      }
     ]
    }
