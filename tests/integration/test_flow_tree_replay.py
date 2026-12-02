@@ -484,3 +484,96 @@ def test_same_event_id_is_recorded_once(tmp_path):
     flow_projection.observe(deps.db, "F", ag.step_finished("material"), strict=True)
     flow_projection.observe(deps.db, "F", event, strict=True, event_id="same")
     assert _tree(deps, "F")["nodes"]["material"]["status"] == "done", "重投旧事件不会拉回进行中"
+
+
+# ---- 锁丢了的旧 Worker：业务侧也不许再写 ------------------------------------
+
+
+STALE_EXIT = 42
+
+
+def _child_frozen_then_resumed(root, name):
+    """旧 Worker：写到第二批前卡住（像锁丢了还没察觉），放行后接着跑。
+
+    被接管时应以 STALE_EXIT 退出。
+    """
+    import time
+    from pathlib import Path
+
+    from presales.agents import writer
+    from presales.storage.stage_store import StaleAttemptError
+
+    deps, run_id, run_dir = _attach(root, name)
+    real, flag = writer.write_section, Path(root)
+
+    def wait_before_wave_two(ctx, spec, *args, **kwargs):
+        if spec.key.endswith("2"):
+            (flag / "frozen").touch()
+            for _ in range(600):
+                if (flag / "go").exists():
+                    break
+                time.sleep(0.2)
+        return real(ctx, spec, *args, **kwargs)
+
+    writer.write_section = wait_before_wave_two
+    try:
+        stages.run_next_stage(deps, run_id, run_dir)
+    except StaleAttemptError:
+        os._exit(STALE_EXIT)
+    os._exit(0)
+
+
+def _business_state(deps, run_id, run_dir):
+    from presales.storage.ledger_db import Event
+
+    with deps.db() as session:
+        rows = stage_store.stage_states(session, run_id)
+        return {
+            "status_file": stages.RunFiles(run_dir).load()["status"],
+            "file_events": len(stages.RunFiles(run_dir).load()["events"]),
+            "runs_status": session.get(Run, run_id).status,
+            "stages": {k: (v.status, v.attempts) for k, v in rows.items()},
+            "db_events": session.query(Event).filter_by(run_id=run_id).count(),
+            "tree": _tree(deps, run_id),
+        }
+
+
+def test_stale_worker_cannot_write_business_state_after_takeover(tmp_path):
+    import time
+
+    _create(tmp_path, "stale")
+    ctx = multiprocessing.get_context("spawn")
+    old = ctx.Process(target=_child_frozen_then_resumed, args=(tmp_path, "stale"))
+    old.start()
+    for _ in range(600):
+        if (tmp_path / "frozen").exists():
+            break
+        time.sleep(0.2)
+    assert (tmp_path / "frozen").exists(), "旧 Worker 没有卡在第二批前"
+
+    # 锁过期，新 Worker 接管：撰写第 2 次尝试跑完
+    deps, run_id, run_dir = _attach(tmp_path, "stale")
+    assert stages.run_next_stage(deps, run_id, run_dir) == "publish"
+    before = _business_state(deps, run_id, run_dir)
+    assert before["stages"]["write"] == ("done", 2)
+
+    (tmp_path / "go").touch()  # 旧 Worker 醒过来，继续写第二批
+    old.join(300)
+    assert old.exitcode == STALE_EXIT, "旧 Worker 应在下一条事件处发现被接管并退出"
+    assert _business_state(deps, run_id, run_dir) == before, "旧 Worker 没有改动任何业务状态"
+
+    _to_end(deps, run_id, run_dir)
+    _assert_complete_and_consistent(deps, run_id, run_dir)
+
+
+def test_stale_attempt_cannot_close_the_stage(tmp_path):
+    deps, run_id, run_dir = _create(tmp_path, "closing")
+    with deps.db.begin() as session:
+        first = stage_store.begin_stage(session, run_id, "write", stages._now())
+    with deps.db.begin() as session:
+        stage_store.begin_stage(session, run_id, "write", stages._now())  # 新尝试接管
+    with pytest.raises(stage_store.StaleAttemptError), deps.db.begin() as session:
+        stage_store.end_stage(session, run_id, "write", stages._now(), {"ok": True}, first)
+    with deps.db() as session:
+        row = stage_store.stage_states(session, run_id)["write"]
+        assert (row.status, row.attempts) == ("running", 2), "旧尝试不能把阶段记成完成"
