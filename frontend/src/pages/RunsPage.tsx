@@ -38,7 +38,9 @@ export function RunsPage() {
               <tr key={r.id}>
                 <td>
                   <a href={`#/runs/${r.id}`}>{r.scenario}</a>
-                  <div className="hint">{r.id}</div>
+                  <div className="hint">
+                    {r.id} · <a href={`#/board/${r.id}`}>看板</a>
+                  </div>
                 </td>
                 <td>
                   <Badge status={r.status} />

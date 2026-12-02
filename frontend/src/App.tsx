@@ -8,21 +8,22 @@ import { useRoute } from "./router";
 
 // 演示页带 React Flow 和动效库，按需加载，不拖慢其他页面
 const DemoPage = lazy(() => import("./demo/DemoPage").then((m) => ({ default: m.DemoPage })));
+const BoardPage = lazy(() => import("./run/BoardPage").then((m) => ({ default: m.BoardPage })));
 
 export function App() {
   const route = useRoute();
   const [recent, setRecent] = useState<IntakeRow[]>([]);
   useEffect(() => {
-    if (route.page === "demo") return; // 演示页不需要后端
+    if (route.page === "demo" || route.page === "board") return; // 看板页不需要侧栏数据
     api.intakes().then(setRecent).catch(() => setRecent([]));
   }, [route]);
 
   const current = (page: string) => (route.page === page ? "page" : undefined);
   // 运行现场演示：全屏，不带旧版侧栏（设计规范见 frontend/DESIGN.md）
-  if (route.page === "demo")
+  if (route.page === "demo" || route.page === "board")
     return (
       <Suspense fallback={<div className="min-h-screen bg-[#0b0c0e]" />}>
-        <DemoPage />
+        {route.page === "demo" ? <DemoPage /> : <BoardPage id={route.id} />}
       </Suspense>
     );
   return (
