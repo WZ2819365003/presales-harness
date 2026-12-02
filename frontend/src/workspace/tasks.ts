@@ -12,6 +12,8 @@ export type Task = {
   label: string;
   tone: Tone;
   created: string;
+  /** 区分同名任务的小标签：实验标签，没有就用编号末 4 位。 */
+  tag: string;
 };
 
 const RUN_STATUS: Record<string, [string, Tone]> = {
@@ -34,12 +36,12 @@ const INTAKE_STATUS: Record<string, [string, Tone]> = {
 
 export function runTask(r: RunRow): Task {
   const [label, tone] = RUN_STATUS[r.status] ?? [r.status, "idle"];
-  return { id: r.id, kind: "run", name: r.scenario || r.id, status: r.status, label, tone, created: r.created };
+  return { id: r.id, kind: "run", name: r.scenario || r.id, status: r.status, label, tone, created: r.created, tag: r.experiment || r.id.slice(-4) };
 }
 
 export function intakeTask(i: IntakeRow): Task {
   const [label, tone] = INTAKE_STATUS[i.status] ?? [i.status, "idle"];
-  return { id: i.id, kind: "intake", name: i.name || i.files[0] || "文本资料", status: i.status, label, tone, created: i.created };
+  return { id: i.id, kind: "intake", name: i.name || i.files[0] || "文本资料", status: i.status, label, tone, created: i.created, tag: i.id.slice(-4) };
 }
 
 /** 合并、去重、按时间倒序。 */

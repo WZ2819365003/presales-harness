@@ -85,7 +85,7 @@ export function BoardBody({ counters, model, selected, onSelect, panel, panelOpe
         <div className="min-h-0 flex-1 border-t border-border px-4 pt-2">
           <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} />
         </div>
-        <div className="max-h-[104px] overflow-hidden border-t border-border px-6 py-3">{bottom}</div>
+        <div className="border-t border-border px-6 py-2.5 text-[13px]">{bottom}</div>
         {sheet}
       </div>
     );

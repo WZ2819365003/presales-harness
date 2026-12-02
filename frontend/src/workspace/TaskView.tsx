@@ -7,7 +7,6 @@ import { clock } from "../demo/replay";
 import type { LiveState } from "../run/live";
 import { RunBoardView } from "../run/RunBoardView";
 import { useRunBoard } from "../run/useRunBoard";
-import { TaskFooter } from "./ArtifactRow";
 import { Composer } from "./Composer";
 import { taskKind } from "./tasks";
 
@@ -123,18 +122,28 @@ function TaskFrame({
   result: React.ReactNode;
   footer: React.ReactNode;
 }) {
-  const tone = { live: "text-primary", ok: "text-success", warn: "text-warning", error: "text-destructive", idle: "text-muted-foreground" }[status.tone];
+  const pill = {
+    live: "bg-primary/10 text-primary",
+    ok: "bg-success/10 text-success",
+    warn: "bg-warning/10 text-warning",
+    error: "bg-destructive/10 text-destructive",
+    idle: "bg-white/[0.05] text-muted-foreground",
+  }[status.tone];
+  const dot = { live: "bg-primary animate-pulse motion-reduce:animate-none", ok: "bg-success", warn: "bg-warning", error: "bg-destructive", idle: "bg-muted-foreground" }[status.tone];
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <header className="flex items-baseline gap-4 px-8 pt-5 pb-3">
-        <h1 className="min-w-0 truncate font-serif text-2xl font-semibold">{title}</h1>
-        <span className={cn("shrink-0 text-sm", tone)}>{status.label}</span>
+      <header className="flex items-center gap-3 px-8 pt-6 pb-4">
+        <h1 className="min-w-0 truncate font-serif text-[22px] leading-tight font-semibold" title={title}>{title}</h1>
+        <span className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs", pill)}>
+          <span className={cn("size-1.5 rounded-full", dot)} aria-hidden />
+          {status.label}
+        </span>
       </header>
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="flex min-h-0 flex-1 flex-col gap-0">
-        <TabsList variant="line" className="h-auto w-full justify-start gap-6 rounded-none border-b border-border bg-transparent px-8 py-0">
-          <TabsTrigger value="board" className="flex-none rounded-none px-0 pb-2.5">运行看板</TabsTrigger>
-          <TabsTrigger value="context" className="flex-none rounded-none px-0 pb-2.5">资料与上下文</TabsTrigger>
-          <TabsTrigger value="result" className="flex-none rounded-none px-0 pb-2.5">成品</TabsTrigger>
+        <TabsList variant="line" className="h-auto w-full justify-start gap-7 rounded-none border-b border-border bg-transparent px-8 py-0">
+          <TabsTrigger value="board" className="flex-none rounded-none px-0 pb-3 text-[13px]">运行看板</TabsTrigger>
+          <TabsTrigger value="context" className="flex-none rounded-none px-0 pb-3 text-[13px]">资料与上下文</TabsTrigger>
+          <TabsTrigger value="result" className="flex-none rounded-none px-0 pb-3 text-[13px]">成品</TabsTrigger>
         </TabsList>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <TabsContent value="board" className="h-full">{board}</TabsContent>
@@ -142,7 +151,9 @@ function TaskFrame({
           <TabsContent value="result">{result}</TabsContent>
         </div>
       </Tabs>
-      {footer}
+      <div className="px-8 pt-2 pb-5">
+        <div className="mx-auto max-w-3xl">{footer}</div>
+      </div>
     </div>
   );
 }
@@ -162,14 +173,7 @@ function RunTask({ id }: { id: string }) {
       board={<RunBoardView id={id} board={board} />}
       context={meta ? <RunContext state={state} /> : null}
       result={meta ? <RunResult id={id} state={state} /> : null}
-      footer={
-        <TaskFooter
-          state={meta ? state : null}
-          downloadHref={state.run.status === "finished" ? `/api/runs/${id}/download` : null}
-          onOpen={setTab}
-          composer={<Composer disabledNote="修改要求（如“第三章写保守一点”）在第一版之后开放" />}
-        />
-      }
+      footer={<Composer disabledNote="修改要求（比如“第三章写保守一点”）在第一版之后开放" />}
     />
   );
 }
@@ -253,15 +257,7 @@ function IntakeTask({ id }: { id: string }) {
         )
       }
       result={<Empty>确认开写、写完之后，Word 会出现在这里。</Empty>}
-      footer={
-        <TaskFooter
-          state={null}
-          intakeStatus={intake.status}
-          downloadHref={null}
-          onOpen={setTab}
-          composer={<Composer disabledNote="资料确认开写后，可以在这里提修改要求（第一版之后开放）" />}
-        />
-      }
+      footer={<Composer disabledNote="确认开写后，可以在这里提修改要求（第一版之后开放）" />}
     />
   );
 }
