@@ -8,11 +8,13 @@ repos:
         entry: uv run ruff format
         language: system
         types: [python]
+        exclude: ^\.claude/skills/  # 第三方技能原样保留，不格式化、不改写
       - id: ruff-check
         name: Ruff 代码检查
         entry: uv run ruff check --fix
         language: system
         types: [python]
+        exclude: ^\.claude/skills/  # 第三方技能原样保留，不格式化、不改写
       - id: detect-private-key
         name: 私钥扫描
         entry: uv run detect-private-key
@@ -22,8 +24,9 @@ repos:
         name: 密钥扫描
         entry: uv run detect-secrets-hook --baseline .secrets.baseline
         language: system
-        # 金样本里是内容哈希（sha256），会被误报为高熵字符串；录制文件本身仍然扫描
-        exclude: ^(uv\.lock|\.secrets\.baseline|tests/cassettes/.*\.golden\.json)$
+        # 金样本里是内容哈希（sha256），会被误报为高熵字符串；录制文件本身仍然扫描。
+        # ui-ux-pro-max 的数据目录同理（数据文件的 sha256 清单），审阅见 .claude/skills/ui-ux-pro-max/来源.md
+        exclude: ^(uv\.lock|\.secrets\.baseline|tests/cassettes/.*\.golden\.json|\.claude/skills/ui-ux-pro-max/data/.*\.json)$
       - id: check-added-large-files
         name: 大文件拦截（>1 MB）
         entry: uv run check-added-large-files --maxkb=1024
