@@ -112,6 +112,52 @@ def move_trailing_table_captions(body: str) -> str:
     return _TRAILING_CAPTION.sub(move, body)
 
 
+_STRAY = re.compile(r"^[\s\]\[)(）（.。,，;；:：、]*$")
+
+
+def _cells(row: str) -> list[str]:
+    inner = row.strip()
+    inner = inner[1:] if inner.startswith("|") else inner
+    inner = inner[:-1] if inner.endswith("|") else inner
+    return [c.strip() for c in inner.split("|")]
+
+
+def repair_tables(body: str) -> str:
+    """让每个表格的各行列数和表头一致（模型偶尔多写一个“]”之类，Word 装配会因此崩溃）。
+
+    多出的单元格只有标点就丢掉；有内容就并进最后一格，不丢字；少的补空格。
+    """
+    lines = body.split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if not lines[i].lstrip().startswith("|"):
+            out.append(lines[i])
+            i += 1
+            continue
+        j = i
+        while j < len(lines) and lines[j].lstrip().startswith("|"):
+            j += 1
+        block = lines[i:j]
+        width = len(_cells(block[0]))
+        for row in block:
+            cells = _cells(row)
+            if len(cells) == width:
+                out.append(row)  # 列数对的行原样保留
+                continue
+            if len(cells) > width:
+                extra = [c for c in cells[width:] if not _STRAY.match(c)]
+                cells = cells[:width]
+                if extra:
+                    cells[-1] = "；".join([cells[-1], *extra]).strip("；")
+            elif len(cells) < width:
+                cells += [""] * (width - len(cells))
+            out.append("| " + " | ".join(cells) + " |" if not set("".join(cells)) <= set("-: ")
+                       else "|" + "|".join(c or "---" for c in cells) + "|")  # fmt: skip
+        i = j
+    return "\n".join(out)
+
+
 def finalize(
     work: Path, job: Mapping[str, Any], parts: Assembly, event: EventFn | None = None
 ) -> dict[str, dict[str, str]]:
@@ -150,7 +196,7 @@ def finalize(
         else:
             body = "\n\n".join(parts.sections[f"{i}{n}"] for n in (1, 2))
         (project / "中间件/已审" / draft).write_text(
-            move_trailing_table_captions(body).strip() + "\n"
+            repair_tables(move_trailing_table_captions(body)).strip() + "\n"
         )
         approved[key] = {"draft": draft}
     write_json(work / "approved.json", approved)
