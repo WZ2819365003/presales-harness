@@ -76,3 +76,32 @@ def test_technical_and_inline_images_retry_only_unfinished_slots(tmp_path, monke
         placement.render_marked(tmp_path, {"22": "[FIGURE: 新图 | 新提示]"}, event, cache,
                                 generator=denied)  # fmt: skip
     assert calls.count("denied") == 1
+
+
+def test_extra_figure_marks_beyond_the_plan_are_dropped():
+    from presales.figures.placement import _drop_extra_marks
+
+    def mark(n):
+        return f"[FIGURE: 图{n} | 场景{n}]"
+
+    sections = {
+        "12": "正文。\n" + mark(1) + "\n后文。",
+        "42": "正文。\n" + "\n".join(mark(i) for i in range(2, 9)) + "\n后文。",  # 写了 7 个
+    }
+    events = []
+    _drop_extra_marks(sections, {"12": 1, "42": 3}, 0, lambda *a, **k: events.append(k.get("ag")))
+    assert sections["12"].count("[FIGURE:") == 1
+    assert sections["42"].count("[FIGURE:") == 3, "只留规划的 3 张"
+    assert mark(2) in sections["42"] and mark(8) not in sections["42"], "保留前面的、删后面的"
+    assert "后文。" in sections["42"]
+    assert events[0]["value"] == {"section": "42", "marks": 7, "kept": 3, "planned": 3}
+
+
+def test_spare_capacity_goes_to_extra_marks_when_another_section_wrote_too_few():
+    from presales.figures.placement import _drop_extra_marks
+
+    sections = {"12": "正文。", "42": "\n".join(f"[FIGURE: 图{i} | 场景{i}]" for i in range(5))}
+    _drop_extra_marks(sections, {"12": 1, "42": 3}, 0, lambda *a, **k: None)
+    assert sections["42"].count("[FIGURE:") == 4, (
+        "12 节没写图，余下的 1 张给 42 节，总数仍满足图下限"
+    )

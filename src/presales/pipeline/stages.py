@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import itertools
 import statistics
 import threading
 import time
@@ -248,18 +249,31 @@ def _meter(run: _Run, job: dict[str, Any]) -> BudgetMeter:
 
 
 def _metered(generator: Any, ledger: sessions.Ledger, meter: BudgetMeter) -> Any:
-    """给生图函数套上记账：每生成一张记一行（role=image），超预算就停。缓存命中不经过这里。"""
-    counter = iter(range(1, 10_000))
+    """给生图函数套上记账：每生成一张记一行（role=image）。缓存命中不经过这里。
+
+    - 发起前先按单价占住预算，放不下就不发起（并发的图互相计入，不会一起越过上限）；
+    - 已经生成的图一定交还给调用方（随后存进素材库和缓存）：即使记账这一笔正好越过上限，
+      钱已经花了，图不能丢；越过上限后，下一张图在占位时就会停下。
+    - 调用编号接着账本里已有的生图条数往下编，续跑不会和上一次尝试重名。
+    """
+    counter = itertools.count(ledger.count(role="image") + 1)
 
     def generate(prompt: str) -> tuple[bytes, dict[str, Any]]:
+        price = meter.image_price
+        meter.reserve(price)
         started = time.time()
-        data, meta = generator(prompt)
-        ledger.record(
-            call=f"生图-{next(counter)}", role="image", chapter=None, session=None,
-            continued=False, slots={}, message_chars=len(prompt), tokens={}, tools=[],
-            seconds=round(time.time() - started, 1), exit=0, replayed=False,
-            cost=meter.image_price,
-        )  # fmt: skip
+        try:
+            data, meta = generator(prompt)
+        finally:
+            meter.release(price)
+        try:
+            ledger.record(
+                call=f"生图-{next(counter)}", role="image", chapter=None, session=None,
+                continued=False, slots={}, message_chars=len(prompt), tokens={}, tools=[],
+                seconds=round(time.time() - started, 1), exit=0, replayed=False, cost=price,
+            )  # fmt: skip
+        except BudgetExceededError:
+            observability.log.warning("budget_crossed_by_paid_image")
         return data, meta
 
     return generate
@@ -531,8 +545,18 @@ def estimate_cost(
     ruler = read_json(deps.settings.length_ruler)
     new_images = 0
     if figure_mode in ("cache-first", "generate"):
-        new_images = max(0, length_rules.figure_floor(length, ruler, figures) - figures.fixed)
-        basis += f"；新生成图约 {new_images} 张 × {pricing.image_yuan:.2f} 元"
+        # 付费的图 = 技术图 + 正文插图（规划张数 + 余量，也是生成上限）；测算图本地绘制不花钱
+        inline = max(0, length_rules.figure_floor(length, ruler, figures) - figures.fixed)
+        inline += figures.inline_extra
+        technical = len(figures.technical_slots)
+        new_images = technical + inline
+        how = "最多" if figure_mode == "cache-first" else "约"
+        basis += (
+            f"；新生成图{how} {new_images} 张（技术图 {technical} + 正文插图 {inline}）"
+            f" × {pricing.image_yuan:.2f} 元"
+        )
+        if figure_mode == "cache-first":
+            basis += "，缓存里已有同提示词的图不再付费"
     if not (model.verified and pricing.image_verified):
         basis += f"（价目表未全部核对，核对日期 {pricing.checked}）"
     return pricing_rules.estimate_run(length, unit, new_images, pricing.image_yuan, basis=basis)

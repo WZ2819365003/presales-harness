@@ -119,6 +119,13 @@ class Ledger:
         if self.meter is not None and not row.get("replayed"):
             self.meter.charge(row.get("cost", cost))
 
+    def count(self, *, role: str) -> int:
+        """账本里某类调用的条数（续跑时接着编号）。"""
+        if not self.path.is_file():
+            return 0
+        rows = (json.loads(line) for line in self.path.read_text().splitlines() if line.strip())
+        return sum(1 for r in rows if r.get("role") == role)
+
     def spent(self) -> float:
         """账本里已记的费用合计（续跑时作为本轮已花）。"""
         if not self.path.is_file():

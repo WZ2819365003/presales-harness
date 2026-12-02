@@ -30,8 +30,11 @@ describe.each(Object.entries(fixtures))("%s 工作流", (_, events) => {
   });
 
   it("缺号要求重取快照；拿到快照后接着收", () => {
-    const deltas = events.filter((e) => e.event.type === "STATE_DELTA");
-    const gap = deltas[Math.floor(deltas.length / 2)]!.seq;
+    // 跳过一条后面紧跟着增量的增量（后面若是快照，接收端直接追上，不需要重取）
+    const candidates = events.filter(
+      (e, i) => e.event.type === "STATE_DELTA" && events[i + 1]?.event.type === "STATE_DELTA",
+    );
+    const gap = candidates[Math.floor(candidates.length / 2)]!.seq;
     let replica = emptyReplica;
     const outcomes = [];
     for (const e of events) {

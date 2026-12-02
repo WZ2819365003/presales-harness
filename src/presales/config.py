@@ -54,6 +54,8 @@ class FigureConfig(BaseModel):
     fixed: int
     floor_factor: float
     technical_slots: list[str]
+    inline_extra: int = 0
+    """正文插图总数可超出规划张数的余量（每张都要付费）；默认 0，即最多按规划张数生成。"""
 
 
 class WritingConfig(BaseModel):

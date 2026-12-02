@@ -23,6 +23,7 @@ figures:
   fixed: 6                   # 3 个技术图位 + 3 张测算图
   floor_factor: 0.5          # 图下限 = 归档方案图密度中位数 × 0.5
   technical_slots: ["11", "21", "22"]
+  inline_extra: 0            # 正文插图最多 = 规划张数 + 这个余量；写作多写的图位标记会被删掉，不生成
 
 writing:
   batch_units: 3             # 每次写作调用最多写几个三级单元
