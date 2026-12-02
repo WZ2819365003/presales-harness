@@ -15,6 +15,7 @@ from typing import Any
 from presales.agents import prompts
 from presales.agents.context import RunContext, SectionSpec
 from presales.domain import messages, text
+from presales.domain import run_events as ag
 from presales.domain.evidence import brief_text
 from presales.gates.sections import banned_phrases, check_section
 from presales.llm.models import MODELS
@@ -227,12 +228,26 @@ def _attempt_loop(ctx: RunContext, spec: SectionSpec, slots: Mapping[str, str]) 
                 f"{model.label} 开始 {spec.key} {spec.heading} 第 {attempt} 稿"
                 f"（第 {spec.chapter} 章会话，"
                 f"{len(spec.units) or 1} 个单元，目标约 {spec.target or '—'} 字）",
+                ag=ag.step_started(
+                    ag.SECTION + spec.key,
+                    heading=spec.heading,
+                    chapter=spec.chapter,
+                    draft=attempt,
+                    units=len(spec.units) or 1,
+                    target=spec.target,
+                ),
             )
             body, receipt = draft(ctx, spec, attempt, slots)
             touched = [WHOLE]
         else:
             body, receipt, touched = revise(ctx, spec, attempt, body, problems)
-            ctx.event("写作", f"{spec.key} 第 {attempt} 稿只重写：{'、'.join(touched)}")
+            ctx.event(
+                "写作",
+                f"{spec.key} 第 {attempt} 稿只重写：{'、'.join(touched)}",
+                ag=ag.custom(
+                    "section.draft", {"section": spec.key, "draft": attempt, "rewrite": touched}
+                ),
+            )
         problems = check_section(ctx.work, spec, body, ctx.config.writing)
         advice = _advice(ctx, spec, body)
         _log_attempt(
@@ -248,13 +263,36 @@ def _attempt_loop(ctx: RunContext, spec: SectionSpec, slots: Mapping[str, str]) 
             ctx.event(
                 "篇幅",
                 f"{spec.key} 约 {text.prose_han(body)} 字，目标约 {spec.target} 字，按建议扩写一次",
+                ag=_checked(spec, attempt, body, "expand", []),
             )
             continue
         if not problems:
             return _accept(ctx, spec, body, {"receipt": receipt, "attempt": attempt})
-        ctx.event("退改", f"{spec.key} 第 {attempt} 稿退回", "\n".join(problems))
+        ctx.event(
+            "退改",
+            f"{spec.key} 第 {attempt} 稿退回",
+            "\n".join(problems),
+            ag=_checked(spec, attempt, body, "returned", problems),
+        )
     raise SectionFailedError(
         f"{spec.key} 多稿仍有阻断问题（标题、表、插图、口语或颗粒度），详见逐稿日志。"
+    )
+
+
+def _checked(
+    spec: SectionSpec, attempt: int, body: str, outcome: str, problems: list[str]
+) -> dict[str, Any]:
+    """一稿逐节检查的结论（expand：篇幅不足按建议扩写；returned：有阻断问题退回）。"""
+    return ag.custom(
+        "section.checked",
+        {
+            "section": spec.key,
+            "draft": attempt,
+            "outcome": outcome,
+            "han": text.prose_han(body),
+            "target": spec.target,
+            "problems": [p[:200] for p in problems[:5]],
+        },
     )
 
 
@@ -265,5 +303,11 @@ def _accept(ctx: RunContext, spec: SectionSpec, body: str, record: dict[str, Any
         {"body": body, **record, "han": han, "target": spec.target},
     )
     note = f"（篇幅达成 {han / spec.target:.0%}）" if spec.target else ""
-    ctx.event("写作", f"{spec.key} 已通过逐节检查{note}")
+    ctx.event(
+        "写作",
+        f"{spec.key} 已通过逐节检查{note}",
+        ag=ag.step_finished(
+            ag.SECTION + spec.key, draft=record.get("attempt"), han=han, target=spec.target
+        ),
+    )
     return body

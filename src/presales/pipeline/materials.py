@@ -15,6 +15,7 @@ from presales.agents.prompts import WRITER_SYSTEM
 from presales.config import AppConfig
 from presales.domain import length as length_rules
 from presales.domain import plan as plan_rules
+from presales.domain import run_events as ag
 from presales.domain.evidence import SectionEvidence, compile_sections
 from presales.domain.scenario import FINANCIAL_FIELDS
 from presales.figures import images, placement
@@ -234,6 +235,7 @@ def _figure_need(
         "配图",
         f"图下限 {floor} 张（固定 {figures.fixed} 张），"
         f"各节需自行插图：{'、'.join(f'{k}×{n}' for k, n in need.items() if n) or '无'}",
+        ag=ag.custom("figures.planned", {"floor": floor, "fixed": figures.fixed, "need": need}),
     )
     write_json(
         ctx.logs / "figure-floor.json", {"floor": floor, "fixed": figures.fixed, "need": need}
@@ -286,7 +288,11 @@ def write_waves(
                 bodies[key] = future.result()
                 cards[key] = plan_rules.card(key, headings[key], bodies[key], value)
             planner.save_cards(ctx.work, cards)
-            ctx.event("状态板", f"第 {order} 批 {len(jobs)} 节定稿，摘要卡已更新")
+            ctx.event(
+                "状态板",
+                f"第 {order} 批 {len(jobs)} 节定稿，摘要卡已更新",
+                ag=ag.custom("wave.done", {"wave": order, "sections": list(jobs)}),
+            )
             finished_waves.append(order)
             _save_waves(ctx, value, (bodies, cards), finished_waves, complete=order == max(waves))
     return bodies
@@ -311,7 +317,25 @@ def _section_evidence(
     if resume and path.is_file() and read_json(path) != contents:
         raise RuntimeError("小节事实清单与续跑检查点不一致。")
     write_json(path, contents)
-    ctx.event("上下文", f"{len(ctx.evidence.facts)} 条事实按证据编号分发到 {len(records)} 节。")
+    ctx.event(
+        "上下文",
+        f"{len(ctx.evidence.facts)} 条事实按证据编号分发到 {len(records)} 节。",
+        ag=ag.custom(
+            "context.routed",
+            {
+                "facts": len(ctx.evidence.facts),
+                "sections": {
+                    k: {
+                        "facts": len(r.fact_ids),
+                        "shared_chars": len(r.shared_text),
+                        "focus_chars": len(r.text),
+                    }
+                    for k, r in records.items()
+                },
+                "customer_text": bool(ctx.customer_text),
+            },
+        ),
+    )
     return records
 
 
@@ -408,11 +432,15 @@ class Prepared:
 
 def prepare(work: Path, job: Mapping[str, Any], event: EventFn, engine: Path) -> Prepared:
     """建项目、跑前置闸门、为每节取材。"""
-    event("建档", "启动多章售前流程。")
+    event("建档", "启动多章售前流程。", ag=ag.step_started(ag.MATERIAL))
     project_config, locked = setup_project(work, job, engine)
     materials = collect_materials(work)
     total = sum(m.retrieval["样板数"] for m in materials.values())
-    event("取材", f"为 {len(materials)} 节召回 {total} 条写法样板")
+    event(
+        "取材",
+        f"为 {len(materials)} 节召回 {total} 条写法样板",
+        ag=ag.step_finished(ag.MATERIAL, sections=len(materials), samples=total),
+    )
     return Prepared(project_config, locked, materials)
 
 

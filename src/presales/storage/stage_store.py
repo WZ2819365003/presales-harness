@@ -58,6 +58,19 @@ def set_status(session: Session, run_id: str, status: str) -> None:
         run.status = status
 
 
-def add_event(session: Session, run_id: str, at: datetime, tag: str, message: str) -> None:
-    """追加一条进度事件。"""
-    session.add(Event(run_id=run_id, at=at, tag=tag, message=message))
+def add_event(session: Session, run_id: str, at: datetime, entry: dict[str, Any]) -> None:
+    """追加一条进度事件。
+
+    entry 是运行目录里的事件：label、message，可选 ag（AG-UI 格式的结构化事件）。
+    """
+    ag = entry.get("ag")
+    session.add(
+        Event(
+            run_id=run_id,
+            at=at,
+            tag=entry["label"],
+            message=entry["message"],
+            kind=ag.get("type") if ag else None,
+            data=ag,
+        )
+    )

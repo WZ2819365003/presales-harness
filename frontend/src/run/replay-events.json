@@ -1,0 +1,1851 @@
+[
+ {
+  "label": "开始",
+  "message": "运行开始。",
+  "seq": 0,
+  "ag": {
+   "type": "RUN_STARTED",
+   "threadId": "RUN-20261202-01M8TMPBQRC5KQATAZBXFNYQTZ",
+   "runId": "RUN-20261202-01M8TMPBQRC5KQATAZBXFNYQTZ",
+   "timestamp": 1796190449409
+  },
+  "time": "2026-12-02T14:47:29.409817+09:00"
+ },
+ {
+  "label": "阶段",
+  "message": "开始write阶段（第 1 次）",
+  "seq": 1,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "stage:write",
+   "metadata": {
+    "attempt": 1
+   },
+   "timestamp": 1796190449411
+  },
+  "time": "2026-12-02T14:47:29.411741+09:00"
+ },
+ {
+  "label": "建档",
+  "message": "启动多章售前流程。",
+  "seq": 2,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "material",
+   "timestamp": 1796190449412
+  },
+  "time": "2026-12-02T14:47:29.412602+09:00"
+ },
+ {
+  "label": "取材",
+  "message": "为 8 节召回 22 条写法样板",
+  "seq": 3,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "material",
+   "metadata": {
+    "sections": 8,
+    "samples": 22
+   },
+   "timestamp": 1796190450961
+  },
+  "time": "2026-12-02T14:47:30.961925+09:00"
+ },
+ {
+  "label": "规划",
+  "message": "统稿规划开始",
+  "seq": 4,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "plan",
+   "metadata": {
+    "sections": [
+     "11",
+     "12",
+     "21",
+     "22",
+     "31",
+     "32",
+     "41",
+     "42"
+    ]
+   },
+   "timestamp": 1796190450966
+  },
+  "time": "2026-12-02T14:47:30.966762+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "规划-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 5,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "规划-1",
+    "role": "planner",
+    "chapter": "plan",
+    "continued": false,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 1673
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450969
+  },
+  "time": "2026-12-02T14:47:30.969895+09:00"
+ },
+ {
+  "label": "规划",
+  "message": "小节 32 没有主述要点，按须展开项写",
+  "seq": 6,
+  "time": "2026-12-02T14:47:30.972618+09:00"
+ },
+ {
+  "label": "规划",
+  "message": "提炼 12 个要点；篇幅目标 20000 字，单元分配 11×5、12×5、21×5、22×5、41×5、42×5，预计 22465 字",
+  "seq": 7,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "plan",
+   "metadata": {
+    "points": 12,
+    "units": {
+     "11": 5,
+     "12": 5,
+     "21": 5,
+     "22": 5,
+     "41": 5,
+     "42": 5
+    },
+    "planned_chars": 22465,
+    "orphans": [
+     "32"
+    ],
+    "reused": false
+   },
+   "timestamp": 1796190450974
+  },
+  "time": "2026-12-02T14:47:30.974253+09:00"
+ },
+ {
+  "label": "配图",
+  "message": "图下限 13 张（固定 6 张），各节需自行插图：11×1、12×2、21×1、22×1、41×1、42×1",
+  "seq": 8,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figures.planned",
+   "value": {
+    "floor": 13,
+    "fixed": 6,
+    "need": {
+     "11": 1,
+     "12": 2,
+     "21": 1,
+     "22": 1,
+     "41": 1,
+     "42": 1
+    }
+   },
+   "timestamp": 1796190450975
+  },
+  "time": "2026-12-02T14:47:30.975261+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 21 平台分层与业务闭环 第 1 稿（第 2 章会话，5 个单元，目标约 3110 字）",
+  "seq": 9,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:21",
+   "metadata": {
+    "heading": "平台分层与业务闭环",
+    "chapter": "2",
+    "draft": 1,
+    "units": 5,
+    "target": 3110
+   },
+   "timestamp": 1796190450979
+  },
+  "time": "2026-12-02T14:47:30.979342+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 41 投资决策与推进条件 第 1 稿（第 4 章会话，5 个单元，目标约 2950 字）",
+  "seq": 10,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:41",
+   "metadata": {
+    "heading": "投资决策与推进条件",
+    "chapter": "4",
+    "draft": 1,
+    "units": 5,
+    "target": 2950
+   },
+   "timestamp": 1796190450980
+  },
+  "time": "2026-12-02T14:47:30.980021+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 31 测算边界与参数口径 第 1 稿（第 3 章会话，1 个单元，目标约 — 字）",
+  "seq": 11,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:31",
+   "metadata": {
+    "heading": "测算边界与参数口径",
+    "chapter": "3",
+    "draft": 1,
+    "units": 1,
+    "target": null
+   },
+   "timestamp": 1796190450980
+  },
+  "time": "2026-12-02T14:47:30.980740+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 11 资源现状与证据缺口 第 1 稿（第 1 章会话，5 个单元，目标约 2980 字）",
+  "seq": 12,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:11",
+   "metadata": {
+    "heading": "资源现状与证据缺口",
+    "chapter": "1",
+    "draft": 1,
+    "units": 5,
+    "target": 2980
+   },
+   "timestamp": 1796190450981
+  },
+  "time": "2026-12-02T14:47:30.981493+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "21 生成本地占位图，未调用豆包",
+  "seq": 13,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "21",
+    "caption": "只读接入、基线回放与人工审批的平台分层",
+    "inline": false,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190450982
+  },
+  "time": "2026-12-02T14:47:30.982141+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "22 生成本地占位图，未调用豆包",
+  "seq": 14,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "22",
+    "caption": "试点三阶段与放行依据",
+    "inline": false,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190450982
+  },
+  "time": "2026-12-02T14:47:30.982705+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "11 生成本地占位图，未调用豆包",
+  "seq": 15,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "11",
+    "caption": "洁净厂房动力区与公共动力站接入示意",
+    "inline": false,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190450983
+  },
+  "time": "2026-12-02T14:47:30.983262+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-21-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 16,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-21-1",
+    "role": "writer",
+    "chapter": "2",
+    "continued": false,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 169,
+     "小节目标": 34,
+     "分工": 703,
+     "成稿要求": 500,
+     "禁用词": 388,
+     "交底": 623,
+     "样板": 558,
+     "契约": 1423
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450983
+  },
+  "time": "2026-12-02T14:47:30.983772+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-41-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 17,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-41-1",
+    "role": "writer",
+    "chapter": "4",
+    "continued": false,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 169,
+     "小节目标": 28,
+     "分工": 704,
+     "成稿要求": 500,
+     "禁用词": 388,
+     "交底": 623,
+     "样板": 332,
+     "契约": 1431
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450984
+  },
+  "time": "2026-12-02T14:47:30.984487+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-31-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 18,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-31-1",
+    "role": "writer",
+    "chapter": "3",
+    "continued": false,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 17,
+     "小节目标": 36,
+     "分工": 687,
+     "成稿要求": 252,
+     "禁用词": 388,
+     "交底": 623,
+     "样板": 511,
+     "契约": 1511
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450985
+  },
+  "time": "2026-12-02T14:47:30.985052+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-11-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 19,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-11-1",
+    "role": "writer",
+    "chapter": "1",
+    "continued": false,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 179,
+     "小节目标": 33,
+     "分工": 655,
+     "成稿要求": 500,
+     "禁用词": 388,
+     "交底": 623,
+     "样板": 556,
+     "契约": 1461
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450986
+  },
+  "time": "2026-12-02T14:47:30.986183+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-21-1-续1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 20,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-21-1-续1",
+    "role": "writer",
+    "chapter": "2",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 122
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450986
+  },
+  "time": "2026-12-02T14:47:30.986787+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-41-1-续1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 21,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-41-1-续1",
+    "role": "writer",
+    "chapter": "4",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 122
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450987
+  },
+  "time": "2026-12-02T14:47:30.987858+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-11-1-续1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 22,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-11-1-续1",
+    "role": "writer",
+    "chapter": "1",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 120
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190450994
+  },
+  "time": "2026-12-02T14:47:30.994906+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "31 已通过逐节检查",
+  "seq": 23,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:31",
+   "metadata": {
+    "draft": 1,
+    "han": 702,
+    "target": null
+   },
+   "timestamp": 1796190451101
+  },
+  "time": "2026-12-02T14:47:31.101313+09:00"
+ },
+ {
+  "label": "篇幅",
+  "message": "21 约 2294 字，目标约 3110 字，按建议扩写一次",
+  "seq": 24,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.checked",
+   "value": {
+    "section": "21",
+    "draft": 1,
+    "outcome": "expand",
+    "han": 2294,
+    "target": 3110,
+    "problems": []
+   },
+   "timestamp": 1796190451106
+  },
+  "time": "2026-12-02T14:47:31.106323+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-21-2 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 25,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-21-2",
+    "role": "writer",
+    "chapter": "2",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 334,
+     "退改": 81
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451108
+  },
+  "time": "2026-12-02T14:47:31.108206+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "21 第 2 稿只重写：数据与策略层、设备与采集层、层间衔接理由、失败降级安排、审查与执行追溯",
+  "seq": 26,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.draft",
+   "value": {
+    "section": "21",
+    "draft": 2,
+    "rewrite": [
+     "数据与策略层",
+     "设备与采集层",
+     "层间衔接理由",
+     "失败降级安排",
+     "审查与执行追溯"
+    ]
+   },
+   "timestamp": 1796190451109
+  },
+  "time": "2026-12-02T14:47:31.109848+09:00"
+ },
+ {
+  "label": "退改",
+  "message": "41 第 1 稿退回",
+  "seq": 27,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.checked",
+   "value": {
+    "section": "41",
+    "draft": 1,
+    "outcome": "returned",
+    "han": 2430,
+    "target": 2950,
+    "problems": [
+     "开篇必须是给定二级标题；三级标题须依次为：### 有条件实施结论、### 财务使用边界、### 触发复核条件、### 下一步确认事项、### 阶段放行决策；不得有其他标题。"
+    ]
+   },
+   "timestamp": 1796190451114
+  },
+  "time": "2026-12-02T14:47:31.114157+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-41-2 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 28,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-41-2",
+    "role": "writer",
+    "chapter": "4",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 44,
+     "退改": 86
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451117
+  },
+  "time": "2026-12-02T14:47:31.117145+09:00"
+ },
+ {
+  "label": "退改",
+  "message": "11 第 1 稿退回",
+  "seq": 29,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.checked",
+   "value": {
+    "section": "11",
+    "draft": 1,
+    "outcome": "returned",
+    "han": 3433,
+    "target": 2980,
+    "problems": [
+     "开篇必须是给定二级标题；三级标题须依次为：### 甲站资源与控制边界、### GMP质量把关范围、### 乙站资源与仿真对象、### 计量分摊现状、### 移峰证据缺口；不得有其他标题。"
+    ]
+   },
+   "timestamp": 1796190451117
+  },
+  "time": "2026-12-02T14:47:31.117985+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "41 第 2 稿只重写：整节",
+  "seq": 30,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.draft",
+   "value": {
+    "section": "41",
+    "draft": 2,
+    "rewrite": [
+     "整节"
+    ]
+   },
+   "timestamp": 1796190451119
+  },
+  "time": "2026-12-02T14:47:31.119261+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-11-2 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 31,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-11-2",
+    "role": "writer",
+    "chapter": "1",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 44,
+     "退改": 93
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451120
+  },
+  "time": "2026-12-02T14:47:31.120014+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "11 第 2 稿只重写：整节",
+  "seq": 32,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.draft",
+   "value": {
+    "section": "11",
+    "draft": 2,
+    "rewrite": [
+     "整节"
+    ]
+   },
+   "timestamp": 1796190451124
+  },
+  "time": "2026-12-02T14:47:31.124130+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "21 已通过逐节检查（篇幅达成 91%）",
+  "seq": 33,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:21",
+   "metadata": {
+    "draft": 2,
+    "han": 2829,
+    "target": 3110
+   },
+   "timestamp": 1796190451218
+  },
+  "time": "2026-12-02T14:47:31.218993+09:00"
+ },
+ {
+  "label": "篇幅",
+  "message": "41 约 1882 字，目标约 2950 字，按建议扩写一次",
+  "seq": 34,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.checked",
+   "value": {
+    "section": "41",
+    "draft": 2,
+    "outcome": "expand",
+    "han": 1882,
+    "target": 2950,
+    "problems": []
+   },
+   "timestamp": 1796190451225
+  },
+  "time": "2026-12-02T14:47:31.225930+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-41-3 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 35,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-41-3",
+    "role": "writer",
+    "chapter": "4",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 334,
+     "退改": 82
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451227
+  },
+  "time": "2026-12-02T14:47:31.227816+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "41 第 3 稿只重写：触发复核条件、有条件实施结论、下一步确认事项、财务使用边界、阶段放行决策",
+  "seq": 36,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.draft",
+   "value": {
+    "section": "41",
+    "draft": 3,
+    "rewrite": [
+     "触发复核条件",
+     "有条件实施结论",
+     "下一步确认事项",
+     "财务使用边界",
+     "阶段放行决策"
+    ]
+   },
+   "timestamp": 1796190451229
+  },
+  "time": "2026-12-02T14:47:31.229610+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "11 已通过逐节检查（篇幅达成 85%）",
+  "seq": 37,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:11",
+   "metadata": {
+    "draft": 2,
+    "han": 2531,
+    "target": 2980
+   },
+   "timestamp": 1796190451230
+  },
+  "time": "2026-12-02T14:47:31.230571+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "41 已通过逐节检查（篇幅达成 82%）",
+  "seq": 38,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:41",
+   "metadata": {
+    "draft": 3,
+    "han": 2418,
+    "target": 2950
+   },
+   "timestamp": 1796190451329
+  },
+  "time": "2026-12-02T14:47:31.329973+09:00"
+ },
+ {
+  "label": "状态板",
+  "message": "第 1 批 4 节定稿，摘要卡已更新",
+  "seq": 39,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "wave.done",
+   "value": {
+    "wave": 1,
+    "sections": [
+     "11",
+     "21",
+     "31",
+     "41"
+    ]
+   },
+   "timestamp": 1796190451332
+  },
+  "time": "2026-12-02T14:47:31.332053+09:00"
+ },
+ {
+  "label": "检查点",
+  "message": "已完成第 1 批，续跑可从下一批接着写",
+  "seq": 40,
+  "time": "2026-12-02T14:47:31.333649+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 32 现金流与投资回收 第 1 稿（第 3 章会话，1 个单元，目标约 — 字）",
+  "seq": 41,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:32",
+   "metadata": {
+    "heading": "现金流与投资回收",
+    "chapter": "3",
+    "draft": 1,
+    "units": 1,
+    "target": null
+   },
+   "timestamp": 1796190451337
+  },
+  "time": "2026-12-02T14:47:31.337017+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 22 实施阶段与进入条件 第 1 稿（第 2 章会话，5 个单元，目标约 4005 字）",
+  "seq": 42,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:22",
+   "metadata": {
+    "heading": "实施阶段与进入条件",
+    "chapter": "2",
+    "draft": 1,
+    "units": 5,
+    "target": 4005
+   },
+   "timestamp": 1796190451337
+  },
+  "time": "2026-12-02T14:47:31.337884+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 42 风险归属与处置安排 第 1 稿（第 4 章会话，5 个单元，目标约 4005 字）",
+  "seq": 43,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:42",
+   "metadata": {
+    "heading": "风险归属与处置安排",
+    "chapter": "4",
+    "draft": 1,
+    "units": 5,
+    "target": 4005
+   },
+   "timestamp": 1796190451338
+  },
+  "time": "2026-12-02T14:47:31.338942+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "豆包 Seed 2.1 Pro 开始 12 建设需求与验收口径 第 1 稿（第 1 章会话，5 个单元，目标约 3015 字）",
+  "seq": 44,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "section:12",
+   "metadata": {
+    "heading": "建设需求与验收口径",
+    "chapter": "1",
+    "draft": 1,
+    "units": 5,
+    "target": 3015
+   },
+   "timestamp": 1796190451339
+  },
+  "time": "2026-12-02T14:47:31.339873+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-32-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 45,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-32-1",
+    "role": "writer",
+    "chapter": "3",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 16,
+     "定稿摘要": 781,
+     "小节目标": 37,
+     "分工": 723,
+     "成稿要求": 252,
+     "禁用词": 0,
+     "交底": 0,
+     "样板": 515,
+     "契约": 1511
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451340
+  },
+  "time": "2026-12-02T14:47:31.340856+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-22-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 46,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-22-1",
+    "role": "writer",
+    "chapter": "2",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 174,
+     "定稿摘要": 749,
+     "小节目标": 29,
+     "分工": 690,
+     "成稿要求": 500,
+     "禁用词": 0,
+     "交底": 0,
+     "样板": 582,
+     "契约": 1460
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451341
+  },
+  "time": "2026-12-02T14:47:31.341939+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-42-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 47,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-42-1",
+    "role": "writer",
+    "chapter": "4",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 169,
+     "定稿摘要": 794,
+     "小节目标": 30,
+     "分工": 709,
+     "成稿要求": 500,
+     "禁用词": 0,
+     "交底": 0,
+     "样板": 546,
+     "契约": 1460
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451346
+  },
+  "time": "2026-12-02T14:47:31.346318+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-12-1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 48,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-12-1",
+    "role": "writer",
+    "chapter": "1",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 175,
+     "定稿摘要": 663,
+     "小节目标": 28,
+     "分工": 710,
+     "成稿要求": 500,
+     "禁用词": 0,
+     "交底": 0,
+     "样板": 374,
+     "契约": 1503
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451348
+  },
+  "time": "2026-12-02T14:47:31.348294+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-22-1-续1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 49,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-22-1-续1",
+    "role": "writer",
+    "chapter": "2",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 119
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451349
+  },
+  "time": "2026-12-02T14:47:31.349594+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-42-1-续1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 50,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-42-1-续1",
+    "role": "writer",
+    "chapter": "4",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 122
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451350
+  },
+  "time": "2026-12-02T14:47:31.350943+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-12-1-续1 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 51,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-12-1-续1",
+    "role": "writer",
+    "chapter": "1",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 125
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451352
+  },
+  "time": "2026-12-02T14:47:31.352509+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "32 已通过逐节检查",
+  "seq": 52,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:32",
+   "metadata": {
+    "draft": 1,
+    "han": 633,
+    "target": null
+   },
+   "timestamp": 1796190451451
+  },
+  "time": "2026-12-02T14:47:31.451287+09:00"
+ },
+ {
+  "label": "篇幅",
+  "message": "42 约 2021 字，目标约 4005 字，按建议扩写一次",
+  "seq": 53,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.checked",
+   "value": {
+    "section": "42",
+    "draft": 1,
+    "outcome": "expand",
+    "han": 2021,
+    "target": 4005,
+    "problems": []
+   },
+   "timestamp": 1796190451463
+  },
+  "time": "2026-12-02T14:47:31.463825+09:00"
+ },
+ {
+  "label": "退改",
+  "message": "22 第 1 稿退回",
+  "seq": 54,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.checked",
+   "value": {
+    "section": "22",
+    "draft": 1,
+    "outcome": "returned",
+    "han": 2716,
+    "target": 4005,
+    "problems": [
+     "\n📄 logs/预检/草稿/22.md\n  ❌ 第7行 「从哪里来」（口语设问句式）\n      …决定。点表核验解决“数据从哪里来、报警代表什么、责任由谁确认…\n      ↳ 改为：的来源\n\n合计：阻断 1 处，提示 0 处。\n阻断级须改后再出件。确属用户指定句式或引用原文时，在该行加 <!-- 口语豁免 --> 并注明理由。\n"
+    ]
+   },
+   "timestamp": 1796190451466
+  },
+  "time": "2026-12-02T14:47:31.466170+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "12 已通过逐节检查（篇幅达成 114%）",
+  "seq": 55,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:12",
+   "metadata": {
+    "draft": 1,
+    "han": 3430,
+    "target": 3015
+   },
+   "timestamp": 1796190451467
+  },
+  "time": "2026-12-02T14:47:31.467635+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-42-2 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 56,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-42-2",
+    "role": "writer",
+    "chapter": "4",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 334,
+     "退改": 82
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451468
+  },
+  "time": "2026-12-02T14:47:31.468878+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-22-2 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 57,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-22-2",
+    "role": "writer",
+    "chapter": "2",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 126,
+     "退改": 62
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451470
+  },
+  "time": "2026-12-02T14:47:31.470107+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "42 第 2 稿只重写：价差与收益风险、排产与基线风险、洁净环境风险、点号与通信风险、风险责任总览",
+  "seq": 58,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.draft",
+   "value": {
+    "section": "42",
+    "draft": 2,
+    "rewrite": [
+     "价差与收益风险",
+     "排产与基线风险",
+     "洁净环境风险",
+     "点号与通信风险",
+     "风险责任总览"
+    ]
+   },
+   "timestamp": 1796190451471
+  },
+  "time": "2026-12-02T14:47:31.471603+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "22 第 2 稿只重写：阶段顺序与总原则",
+  "seq": 59,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.draft",
+   "value": {
+    "section": "22",
+    "draft": 2,
+    "rewrite": [
+     "阶段顺序与总原则"
+    ]
+   },
+   "timestamp": 1796190451472
+  },
+  "time": "2026-12-02T14:47:31.472967+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "42 已通过逐节检查（篇幅达成 54%）",
+  "seq": 60,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:42",
+   "metadata": {
+    "draft": 2,
+    "han": 2173,
+    "target": 4005
+   },
+   "timestamp": 1796190451576
+  },
+  "time": "2026-12-02T14:47:31.576011+09:00"
+ },
+ {
+  "label": "篇幅",
+  "message": "22 约 2965 字，目标约 4005 字，按建议扩写一次",
+  "seq": 61,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.checked",
+   "value": {
+    "section": "22",
+    "draft": 2,
+    "outcome": "expand",
+    "han": 2965,
+    "target": 4005,
+    "problems": []
+   },
+   "timestamp": 1796190451578
+  },
+  "time": "2026-12-02T14:47:31.578279+09:00"
+ },
+ {
+  "label": "调用",
+  "message": "材料-22-3 完成，0 秒，输入 0 / 缓存 0 / 输出 0 token",
+  "seq": 62,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "model.call",
+   "value": {
+    "call": "材料-22-3",
+    "role": "writer",
+    "chapter": "2",
+    "continued": true,
+    "seconds": 0.0,
+    "slots": {
+     "标题": 284,
+     "退改": 82
+    },
+    "tokens": {
+     "input": 0,
+     "output": 0,
+     "cache_read": 0
+    },
+    "cost": 0.0,
+    "replayed": true
+   },
+   "timestamp": 1796190451580
+  },
+  "time": "2026-12-02T14:47:31.580574+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "22 第 3 稿只重写：未达标处理、第二阶段仿真对账、第一阶段点表核验、第三阶段试点",
+  "seq": 63,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "section.draft",
+   "value": {
+    "section": "22",
+    "draft": 3,
+    "rewrite": [
+     "未达标处理",
+     "第二阶段仿真对账",
+     "第一阶段点表核验",
+     "第三阶段试点"
+    ]
+   },
+   "timestamp": 1796190451582
+  },
+  "time": "2026-12-02T14:47:31.582458+09:00"
+ },
+ {
+  "label": "写作",
+  "message": "22 已通过逐节检查（篇幅达成 83%）",
+  "seq": 64,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "section:22",
+   "metadata": {
+    "draft": 3,
+    "han": 3342,
+    "target": 4005
+   },
+   "timestamp": 1796190451684
+  },
+  "time": "2026-12-02T14:47:31.684802+09:00"
+ },
+ {
+  "label": "状态板",
+  "message": "第 2 批 4 节定稿，摘要卡已更新",
+  "seq": 65,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "wave.done",
+   "value": {
+    "wave": 2,
+    "sections": [
+     "12",
+     "22",
+     "32",
+     "42"
+    ]
+   },
+   "timestamp": 1796190451687
+  },
+  "time": "2026-12-02T14:47:31.687385+09:00"
+ },
+ {
+  "label": "检查点",
+  "message": "已完成第 1, 2 批，续跑直接继续配图",
+  "seq": 66,
+  "time": "2026-12-02T14:47:31.689405+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 11a「GMP质量把关边界」生成本地占位图，未调用豆包",
+  "seq": 67,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "11a",
+    "caption": "GMP质量把关边界",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451700
+  },
+  "time": "2026-12-02T14:47:31.700451+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 12a「甲站只读点表确认关系」生成本地占位图，未调用豆包",
+  "seq": 68,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "12a",
+    "caption": "甲站只读点表确认关系",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451703
+  },
+  "time": "2026-12-02T14:47:31.703705+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 12b「乙站离线仿真产物关系」生成本地占位图，未调用豆包",
+  "seq": 69,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "12b",
+    "caption": "乙站离线仿真产物关系",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451706
+  },
+  "time": "2026-12-02T14:47:31.706159+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 12c「暂停与恢复记录链路」生成本地占位图，未调用豆包",
+  "seq": 70,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "12c",
+    "caption": "暂停与恢复记录链路",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451707
+  },
+  "time": "2026-12-02T14:47:31.707837+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 21a「分层数据与计划流」生成本地占位图，未调用豆包",
+  "seq": 71,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "21a",
+    "caption": "分层数据与计划流",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451709
+  },
+  "time": "2026-12-02T14:47:31.709519+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 22a「三阶段串行放行」生成本地占位图，未调用豆包",
+  "seq": 72,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "22a",
+    "caption": "三阶段串行放行",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451711
+  },
+  "time": "2026-12-02T14:47:31.711165+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 41a「有条件实施决策路径」生成本地占位图，未调用豆包",
+  "seq": 73,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "41a",
+    "caption": "有条件实施决策路径",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451712
+  },
+  "time": "2026-12-02T14:47:31.712632+09:00"
+ },
+ {
+  "label": "生图",
+  "message": "插图 42a「点号通信异常处置路径」生成本地占位图，未调用豆包",
+  "seq": 74,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "figure",
+   "value": {
+    "slot": "42a",
+    "caption": "点号通信异常处置路径",
+    "inline": true,
+    "placeholder": true,
+    "reused": false
+   },
+   "timestamp": 1796190451714
+  },
+  "time": "2026-12-02T14:47:31.714042+09:00"
+ },
+ {
+  "label": "会话",
+  "message": "模型会话 5 个（上限 5，含规划 1 个）",
+  "seq": 75,
+  "time": "2026-12-02T14:47:31.715705+09:00"
+ },
+ {
+  "label": "阶段",
+  "message": "write阶段完成",
+  "seq": 76,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "stage:write",
+   "metadata": {
+    "attempt": 1
+   },
+   "timestamp": 1796190451719
+  },
+  "time": "2026-12-02T14:47:31.719207+09:00"
+ },
+ {
+  "label": "阶段",
+  "message": "开始publish阶段（第 1 次）",
+  "seq": 77,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "stage:publish",
+   "metadata": {
+    "attempt": 1
+   },
+   "timestamp": 1796190451723
+  },
+  "time": "2026-12-02T14:47:31.723340+09:00"
+ },
+ {
+  "label": "Hook",
+  "message": "第 01 章写后检查通过（五个原有钩子）",
+  "seq": 78,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "gate.chapter",
+   "value": {
+    "chapter": "01",
+    "passed": true
+   },
+   "timestamp": 1796190452204
+  },
+  "time": "2026-12-02T14:47:32.204136+09:00"
+ },
+ {
+  "label": "Hook",
+  "message": "第 02 章写后检查通过（五个原有钩子）",
+  "seq": 79,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "gate.chapter",
+   "value": {
+    "chapter": "02",
+    "passed": true
+   },
+   "timestamp": 1796190452450
+  },
+  "time": "2026-12-02T14:47:32.450594+09:00"
+ },
+ {
+  "label": "Hook",
+  "message": "第 03 章写后检查通过（五个原有钩子）",
+  "seq": 80,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "gate.chapter",
+   "value": {
+    "chapter": "03",
+    "passed": true
+   },
+   "timestamp": 1796190452761
+  },
+  "time": "2026-12-02T14:47:32.761532+09:00"
+ },
+ {
+  "label": "Hook",
+  "message": "第 04 章写后检查通过（五个原有钩子）",
+  "seq": 81,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "gate.chapter",
+   "value": {
+    "chapter": "04",
+    "passed": true
+   },
+   "timestamp": 1796190453007
+  },
+  "time": "2026-12-02T14:47:33.007108+09:00"
+ },
+ {
+  "label": "发布",
+  "message": "p3 已完成，退出码 1",
+  "seq": 82,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "publish.step",
+   "value": {
+    "step": "p3",
+    "exit": 1
+   },
+   "timestamp": 1796190454052
+  },
+  "time": "2026-12-02T14:47:34.052940+09:00"
+ },
+ {
+  "label": "发布",
+  "message": "--stage-only 已完成，退出码 1",
+  "seq": 83,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "publish.step",
+   "value": {
+    "step": "--stage-only",
+    "exit": 1
+   },
+   "timestamp": 1796190454917
+  },
+  "time": "2026-12-02T14:47:34.917267+09:00"
+ },
+ {
+  "label": "发布",
+  "message": "p4 已完成，退出码 0",
+  "seq": 84,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "publish.step",
+   "value": {
+    "step": "p4",
+    "exit": 0
+   },
+   "timestamp": 1796190455085
+  },
+  "time": "2026-12-02T14:47:35.085492+09:00"
+ },
+ {
+  "label": "发布",
+  "message": "p5 已完成，退出码 1",
+  "seq": 85,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "publish.step",
+   "value": {
+    "step": "p5",
+    "exit": 1
+   },
+   "timestamp": 1796190455969
+  },
+  "time": "2026-12-02T14:47:35.969521+09:00"
+ },
+ {
+  "label": "交付",
+  "message": "Word 已放入 交付/北岚生物医药产业园用能移峰试点售前方案.docx",
+  "seq": 86,
+  "ag": {
+   "type": "CUSTOM",
+   "name": "delivered",
+   "value": {
+    "filename": "北岚生物医药产业园用能移峰试点售前方案.docx",
+    "figures": 14
+   },
+   "timestamp": 1796190455981
+  },
+  "time": "2026-12-02T14:47:35.981731+09:00"
+ },
+ {
+  "label": "经验",
+  "message": "从本轮退改学习：命中 2 类，新增 2，恢复 0，降级 0",
+  "seq": 87,
+  "time": "2026-12-02T14:47:35.985517+09:00"
+ },
+ {
+  "label": "阶段",
+  "message": "publish阶段完成",
+  "seq": 88,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "stage:publish",
+   "metadata": {
+    "attempt": 1
+   },
+   "timestamp": 1796190455989
+  },
+  "time": "2026-12-02T14:47:35.989522+09:00"
+ },
+ {
+  "label": "阶段",
+  "message": "开始diagnose阶段（第 1 次）",
+  "seq": 89,
+  "ag": {
+   "type": "STEP_STARTED",
+   "stepName": "stage:diagnose",
+   "metadata": {
+    "attempt": 1
+   },
+   "timestamp": 1796190455994
+  },
+  "time": "2026-12-02T14:47:35.994192+09:00"
+ },
+ {
+  "label": "阶段",
+  "message": "diagnose阶段完成",
+  "seq": 90,
+  "ag": {
+   "type": "STEP_FINISHED",
+   "stepName": "stage:diagnose",
+   "metadata": {
+    "attempt": 1
+   },
+   "timestamp": 1796190456004
+  },
+  "time": "2026-12-02T14:47:36.004830+09:00"
+ },
+ {
+  "label": "结束",
+  "message": "运行完成，Word 已交付并已写入账本。",
+  "seq": 91,
+  "ag": {
+   "type": "RUN_FINISHED",
+   "threadId": "RUN-20261202-01M8TMPBQRC5KQATAZBXFNYQTZ",
+   "runId": "RUN-20261202-01M8TMPBQRC5KQATAZBXFNYQTZ",
+   "result": {
+    "filename": "北岚生物医药产业园用能移峰试点售前方案.docx",
+    "cost": 0.0
+   },
+   "timestamp": 1796190456027
+  },
+  "time": "2026-12-02T14:47:36.027398+09:00"
+ }
+]

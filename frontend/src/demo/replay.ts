@@ -98,8 +98,16 @@ export function eventsUntil(data: DemoData, t: number): DemoEvent[] {
 }
 
 function sectionStates(data: DemoData, seen: DemoEvent[]): Record<string, SectionState> {
+  return textSectionStates(Object.keys(data.sections), seen);
+}
+
+/** 从事件文字推出各节状态（录制数据没有结构化事件时用；实时看板改用 run/live.ts）。 */
+export function textSectionStates(
+  keys: string[],
+  seen: { t: number; label: string; message: string }[],
+): Record<string, SectionState> {
   const states: Record<string, SectionState> = {};
-  for (const key of Object.keys(data.sections)) {
+  for (const key of keys) {
     states[key] = { status: "idle", draft: 0, note: "等待", passedAt: null };
   }
   for (const e of seen) {

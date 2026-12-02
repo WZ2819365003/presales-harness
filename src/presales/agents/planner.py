@@ -13,6 +13,7 @@ from typing import Any
 from presales.agents.context import RunContext
 from presales.domain import length as length_rules
 from presales.domain import messages, plan
+from presales.domain import run_events as ag
 from presales.domain.plan import Plan, UnitBudget
 
 MAX_ATTEMPTS = 3
@@ -65,7 +66,7 @@ def _note_orphans(ctx: RunContext, value: Plan, keys: Sequence[str]) -> None:
         ctx.event("规划", f"小节 {'、'.join(missing)} 没有主述要点，按须展开项写")
 
 
-def _announce(ctx: RunContext, value: Plan, budget: UnitBudget) -> None:
+def _announce(ctx: RunContext, value: Plan, budget: UnitBudget, *, reused: bool = False) -> None:
     rules = budget.rules
     alloc = {k: len(v) for k, v in value["单元"].items()}
     planned = rules.fixed_chars + sum(
@@ -73,8 +74,17 @@ def _announce(ctx: RunContext, value: Plan, budget: UnitBudget) -> None:
     )
     ctx.event(
         "规划",
-        f"提炼 {len(value['要点'])} 个要点；篇幅目标 {budget.target} 字，"
+        f"{'复用已保存的规划：' if reused else ''}提炼 {len(value['要点'])} 个要点；"
+        f"篇幅目标 {budget.target} 字，"
         f"单元分配 {'、'.join(f'{k}×{n}' for k, n in alloc.items())}，预计 {planned} 字",
+        ag=ag.step_finished(
+            ag.PLAN,
+            points=len(value["要点"]),
+            units=alloc,
+            planned_chars=planned,
+            orphans=plan.orphans(value, list(value["各节"])),
+            reused=reused,
+        ),
     )
 
 
@@ -94,7 +104,9 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
     keys = list(sections)
     saved = _reuse_saved(ctx.work, brief, keys, budget)
     if saved is not None:
+        _announce(ctx, saved, budget, reused=True)
         return saved
+    ctx.event("规划", "统稿规划开始", ag=ag.step_started(ag.PLAN, sections=keys))
     slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget)}
     errors: list[str] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -110,8 +122,16 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
             ctx.event("规划", "单元总量与篇幅目标仍有偏差，按规划接受", "\n".join(errors))
             _note_orphans(ctx, value, keys)
             _save_board(ctx.work, value, budget)
+            _announce(ctx, value, budget)
             return value
-        ctx.event("规划", f"第 {attempt} 次规划未通过校验", "\n".join(errors))
+        ctx.event(
+            "规划",
+            f"第 {attempt} 次规划未通过校验",
+            "\n".join(errors),
+            ag=ag.custom(
+                "plan.rejected", {"attempt": attempt, "errors": errors[:_ERRORS_REPORTED]}
+            ),
+        )
         feedback = "\n".join(errors[:_ERRORS_FED_BACK])
         slots = {
             messages.HEAD: "上一版规划未通过校验，按下列问题修正后输出完整 JSON：\n" + feedback

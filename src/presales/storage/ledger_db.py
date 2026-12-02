@@ -105,6 +105,10 @@ class Event(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     tag: Mapped[str] = mapped_column(String(40))
     message: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    """结构化事件的 AG-UI 类型（STEP_STARTED 等）；只有文字的旧事件为空。"""
+    data: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    """结构化事件本体（见 presales.domain.run_events）。"""
 
 
 class ModelCall(Base):

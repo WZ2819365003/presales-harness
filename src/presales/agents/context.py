@@ -18,7 +18,10 @@ from presales.runtime.sessions import ChapterSessions
 __all__ = ["FINANCE_KIND", "EventFn", "RunContext", "SectionSpec"]
 
 EventFn = Callable[..., None]
-"""记录一条进度事件：event(标签, 消息, 详情="")。"""
+"""记录一条进度事件：event(标签, 消息, 详情="", ag=结构化事件)。
+
+ag 的格式见 presales.domain.run_events。
+"""
 
 
 @dataclass

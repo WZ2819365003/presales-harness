@@ -54,7 +54,7 @@ def test_technical_and_inline_images_retry_only_unfinished_slots(tmp_path, monke
             raise ImageConnectionError("暂时无法连接")
         return DATA, {"model": "fake", "request_id": "test"}
 
-    def event(label, message):
+    def event(label, message, **_):
         events.append((label, message))
 
     cache = tmp_path / "cache"

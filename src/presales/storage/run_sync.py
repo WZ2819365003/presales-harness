@@ -332,6 +332,8 @@ def sync_run(
             at=_time(e.get("time"), started),
             tag=e.get("label") or "",
             message=e.get("message") or "",
+            kind=(e.get("ag") or {}).get("type"),
+            data=e.get("ag"),
         )
         for e in status.get("events") or []
     ]

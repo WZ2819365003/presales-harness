@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from presales.domain import run_events
 from presales.domain.text import FIGURE_MARK
 from presales.figures import images
 from presales.llm.mini_bridge import ImageConnectionError
@@ -41,6 +42,20 @@ def _how(data: dict[str, Any]) -> str:
     return f"由 {data['model']} 生成，调用编号 {data['request_id']}"
 
 
+def _figure_event(slot: str, data: dict[str, Any], *, inline: bool) -> dict[str, Any]:
+    """一张图出好了：哪个图位、图题、是不是占位或复用。"""
+    return run_events.custom(
+        "figure",
+        {
+            "slot": slot,
+            "caption": data.get("caption"),
+            "inline": inline,
+            "placeholder": bool(data.get("placeholder")),
+            "reused": bool(data.get("reused_from_cache") or data.get("reused_from_run")),
+        },
+    )
+
+
 def render_technical(
     work: Path,
     slot: str,
@@ -51,7 +66,7 @@ def render_technical(
 ) -> dict[str, Any]:
     """技术图位：代码直接生图（或复用缓存、或占位），不让主代理跑一轮模型只为调用工具。"""
     data = _render_with_retry(work, slot, event, cache, generator)
-    event("生图", f"{slot} {_how(data)}")
+    event("生图", f"{slot} {_how(data)}", ag=_figure_event(slot, data, inline=False))
     return data
 
 
@@ -112,7 +127,11 @@ def render_marked(
         for slot, future in futures.items():
             data = future.result()
             results[slot] = data
-            event("生图", f"插图 {slot}「{data['caption']}」{_how(data)}")
+            event(
+                "生图",
+                f"插图 {slot}「{data['caption']}」{_how(data)}",
+                ag=_figure_event(slot, data, inline=True),
+            )
     placed = {}
     for key, slot, caption, scene in marks:
         data = results[slot]

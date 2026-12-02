@@ -60,7 +60,7 @@ def test_planner_plans_from_customer_original_when_present(tmp_path):
         customer_text="原文：冷冻库预降温不得低于 -22℃。",
         work=tmp_path,
         sessions=Sessions(),
-        event=lambda *args: None,
+        event=lambda *args, **kwargs: None,
     )
     sections = {k: (f"标题{k}", "0001", 2, "分工范围") for k in KEYS}
     budget = plan.UnitBudget(20000, dict.fromkeys(KEYS, 1500), load_config().length)
