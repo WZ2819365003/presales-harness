@@ -153,11 +153,34 @@ class _Run:
     attempt: str | None = None
     """执行者标识（如 write#2）：本阶段这次尝试发出的事件都带上它，过期执行者的事件不会改树。"""
 
+    def _held(self) -> tuple[str, int] | None:
+        if not self.attempt:
+            return None
+        stage, _, number = self.attempt.partition("#")
+        return stage, int(number)
+
+    def fence(self, session: Any = None) -> None:
+        """确认本次尝试仍是当前尝试；锁丢了的旧 Worker 在这里停下，不再写任何业务状态。
+
+        Raises:
+            stage_store.StaleAttemptError: 已被新的尝试接管。
+        """
+        held = self._held()
+        if held is None:
+            return
+        if session is not None:
+            stage_store.fence(session, self.run_id, *held)
+            return
+        with self.deps.db.begin() as own:
+            stage_store.fence(own, self.run_id, *held)
+
     def event(
         self, label: str, message: str, detail: str = "", *, ag: dict[str, Any] | None = None
     ) -> None:
+        self.fence()  # 写 status.json 之前先确认：旧 Worker 在下一条事件处就停下
         entry = self.files.append_event(label, message, detail, ag)
         with self.deps.db.begin() as session:
+            self.fence(session)
             stage_store.add_event(session, self.run_id, _now(), entry)
         # 先提交容器树，再推通知：订阅者被唤醒时新的树事件已经在库里
         flow_projection.observe(self.deps.db, self.run_id, entry.get("ag"),
@@ -174,8 +197,10 @@ class _Run:
         续跑会把收尾重做一遍，
         而重做的终止事件对树来说是“无变化”。
         """
+        self.fence()
         entry = self.files.append_event(label, message, "", ag)
         with self.deps.db.begin() as session:
+            self.fence(session)  # 与终态同一事务：过期尝试不能改写交付、失败或暂停
             flow_projection.observe(self.deps.db, self.run_id, entry.get("ag"),
                                     strict=self.deps.flow_strict, writer=self.attempt,
                                     event_id=uuid.uuid4().hex, session=session)  # fmt: skip
@@ -185,8 +210,10 @@ class _Run:
         self.deps.sink(self.run_id, entry)
 
     def set_status(self, status: str, **fields: Any) -> None:
+        self.fence()
         self.files.update(status=status, **fields)
         with self.deps.db.begin() as session:
+            self.fence(session)
             stage_store.set_status(session, self.run_id, status)
 
     def paths(self, job: dict[str, Any]) -> materials.Paths:
@@ -396,12 +423,16 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
     try:
         with observability.tracer.start_as_current_span(f"stage {stage}", attributes=attributes):
             checkpoint = _STAGE_FUNCS[stage](run)
+    except stage_store.StaleAttemptError:
+        # 已被新的尝试接管：什么都不写（不记失败、不改状态），交给 Worker 安静退出
+        observability.log.warning("stale_attempt_stopped", stage=stage, attempt=attempt)
+        raise
     except BudgetExceededError as error:
         message = str(error)
         observability.log.warning("budget_halted", reason=message)
         with deps.db.begin() as session:
             stage_store.end_stage(
-                session, run_id, stage, _now(), {"error": message, "budget": True}
+                session, run_id, stage, _now(), {"error": message, "budget": True}, attempt
             )
         _sync_paused_calls(run)
         run.event("预算", f"{message}；已停在{stage}阶段。", message)
@@ -414,7 +445,7 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         message = _redact(str(error) or type(error).__name__)[:6600]
         observability.log.error("stage_failed", error=message[:500])
         with deps.db.begin() as session:
-            stage_store.end_stage(session, run_id, stage, _now(), {"error": message})
+            stage_store.end_stage(session, run_id, stage, _now(), {"error": message}, attempt)
         _sync_paused_calls(run)
         run.event("失败", f"{stage}阶段失败，可从检查点续跑。", message)
         run.terminal(
@@ -423,7 +454,7 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         )  # fmt: skip
         raise StageFailedError(message) from error
     with deps.db.begin() as session:
-        stage_store.end_stage(session, run_id, stage, _now(), checkpoint)
+        stage_store.end_stage(session, run_id, stage, _now(), checkpoint, attempt)
     spent = sessions.Ledger(run.files.work).spent()
     observability.log.info("stage_finished", seconds=round(time.time() - started, 1), spent=spent)
     run.event("阶段", f"{stage}阶段完成", ag=ag.step_finished(ag.STAGE + stage, attempt=attempt))

@@ -32,6 +32,7 @@ from presales.pipeline.stages import StageDeps, StageFailedError, run_next_stage
 from presales.service.bus import RedisBus
 from presales.settings import Settings, load_settings
 from presales.storage.ledger_db import make_engine, make_sessions
+from presales.storage.stage_store import StaleAttemptError
 
 QUEUE = "runs"
 ACTOR = "advance_run"
@@ -132,6 +133,9 @@ def make_actor(broker: Broker, deps: StageDeps, locks: RunLocks) -> dramatiq.Act
             try:
                 following = run_next_stage(deps, run_id, deps.settings.projects_dir / run_id)
             except StageFailedError:
+                return
+            except StaleAttemptError:
+                # 锁丢了期间别的 Worker 已接管这一阶段：本次执行作废，确认消息、不再往下推进
                 return
             finally:
                 observability.clear_run()
