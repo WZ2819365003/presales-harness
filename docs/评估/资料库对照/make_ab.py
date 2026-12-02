@@ -24,6 +24,21 @@ intake_id = sys.argv[1]
 settings, client = settings_and_client()
 deps = default_deps(settings, client)
 state = intake_flow.load(settings, intake_id)
+
+
+def accept_all(value):
+    """模拟用户按原样确认：待确认的条目一律接受（和长材料对照实验一样）。"""
+    if isinstance(value, dict):
+        if value.get("status") not in (None, "ok") and "text" in value:
+            print("按原样确认：", value["text"][:40])
+            value = {**value, "status": "ok"}
+        return {k: accept_all(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [accept_all(v) for v in value]
+    return value
+
+
+state["draft"] = accept_all(state["draft"])
 draft = Draft.model_validate(state["draft"])
 source = settings.intakes_dir / intake_id
 
