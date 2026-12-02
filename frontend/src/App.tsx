@@ -9,22 +9,35 @@ import { useRoute } from "./router";
 // 演示页带 React Flow 和动效库，按需加载，不拖慢其他页面
 const DemoPage = lazy(() => import("./demo/DemoPage").then((m) => ({ default: m.DemoPage })));
 const BoardPage = lazy(() => import("./run/BoardPage").then((m) => ({ default: m.BoardPage })));
+const FlowLivePage = lazy(() => import("./flowtree/FlowPage").then((m) => ({ default: m.FlowLivePage })));
+const FlowSamplePage = lazy(() => import("./flowtree/FlowPage").then((m) => ({ default: m.FlowSamplePage })));
 const Workspace = lazy(() => import("./workspace/Workspace").then((m) => ({ default: m.Workspace })));
 
 export function App() {
   const route = useRoute();
+  const fullScreen = ["demo", "board", "workspace", "flow", "flowSample"].includes(route.page);
   const [recent, setRecent] = useState<IntakeRow[]>([]);
   useEffect(() => {
-    if (route.page === "demo" || route.page === "board" || route.page === "workspace") return; // 新页面不用旧侧栏
+    if (fullScreen) return; // 新页面不用旧侧栏
     api.intakes().then(setRecent).catch(() => setRecent([]));
-  }, [route]);
+  }, [route, fullScreen]);
 
   const current = (page: string) => (route.page === page ? "page" : undefined);
   // 运行现场演示：全屏，不带旧版侧栏（设计规范见 frontend/DESIGN.md）
-  if (route.page === "demo" || route.page === "board" || route.page === "workspace")
+  if (fullScreen)
     return (
       <Suspense fallback={<div className="min-h-screen bg-[#0b0c0e]" />}>
-        {route.page === "demo" ? <DemoPage /> : route.page === "board" ? <BoardPage id={route.id} /> : <Workspace taskId={route.id} />}
+        {route.page === "demo" ? (
+          <DemoPage />
+        ) : route.page === "board" ? (
+          <BoardPage id={route.id} />
+        ) : route.page === "flow" ? (
+          <FlowLivePage id={route.id} />
+        ) : route.page === "flowSample" ? (
+          <FlowSamplePage sample={route.id} />
+        ) : route.page === "workspace" ? (
+          <Workspace taskId={route.id} />
+        ) : null}
       </Suspense>
     );
   return (

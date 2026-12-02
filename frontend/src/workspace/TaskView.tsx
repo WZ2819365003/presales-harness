@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 import { api, type Intake } from "../api";
 import { clock } from "../demo/replay";
 import type { LiveState } from "../run/live";
+import { FlowTreeView } from "../flowtree/FlowTreeView";
+import { useFlowTree } from "../flowtree/useFlowTree";
 import { RunBoardView } from "../run/RunBoardView";
 import { useRunBoard } from "../run/useRunBoard";
 import { Composer } from "./Composer";
@@ -159,6 +161,14 @@ function TaskFrame({
   );
 }
 
+/** 按事件能力选渲染器：有容器树的运行用通用树视图；建树之前的老运行仍用五列看板。 */
+function RunCanvas({ id, board }: { id: string; board: ReturnType<typeof useRunBoard> }) {
+  const flow = useFlowTree(id);
+  if (flow.replica.state) return <div className="size-full p-2"><FlowTreeView state={flow.replica.state} bottomInset={96} /></div>;
+  if (flow.link === "missing") return <RunBoardView id={id} board={board} />;
+  return null;
+}
+
 function RunTask({ id }: { id: string }) {
   const board = useRunBoard(id);
   const [tab, setTab] = useState<Tab>("board");
@@ -171,7 +181,7 @@ function RunTask({ id }: { id: string }) {
       status={{ label, tone }}
       tab={tab}
       setTab={setTab}
-      board={<RunBoardView id={id} board={board} />}
+      board={<RunCanvas id={id} board={board} />}
       context={meta ? <RunContext state={state} /> : null}
       result={meta ? <RunResult id={id} state={state} /> : null}
       footer={<Composer disabledNote="修改要求（比如“第三章写保守一点”）在第一版之后开放" />}

@@ -1,0 +1,1487 @@
+{
+ "name": "电价预测（模拟）",
+ "events": [
+  {
+   "flow": "MOCK-power",
+   "seq": 1,
+   "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 1,
+     "status": "declared",
+     "nodes": {
+      "data": {
+       "id": "data",
+       "parent": null,
+       "kind": "stage",
+       "label": "数据接入",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "load": {
+       "id": "load",
+       "parent": "data",
+       "kind": "task",
+       "label": "负荷数据",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "weather": {
+       "id": "weather",
+       "parent": "data",
+       "kind": "task",
+       "label": "气象数据",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "fuel": {
+       "id": "fuel",
+       "parent": "data",
+       "kind": "task",
+       "label": "燃料价格",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "features": {
+       "id": "features",
+       "parent": null,
+       "kind": "task",
+       "label": "特征工程",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "models": {
+       "id": "models",
+       "parent": null,
+       "kind": "stage",
+       "label": "模型训练",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "等特征确定候选模型"
+       }
+      },
+      "ensemble": {
+       "id": "ensemble",
+       "parent": null,
+       "kind": "task",
+       "label": "加权集成",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "backtest": {
+       "id": "backtest",
+       "parent": null,
+       "kind": "stage",
+       "label": "滚动回测",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "等集成后按月展开"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "task",
+       "label": "发布次日预测",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      }
+     },
+     "edges": {
+      "load->features": {
+       "id": "load->features",
+       "source": "load",
+       "target": "features"
+      },
+      "weather->features": {
+       "id": "weather->features",
+       "source": "weather",
+       "target": "features"
+      },
+      "fuel->features": {
+       "id": "fuel->features",
+       "source": "fuel",
+       "target": "features"
+      },
+      "features->models": {
+       "id": "features->models",
+       "source": "features",
+       "target": "models"
+      },
+      "models->ensemble": {
+       "id": "models->ensemble",
+       "source": "models",
+       "target": "ensemble"
+      },
+      "ensemble->backtest": {
+       "id": "ensemble->backtest",
+       "source": "ensemble",
+       "target": "backtest"
+      },
+      "backtest->publish": {
+       "id": "backtest->publish",
+       "source": "backtest",
+       "target": "publish"
+      }
+     }
+    }
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 2,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 1,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 2
+     },
+     {
+      "op": "replace",
+      "path": "/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/data/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/data/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/load/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/load/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/load/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "拉取 15 分钟负荷"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 3,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 2,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 3
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/weather/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/weather/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/weather/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "拉取气象预报"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 4,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 3,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 4
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fuel/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fuel/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/fuel/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "拉取煤价、气价"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 5,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 4,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 5
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/load/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/load/message/text",
+      "value": "96 点 × 730 天"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 6,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 5,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 6
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fuel/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/fuel/message/text",
+      "value": "日频，缺 3 天已插值"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 7,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 6,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 7
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/data/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/weather/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/weather/message/text",
+      "value": "12 个站点"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 8,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 7,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 8
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/features/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/features/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/features/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "滞后项与节假日"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 9,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 8,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 9
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/features/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/features/message/text",
+      "value": "142 个特征"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 10,
+   "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 10,
+     "status": "running",
+     "nodes": {
+      "data": {
+       "id": "data",
+       "parent": null,
+       "kind": "stage",
+       "label": "数据接入",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "load": {
+       "id": "load",
+       "parent": "data",
+       "kind": "task",
+       "label": "负荷数据",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "96 点 × 730 天"
+       }
+      },
+      "weather": {
+       "id": "weather",
+       "parent": "data",
+       "kind": "task",
+       "label": "气象数据",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "12 个站点"
+       }
+      },
+      "fuel": {
+       "id": "fuel",
+       "parent": "data",
+       "kind": "task",
+       "label": "燃料价格",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "日频，缺 3 天已插值"
+       }
+      },
+      "features": {
+       "id": "features",
+       "parent": null,
+       "kind": "task",
+       "label": "特征工程",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "142 个特征"
+       }
+      },
+      "models": {
+       "id": "models",
+       "parent": null,
+       "kind": "stage",
+       "label": "模型训练",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "3 个候选模型"
+       }
+      },
+      "ensemble": {
+       "id": "ensemble",
+       "parent": null,
+       "kind": "task",
+       "label": "加权集成",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "backtest": {
+       "id": "backtest",
+       "parent": null,
+       "kind": "stage",
+       "label": "滚动回测",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "等集成后按月展开"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "task",
+       "label": "发布次日预测",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "lgbm": {
+       "id": "lgbm",
+       "parent": "models",
+       "kind": "task",
+       "label": "梯度提升树",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "declared",
+       "attempt": 0
+      },
+      "lstm": {
+       "id": "lstm",
+       "parent": "models",
+       "kind": "task",
+       "label": "LSTM 序列模型",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "declared",
+       "attempt": 0
+      },
+      "prophet": {
+       "id": "prophet",
+       "parent": "models",
+       "kind": "task",
+       "label": "季节分解模型",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "declared",
+       "attempt": 0
+      }
+     },
+     "edges": {
+      "load->features": {
+       "id": "load->features",
+       "source": "load",
+       "target": "features"
+      },
+      "weather->features": {
+       "id": "weather->features",
+       "source": "weather",
+       "target": "features"
+      },
+      "fuel->features": {
+       "id": "fuel->features",
+       "source": "fuel",
+       "target": "features"
+      },
+      "features->models": {
+       "id": "features->models",
+       "source": "features",
+       "target": "models"
+      },
+      "models->ensemble": {
+       "id": "models->ensemble",
+       "source": "models",
+       "target": "ensemble"
+      },
+      "ensemble->backtest": {
+       "id": "ensemble->backtest",
+       "source": "ensemble",
+       "target": "backtest"
+      },
+      "backtest->publish": {
+       "id": "backtest->publish",
+       "source": "backtest",
+       "target": "publish"
+      }
+     }
+    }
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 11,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 10,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 11
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/models/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/models/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lgbm/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lgbm/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/lgbm/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "第 1 折"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 12,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 11,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 12
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/lstm/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "第 1 轮"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 13,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 12,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 13
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/prophet/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/prophet/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/prophet/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "拟合季节项"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 14,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 13,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 14
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lgbm/message/text",
+      "value": "第 3 折"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 15,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 14,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 15
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/status",
+      "value": "failed"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/message/text",
+      "value": "显存不足"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 16,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 15,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 16
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lgbm/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lgbm/message/text",
+      "value": "MAPE 4.8%"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 17,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 16,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 17
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/attempt",
+      "value": 2
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/message/text",
+      "value": "降批量重试"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 18,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 17,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 18
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/prophet/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/prophet/message/text",
+      "value": "MAPE 6.1%"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 19,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 18,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 19
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/models/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/lstm/message/text",
+      "value": "MAPE 5.2%"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 20,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 19,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 20
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/ensemble/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/ensemble/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/ensemble/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "按验证误差定权重"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 21,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 20,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 21
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/ensemble/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/ensemble/message/text",
+      "value": "MAPE 4.3%"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 22,
+   "event": {
+    "type": "STATE_SNAPSHOT",
+    "snapshot": {
+     "schema": "flowtree/1",
+     "version": 22,
+     "status": "running",
+     "nodes": {
+      "data": {
+       "id": "data",
+       "parent": null,
+       "kind": "stage",
+       "label": "数据接入",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1
+      },
+      "load": {
+       "id": "load",
+       "parent": "data",
+       "kind": "task",
+       "label": "负荷数据",
+       "order": 0,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "96 点 × 730 天"
+       }
+      },
+      "weather": {
+       "id": "weather",
+       "parent": "data",
+       "kind": "task",
+       "label": "气象数据",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "12 个站点"
+       }
+      },
+      "fuel": {
+       "id": "fuel",
+       "parent": "data",
+       "kind": "task",
+       "label": "燃料价格",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "日频，缺 3 天已插值"
+       }
+      },
+      "features": {
+       "id": "features",
+       "parent": null,
+       "kind": "task",
+       "label": "特征工程",
+       "order": 1,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "142 个特征"
+       }
+      },
+      "models": {
+       "id": "models",
+       "parent": null,
+       "kind": "stage",
+       "label": "模型训练",
+       "order": 2,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "3 个候选模型"
+       }
+      },
+      "ensemble": {
+       "id": "ensemble",
+       "parent": null,
+       "kind": "task",
+       "label": "加权集成",
+       "order": 3,
+       "layout": "column",
+       "origin": "harness",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "MAPE 4.3%"
+       }
+      },
+      "backtest": {
+       "id": "backtest",
+       "parent": null,
+       "kind": "stage",
+       "label": "滚动回测",
+       "order": 4,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "按月 3 段"
+       }
+      },
+      "publish": {
+       "id": "publish",
+       "parent": null,
+       "kind": "task",
+       "label": "发布次日预测",
+       "order": 5,
+       "layout": "column",
+       "origin": "harness",
+       "status": "declared",
+       "attempt": 0
+      },
+      "lgbm": {
+       "id": "lgbm",
+       "parent": "models",
+       "kind": "task",
+       "label": "梯度提升树",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "MAPE 4.8%"
+       }
+      },
+      "lstm": {
+       "id": "lstm",
+       "parent": "models",
+       "kind": "task",
+       "label": "LSTM 序列模型",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 2,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "MAPE 5.2%"
+       }
+      },
+      "prophet": {
+       "id": "prophet",
+       "parent": "models",
+       "kind": "task",
+       "label": "季节分解模型",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "done",
+       "attempt": 1,
+       "message": {
+        "code": "mock",
+        "params": {},
+        "text": "MAPE 6.1%"
+       }
+      },
+      "bt:2026-09": {
+       "id": "bt:2026-09",
+       "parent": "backtest",
+       "kind": "task",
+       "label": "2026-09 回测",
+       "order": 0,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "declared",
+       "attempt": 0
+      },
+      "bt:2026-10": {
+       "id": "bt:2026-10",
+       "parent": "backtest",
+       "kind": "task",
+       "label": "2026-10 回测",
+       "order": 1,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "declared",
+       "attempt": 0
+      },
+      "bt:2026-11": {
+       "id": "bt:2026-11",
+       "parent": "backtest",
+       "kind": "task",
+       "label": "2026-11 回测",
+       "order": 2,
+       "layout": "column",
+       "origin": "runtime",
+       "status": "declared",
+       "attempt": 0
+      }
+     },
+     "edges": {
+      "load->features": {
+       "id": "load->features",
+       "source": "load",
+       "target": "features"
+      },
+      "weather->features": {
+       "id": "weather->features",
+       "source": "weather",
+       "target": "features"
+      },
+      "fuel->features": {
+       "id": "fuel->features",
+       "source": "fuel",
+       "target": "features"
+      },
+      "features->models": {
+       "id": "features->models",
+       "source": "features",
+       "target": "models"
+      },
+      "models->ensemble": {
+       "id": "models->ensemble",
+       "source": "models",
+       "target": "ensemble"
+      },
+      "ensemble->backtest": {
+       "id": "ensemble->backtest",
+       "source": "ensemble",
+       "target": "backtest"
+      },
+      "backtest->publish": {
+       "id": "backtest->publish",
+       "source": "backtest",
+       "target": "publish"
+      }
+     }
+    }
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 23,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 22,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 23
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/backtest/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/backtest/attempt",
+      "value": 1
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-09/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-09/attempt",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 24,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 23,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 24
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-09/status",
+      "value": "done"
+     },
+     {
+      "op": "add",
+      "path": "/nodes/bt:2026-09/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "偏差 3.9%"
+      }
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-10/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-10/attempt",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 25,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 24,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 25
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-10/status",
+      "value": "returned"
+     },
+     {
+      "op": "add",
+      "path": "/nodes/bt:2026-10/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "国庆假期偏差大，加假日特征重跑"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 26,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 25,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 26
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-10/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-10/message/text",
+      "value": "重跑"
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 27,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 26,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 27
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-10/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-10/message/text",
+      "value": "偏差 4.6%"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-11/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-11/attempt",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 28,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 27,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 28
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/backtest/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/bt:2026-11/status",
+      "value": "done"
+     },
+     {
+      "op": "add",
+      "path": "/nodes/bt:2026-11/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "偏差 4.1%"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 29,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 28,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 29
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/publish/status",
+      "value": "running"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/publish/attempt",
+      "value": 1
+     },
+     {
+      "op": "add",
+      "path": "/nodes/publish/message",
+      "value": {
+       "code": "mock",
+       "params": {},
+       "text": "写入交易系统"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "flow": "MOCK-power",
+   "seq": 30,
+   "event": {
+    "type": "STATE_DELTA",
+    "base": 29,
+    "delta": [
+     {
+      "op": "replace",
+      "path": "/version",
+      "value": 30
+     },
+     {
+      "op": "replace",
+      "path": "/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/publish/status",
+      "value": "done"
+     },
+     {
+      "op": "replace",
+      "path": "/nodes/publish/message/text",
+      "value": "次日 96 点已发布"
+     }
+    ]
+   }
+  }
+ ]
+}

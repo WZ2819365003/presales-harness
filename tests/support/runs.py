@@ -41,4 +41,6 @@ def make_deps(tmp: Path, sink: Any = None) -> StageDeps:
     )
     engine = make_engine(settings.database_url)
     Base.metadata.create_all(engine)
-    return StageDeps(settings, load_config(), make_sessions(engine), sink or Sink())
+    return StageDeps(
+        settings, load_config(), make_sessions(engine), sink or Sink(), flow_strict=True
+    )

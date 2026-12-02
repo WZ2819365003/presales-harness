@@ -23,7 +23,7 @@ from typing import Any
 
 from sqlalchemy.orm import sessionmaker
 
-from presales import observability
+from presales import flow_projection, observability
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -137,6 +137,8 @@ class StageDeps:
     db: sessionmaker
     sink: EventSink
     daily: DailySpend = field(default_factory=MemoryDailySpend)
+    flow_strict: bool = False
+    """容器树投影出错时是否中断运行（测试打开；线上只记日志，不影响写方案）。"""
 
 
 @dataclass(frozen=True)
@@ -153,6 +155,8 @@ class _Run:
         entry = self.files.append_event(label, message, detail, ag)
         with self.deps.db.begin() as session:
             stage_store.add_event(session, self.run_id, _now(), entry)
+        # 先提交容器树，再推通知：订阅者被唤醒时新的树事件已经在库里
+        flow_projection.observe(self.deps.db, self.run_id, entry, strict=self.deps.flow_strict)
         self.deps.sink(self.run_id, entry)
 
     def set_status(self, status: str, **fields: Any) -> None:
@@ -571,6 +575,7 @@ def create_run(
         prepare_input(run_dir)
     write_json(files.path, {k: v for k, v in job.items() if v is not None})
     _register_run(deps, run_dir)
+    flow_projection.declare_baseline(deps.db, new.run_id)
     return files.load()
 
 
