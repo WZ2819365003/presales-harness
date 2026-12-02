@@ -20,11 +20,11 @@ function Counter({ label, value, sub, live }: CounterItem) {
 }
 
 /** 最近的事件，最新的在最上面、越旧越淡。 */
-export function EventFeed({ rows }: { rows: FeedRow[] }) {
+export function EventFeed({ rows, max = 6 }: { rows: FeedRow[]; max?: number }) {
   if (rows.length === 0) return <div className="text-sm text-muted-foreground">等待第一条事件……</div>;
   return (
     <ol className="space-y-1.5" aria-live="polite">
-      {rows.slice(0, 6).map((e, i) => (
+      {rows.slice(0, max).map((e, i) => (
         <li key={`${e.time}-${i}-${e.message}`} className={cn("flex gap-4 text-sm transition-opacity", i > 0 && "opacity-60", i > 2 && "opacity-35")}>
           <span className="w-12 shrink-0 font-mono text-xs leading-5 text-muted-foreground tabular-nums">{e.time}</span>
           <span className="w-12 shrink-0 text-xs leading-5 text-muted-foreground">{e.label}</span>
@@ -45,30 +45,64 @@ export type BoardBodyProps = {
   panelOpen: boolean;
   onPanelClose: () => void;
   bottom: ReactNode;
-  /** 嵌在工作台里时更紧凑。 */
+  /** 嵌在工作台里时更紧凑：计数收成一行细条，图撑满剩下的高度。 */
   compact?: boolean;
+  /** 紧凑模式下放在计数条右侧的控件（回放）。 */
+  toolbar?: ReactNode;
 };
 
+/** 紧凑的计数条：一行，标签小字、数值等宽，不占位置。 */
+function StatsLine({ counters, toolbar }: { counters: CounterItem[]; toolbar?: ReactNode }) {
+  return (
+    <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-6 py-2">
+      <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+        {counters.map((c) => (
+          <div key={c.label} className="flex items-baseline gap-2" title={c.sub}>
+            <dt className="text-xs text-muted-foreground">{c.label}</dt>
+            <dd className={cn("font-mono text-sm tabular-nums", c.live && "text-primary")}>{c.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {toolbar && <div className="flex items-center gap-2">{toolbar}</div>}
+    </div>
+  );
+}
+
 /** 看板本体：计数、五列流程图、底部（事件流或结束卡片）、滑出的小节面板。可以嵌进任何页面。 */
-export function BoardBody({ counters, model, selected, onSelect, panel, panelOpen, onPanelClose, bottom, compact }: BoardBodyProps) {
+export function BoardBody({ counters, model, selected, onSelect, panel, panelOpen, onPanelClose, bottom, compact, toolbar }: BoardBodyProps) {
+  const sheet = (
+    <Sheet open={panelOpen} onOpenChange={(open) => !open && onPanelClose()}>
+      <SheetContent side="right" className="dark w-[400px] overflow-y-auto border-border bg-background p-0 text-foreground sm:max-w-[400px]">
+        <SheetTitle className="sr-only">小节详情</SheetTitle>
+        <SectionPanel panel={panel} />
+      </SheetContent>
+    </Sheet>
+  );
+  if (compact) {
+    return (
+      <div className="flex h-full min-h-[560px] flex-col">
+        <StatsLine counters={counters} toolbar={toolbar} />
+        <div className="min-h-0 flex-1 border-t border-border px-4 pt-2">
+          <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} />
+        </div>
+        <div className="max-h-[104px] overflow-hidden border-t border-border px-6 py-3">{bottom}</div>
+        {sheet}
+      </div>
+    );
+  }
   return (
     <>
-      <div className={cn("grid grid-cols-2 gap-y-5 md:grid-cols-5", compact ? "px-8 pt-4 pb-3" : "px-8 pb-7")}>
+      <div className="grid grid-cols-2 gap-y-5 px-8 pb-7 md:grid-cols-5">
         {counters.map((c) => (
           <Counter key={c.label} {...c} />
         ))}
       </div>
-      <div className={cn("border-t border-border", compact ? "h-[400px] px-6 pt-3" : "h-[540px] px-6 pt-6")}>
+      <div className="h-[540px] border-t border-border px-6 pt-6">
         <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} />
       </div>
-      <div className={cn("border-t border-border", compact ? "min-h-[112px] px-8 py-4" : "min-h-[160px] px-8 py-6")}>{bottom}</div>
+      <div className="min-h-[160px] border-t border-border px-8 py-6">{bottom}</div>
 
-      <Sheet open={panelOpen} onOpenChange={(open) => !open && onPanelClose()}>
-        <SheetContent side="right" className="dark w-[400px] overflow-y-auto border-border bg-background p-0 text-foreground sm:max-w-[400px]">
-          <SheetTitle className="sr-only">小节详情</SheetTitle>
-          <SectionPanel panel={panel} />
-        </SheetContent>
-      </Sheet>
+      {sheet}
     </>
   );
 }
