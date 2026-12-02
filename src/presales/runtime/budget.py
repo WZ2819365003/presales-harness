@@ -76,7 +76,36 @@ class BudgetMeter:
         self.limits = limits
         self.daily = daily
         self.spent = spent
+        self.reserved = 0.0
         self._lock = threading.Lock()
+
+    def reserve(self, yuan: float) -> None:
+        """发起一次已知价格的调用（生图）之前先占住这笔钱：放不下就不发起，一分钱也不花。
+
+        并发的几张图各自占位，所以不会出现“检查时都还没超、生完一起超”的情况。
+
+        Raises:
+            BudgetExceededError: 加上这笔（和其他已占住的）会超过上限。
+        """
+        with self._lock:
+            after = round(self.spent + self.reserved + yuan, 6)
+            if after > self.limits.per_run:
+                raise BudgetExceededError(
+                    f"本轮已花约 {self.spent:.2f} 元，再生成一张图（{yuan:.2f} 元）"
+                    f"会超过单轮预算 {self.limits.per_run:.2f} 元，未发起"
+                )
+            today = self.daily.add(0.0) + self.reserved + yuan
+            if today > self.limits.per_day:
+                raise BudgetExceededError(
+                    f"今天已花约 {today - yuan:.2f} 元，再生成一张图会超过当天预算 "
+                    f"{self.limits.per_day:.2f} 元，未发起"
+                )
+            self.reserved = round(self.reserved + yuan, 6)
+
+    def release(self, yuan: float) -> None:
+        """释放占位（调用结束后，无论成败；真实费用另由 charge 记账）。"""
+        with self._lock:
+            self.reserved = max(0.0, round(self.reserved - yuan, 6))
 
     def price_call(self, tokens: Mapping[str, int]) -> float:
         """一次文字调用的费用（不记账）。"""

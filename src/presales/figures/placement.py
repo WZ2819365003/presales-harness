@@ -9,7 +9,7 @@ import concurrent.futures
 import hashlib
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -105,15 +105,55 @@ def _failed(event: EventFn, slot: str, error: Exception) -> None:
     )
 
 
-def render_marked(
+def _drop_extra_marks(
+    sections: dict[str, str], need: Mapping[str, int], extra: int, event: EventFn
+) -> None:
+    found = {key: FIGURE_MARK.findall(sections[key]) for key in sorted(sections)}
+    capacity = sum(need.values()) + extra
+    keep = {key: min(len(marks), need.get(key, 0)) for key, marks in found.items()}
+    spare = capacity - sum(keep.values())
+    for key, marks in found.items():
+        more = min(max(0, spare), len(marks) - keep[key])
+        keep[key] += more
+        spare -= more
+    for key, marks in found.items():
+        dropped = marks[keep[key] :]
+        if not dropped:
+            continue
+        for caption, scene in dropped:
+            mark = f"[FIGURE: {caption} | {scene}]"
+            sections[key] = sections[key].replace(mark + "\n", "", 1).replace(mark, "", 1)
+        event(
+            "配图",
+            f"{key} 写了 {len(marks)} 个图位标记，规划 {need.get(key, 0)} 张，"
+            f"删掉多出的 {len(dropped)} 个（每张图都要付费）",
+            ag=run_events.custom(
+                "figures.dropped",
+                {
+                    "section": key,
+                    "marks": len(marks),
+                    "kept": keep[key],
+                    "planned": need.get(key, 0),
+                },
+            ),  # fmt: skip
+        )
+
+
+def render_marked(  # noqa: PLR0913 - 限量参数是关键字参数，打包反而难读
     work: Path,
     sections: dict[str, str],
     event: EventFn,
     cache: images.CacheLike,
     *,
     generator: images.ImageGenerator | None = None,
+    need: Mapping[str, int] | None = None,
+    extra: int = 0,
 ) -> dict[str, dict[str, Any]]:
     """把各节的插图标记交给生图，并在原位换成图片行（就地修改 sections）。
+
+    need 给出时限制张数（每张图都要付费）：总数最多为规划张数之和加 extra。
+    先保证每节自己的规划张数，
+    余量再按节号顺序分给多写的标记；超出的标记从正文里删掉，不生成。
 
     Returns:
         图位编号（小节号 + a/b/c…）→ 图片登记。
@@ -121,6 +161,8 @@ def render_marked(
     Raises:
         FigurePlacementError: 生成失败或有标记没回填。
     """
+    if need is not None:
+        _drop_extra_marks(sections, need, extra, event)
     jobs = json.loads((work / "figure-jobs.json").read_text())
     marks = []
     for key in sorted(sections):

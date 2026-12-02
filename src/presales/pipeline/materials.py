@@ -496,6 +496,7 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
         sections = write_waves(ctx, prepared.materials, ruler)
         figures = {key: future.result() for key, future in technical.items()}
     snapshot = dict(sections)
+    planned = read_json(ctx.logs / "figure-floor.json")["need"]
     figures.update(
         placement.render_marked(
             ctx.work,
@@ -503,6 +504,8 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
             ctx.event,
             paths.image_cache,
             generator=ctx.image_generator,
+            need=planned,
+            extra=ctx.config.figures.inline_extra,
         )
     )
     opened = len([s for s in ctx.sessions.sessions.values() if s])

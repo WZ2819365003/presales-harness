@@ -71,15 +71,61 @@ def test_each_call_is_logged_with_cost(tmp_path):
     assert logs[0]["cost"] == pytest.approx(1.14)
 
 
-def test_generated_images_are_charged_but_cache_hits_never_reach_the_meter(tmp_path):
+def test_image_that_would_cross_the_budget_is_never_started(tmp_path):
     from presales.pipeline.stages import _metered
 
+    calls = []
     meter = _meter(per_run=0.5)
     ledger = Ledger(tmp_path, meter)
-    generate = _metered(lambda prompt: (b"img", {"model": "m"}), ledger, meter)
+    generate = _metered(
+        lambda prompt: calls.append(prompt) or (b"img", {"model": "m"}), ledger, meter
+    )
 
     assert generate("图一") == (b"img", {"model": "m"})
-    with pytest.raises(BudgetExceededError):
+    with pytest.raises(BudgetExceededError, match="未发起"):
         generate("图二")
+    assert calls == ["图一"], "放不下就不调用生图接口，一分钱也不花"
     rows = [json.loads(line) for line in ledger.path.read_text().splitlines()]
-    assert [(r["role"], r["cost"]) for r in rows] == [("image", 0.3), ("image", 0.3)]
+    assert [(r["role"], r["cost"]) for r in rows] == [("image", 0.3)]
+
+
+def test_concurrent_images_reserve_against_each_other():
+    meter = _meter(per_run=0.7)
+    meter.reserve(0.3)
+    meter.reserve(0.3)
+    with pytest.raises(BudgetExceededError):
+        meter.reserve(0.3)  # 0.9 > 0.7：前两张还没生完，第三张也不能发起
+    meter.release(0.3)
+    meter.reserve(0.3)
+    assert meter.reserved == pytest.approx(0.6)
+
+
+def test_paid_image_is_kept_even_when_its_charge_crosses_the_limit(tmp_path):
+    from presales.pipeline.stages import _metered
+
+    daily = MemoryDailySpend()
+    meter = _meter(per_run=1.0, daily=daily)
+    ledger = Ledger(tmp_path, meter)
+    generate = _metered(lambda prompt: (b"img", {"model": "m"}), ledger, meter)
+    # 占位时还放得下；生成期间别的调用把钱花了，记账这一笔越过上限
+    meter.reserve(0.0)
+
+    def slow_generator(prompt):
+        meter.spent = 0.9
+        return b"paid", {"model": "m"}
+
+    generate = _metered(slow_generator, ledger, meter)
+    assert generate("图") == (b"paid", {"model": "m"}), "钱已经花了，图必须交还"
+    with pytest.raises(BudgetExceededError):
+        generate("下一张")
+
+
+def test_image_call_names_continue_across_attempts(tmp_path):
+    from presales.pipeline.stages import _metered
+
+    first = Ledger(tmp_path, _meter())
+    _metered(lambda p: (b"i", {}), first, first.meter)("图")
+    second = Ledger(tmp_path, _meter(spent=first.spent()))
+    _metered(lambda p: (b"i", {}), second, second.meter)("图")
+    rows = [json.loads(line) for line in second.path.read_text().splitlines()]
+    assert [r["call"] for r in rows] == ["生图-1", "生图-2"]

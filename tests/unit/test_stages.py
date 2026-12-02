@@ -213,10 +213,16 @@ def test_mini_images_are_metered_when_local_ark_is_unavailable(env, monkeypatch,
         return png, {"model": "fake Mini"}
 
     monkeypatch.setattr(stages.mini_bridge, "generate_image", fake)
+    # 预算放不下一张图：发起之前就停，不调用接口、不花钱
     with (
         stages._writer_pool(run, {"writer": writer, "budget_yuan": 0.01}) as (_, generator),
-        pytest.raises(BudgetExceededError, match="单轮预算"),
+        pytest.raises(BudgetExceededError, match="未发起"),
     ):
+        images.render(work, "11", run_dir / "cache", generator=generator)
+    assert generated == []
+    assert Ledger(work).spent() == 0
+    # 放得下：照常生成、记账，计入当天累计
+    with stages._writer_pool(run, {"writer": writer, "budget_yuan": 1.0}) as (_, generator):
         images.render(work, "11", run_dir / "cache", generator=generator)
     assert generated == ["离线图"]
     assert Ledger(work).spent() == deps.config.pricing.image_yuan
