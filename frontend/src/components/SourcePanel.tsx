@@ -59,7 +59,7 @@ export function SourcePanel(props: {
           {items.map((b) => {
             const on = focus.ids.includes(b.id);
             return (
-              <div key={b.id} id={`src-${b.id}`} className={`block ${b.kind}${on ? " focus" : ""}`}>
+              <div key={b.id} id={`src-${b.id}`} className={`source-block ${b.kind}${on ? " focus" : ""}`}>
                 <div className="where">
                   {b.id}　{b.locator}
                 </div>

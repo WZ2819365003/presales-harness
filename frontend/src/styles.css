@@ -523,27 +523,27 @@ table.params input {
   font-size: 12px;
   color: var(--muted-ink);
 }
-.block {
+.source-block {
   padding: 8px 18px;
   border-left: 3px solid transparent;
   scroll-margin-top: 60px;
 }
-.block .where {
+.source-block .where {
   font-size: 12px;
   color: var(--muted-ink);
 }
-.block.heading {
+.source-block.heading {
   font-weight: 650;
 }
-.block.table,
-.block.note {
+.source-block.table,
+.source-block.note {
   white-space: pre-wrap;
   font-size: 14px;
 }
-.block.note {
+.source-block.note {
   color: var(--muted-ink);
 }
-.block.focus {
+.source-block.focus {
   border-left-color: var(--valley);
   background: var(--valley-soft);
 }
@@ -751,7 +751,7 @@ details summary {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .block.focus {
+  .source-block.focus {
     transition: background 0.4s ease;
   }
 }

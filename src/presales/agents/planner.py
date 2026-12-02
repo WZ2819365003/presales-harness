@@ -66,7 +66,14 @@ def _note_orphans(ctx: RunContext, value: Plan, keys: Sequence[str]) -> None:
         ctx.event("规划", f"小节 {'、'.join(missing)} 没有主述要点，按须展开项写")
 
 
-def _announce(ctx: RunContext, value: Plan, budget: UnitBudget, *, reused: bool = False) -> None:
+def _announce(
+    ctx: RunContext,
+    value: Plan,
+    budget: UnitBudget,
+    headings: Mapping[str, str],
+    *,
+    reused: bool = False,
+) -> None:
     rules = budget.rules
     alloc = {k: len(v) for k, v in value["单元"].items()}
     planned = rules.fixed_chars + sum(
@@ -86,6 +93,7 @@ def _announce(ctx: RunContext, value: Plan, budget: UnitBudget, *, reused: bool 
             reused=reused,
             sections={
                 key: {
+                    "heading": headings.get(key, ""),
                     "points": [p["内容"] for p in value["要点"] if p["主述"] == key],
                     "expand": list(row.get("须展开") or []),
                 }
@@ -109,9 +117,10 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
     # 附件输入时按客户原文规划：整理后的交底丢了数字，规划里的数字也要能在原文里核对到
     brief = ctx.customer_text or ctx.job["brief"]
     keys = list(sections)
+    headings = {key: str(unit[0]) for key, unit in sections.items()}
     saved = _reuse_saved(ctx.work, brief, keys, budget)
     if saved is not None:
-        _announce(ctx, saved, budget, reused=True)
+        _announce(ctx, saved, budget, headings, reused=True)
         return saved
     ctx.event("规划", "统稿规划开始", ag=ag.step_started(ag.PLAN, sections=keys))
     slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget)}
@@ -122,14 +131,14 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
         if not errors:
             _note_orphans(ctx, value, keys)
             _save_board(ctx.work, value, budget)
-            _announce(ctx, value, budget)
+            _announce(ctx, value, budget, headings)
             return value
         if attempt == MAX_ATTEMPTS and value and plan.is_allocation_only(errors):
             # 篇幅总量只作建议：结构合格、只差总量时按规划接受，不让整轮失败。
             ctx.event("规划", "单元总量与篇幅目标仍有偏差，按规划接受", "\n".join(errors))
             _note_orphans(ctx, value, keys)
             _save_board(ctx.work, value, budget)
-            _announce(ctx, value, budget)
+            _announce(ctx, value, budget, headings)
             return value
         ctx.event(
             "规划",
