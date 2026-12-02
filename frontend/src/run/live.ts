@@ -4,24 +4,41 @@
 import type { AgEvent, RunEvent } from "../api";
 import type { SectionState, StageState, Status } from "../demo/replay";
 
+export type LiveDraft = {
+  draft: number;
+  outcome: "returned" | "expand" | "passed";
+  han: number | null;
+  target: number | null;
+  problems: string[];
+};
+
 export type LiveSection = SectionState & {
   heading: string;
   chapter: string;
   han: number | null;
   target: number | null;
   problems: string[];
+  points: string[];
+  expand: string[];
+  drafts: LiveDraft[];
+  activeSince: number | null;
+  excerpt: string;
 };
 
 export type LiveCall = {
   call: string;
   role: string;
-  chapter: string | null;
+  section: string | null;
+  draft: number | null;
+  continued: boolean;
   seconds: number;
   slots: Record<string, number>;
   tokens: { input: number; output: number; cache_read: number };
   cost: number;
   at: number;
 };
+
+export type FeedItem = { at: number; label: string; message: string };
 
 export type LiveState = {
   run: { status: "idle" | "running" | "finished" | "error"; error: string | null; filename: string | null };
@@ -30,9 +47,13 @@ export type LiveState = {
   counters: { cost: number; han: number; passed: number; calls: number; tokens: number; cacheRead: number; figures: number };
   calls: LiveCall[];
   waves: number[];
+  feed: FeedItem[];
+  first: number | null;
   last: number | null;
+  structured: number;
 };
 
+const FEED_SIZE = 8;
 const idle = (note = "等待"): StageState => ({ status: "idle", note });
 
 export function emptyState(): LiveState {
@@ -43,22 +64,27 @@ export function emptyState(): LiveState {
     counters: { cost: 0, han: 0, passed: 0, calls: 0, tokens: 0, cacheRead: 0, figures: 0 },
     calls: [],
     waves: [],
+    feed: [],
+    first: null,
     last: null,
+    structured: 0,
   };
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 
 function section(state: LiveState, key: string): LiveSection {
   state.sections[key] ??= {
     status: "idle", draft: 0, note: "等待", passedAt: null,
     heading: "", chapter: key[0] ?? "", han: null, target: null, problems: [],
+    points: [], expand: [], drafts: [], activeSince: null, excerpt: "",
   };
   return state.sections[key]!;
 }
 
-function stepped(state: LiveState, ag: AgEvent, started: boolean): void {
+function stepped(state: LiveState, ag: AgEvent, at: number, started: boolean): void {
   const name = ag.stepName ?? "";
   const meta = ag.metadata ?? {};
   if (name.startsWith("section:")) {
@@ -71,11 +97,17 @@ function stepped(state: LiveState, ag: AgEvent, started: boolean): void {
         heading: str(meta.heading),
         chapter: str(meta.chapter) || s.chapter,
         target: num(meta.target),
+        activeSince: at,
       });
     } else {
-      Object.assign(s, { status: "done" as Status, note: "已通过逐节检查", passedAt: ag.timestamp ?? null, han: num(meta.han), problems: [] });
+      const han = num(meta.han);
+      s.drafts.push({ draft: num(meta.draft) ?? s.draft, outcome: "passed", han, target: num(meta.target), problems: [] });
+      Object.assign(s, {
+        status: "done" as Status, note: "已通过逐节检查", passedAt: at, han, problems: [],
+        excerpt: str(meta.excerpt), activeSince: null,
+      });
       state.counters.passed += 1;
-      state.counters.han += num(meta.han) ?? 0;
+      state.counters.han += han ?? 0;
     }
   } else if (name === "material") {
     state.stages.material = started
@@ -89,40 +121,48 @@ function stepped(state: LiveState, ag: AgEvent, started: boolean): void {
         status: "done",
         note: `${num(meta.points) ?? "—"} 个要点${meta.reused ? "（复用）" : ""}${orphans ? `，${orphans} 节按须展开写` : ""}`,
       };
+      const plan = (meta.sections ?? {}) as Record<string, { points?: unknown; expand?: unknown }>;
+      for (const [key, row] of Object.entries(plan)) {
+        Object.assign(section(state, key), { points: strings(row.points), expand: strings(row.expand) });
+      }
     }
   } else if (name === "stage:write" && !started) {
     state.stages.figures = { ...state.stages.figures, status: "done", note: `${state.counters.figures} 张` };
-  } else if (name === "stage:publish") {
-    if (started) state.stages.publish = { status: "active", note: "整章检查与发布" };
+  } else if (name === "stage:publish" && started) {
+    state.stages.publish = { status: "active", note: "整章检查与发布" };
   }
 }
 
-function customised(state: LiveState, ag: AgEvent): void {
+function customised(state: LiveState, ag: AgEvent, at: number): void {
   const v = (ag.value ?? {}) as Record<string, unknown>;
   switch (ag.name) {
     case "section.draft": {
       const s = section(state, str(v.section));
       const rewrite = Array.isArray(v.rewrite) ? v.rewrite.length : 0;
-      Object.assign(s, { status: "active" as Status, draft: num(v.draft) ?? s.draft, note: `第 ${num(v.draft)} 稿只重写 ${rewrite} 个单元` });
+      Object.assign(s, {
+        status: "active" as Status, draft: num(v.draft) ?? s.draft, activeSince: at,
+        note: `第 ${num(v.draft)} 稿只重写 ${rewrite} 个单元`,
+      });
       break;
     }
     case "section.checked": {
       const s = section(state, str(v.section));
-      const problems = Array.isArray(v.problems) ? v.problems.map(String) : [];
-      if (v.outcome === "expand") {
-        Object.assign(s, { status: "expanding" as Status, note: `${num(v.han)} / ${num(v.target)} 字，扩写一次`, problems });
-      } else {
-        Object.assign(s, { status: "returned" as Status, note: `第 ${num(v.draft)} 稿退回`, problems });
-      }
+      const problems = strings(v.problems);
+      const expand = v.outcome === "expand";
+      s.drafts.push({ draft: num(v.draft) ?? s.draft, outcome: expand ? "expand" : "returned", han: num(v.han), target: num(v.target), problems });
+      Object.assign(s, expand
+        ? { status: "expanding" as Status, note: `${num(v.han)} / ${num(v.target)} 字，扩写一次`, problems }
+        : { status: "returned" as Status, note: `第 ${num(v.draft)} 稿退回`, problems });
       break;
     }
     case "model.call": {
-      const tokens = (v.tokens ?? {}) as LiveCall["tokens"];
+      const tokens = (v.tokens ?? {}) as Partial<LiveCall["tokens"]>;
       const call: LiveCall = {
-        call: str(v.call), role: str(v.role), chapter: (v.chapter as string | null) ?? null,
-        seconds: num(v.seconds) ?? 0, slots: (v.slots ?? {}) as Record<string, number>,
+        call: str(v.call), role: str(v.role), section: (v.section as string | null) ?? null,
+        draft: num(v.draft), continued: Boolean(v.continued), seconds: num(v.seconds) ?? 0,
+        slots: (v.slots ?? {}) as Record<string, number>,
         tokens: { input: tokens.input ?? 0, output: tokens.output ?? 0, cache_read: tokens.cache_read ?? 0 },
-        cost: num(v.cost) ?? 0, at: ag.timestamp ?? 0,
+        cost: num(v.cost) ?? 0, at,
       };
       state.calls.push(call);
       state.counters.calls += 1;
@@ -148,12 +188,23 @@ function customised(state: LiveState, ag: AgEvent): void {
   }
 }
 
-/** 吃进一条事件，返回新状态（不改入参）。只有文字、没有 ag 的旧事件直接跳过。 */
-export function reduce(previous: LiveState, event: Pick<RunEvent, "ag">): LiveState {
+/** 事件发生的毫秒时间：结构化事件用它的 timestamp，旧事件用文字时间。 */
+export function eventTime(event: Pick<RunEvent, "ag" | "time">): number {
+  return event.ag?.timestamp ?? (event.time ? Date.parse(event.time) : 0);
+}
+
+/** 吃进一条事件，返回新状态（不改入参）。只有文字的事件只进事件流，不改流程状态。 */
+export function reduce(previous: LiveState, event: Partial<RunEvent>): LiveState {
   const ag = event.ag;
-  if (!ag) return previous;
+  const at = eventTime({ ag, time: event.time ?? "" });
   const state: LiveState = structuredClone(previous);
-  state.last = ag.timestamp ?? state.last;
+  if (event.message) state.feed = [{ at, label: event.label ?? "", message: event.message }, ...state.feed].slice(0, FEED_SIZE);
+  if (at) {
+    state.first ??= at;
+    state.last = at;
+  }
+  if (!ag) return event.message ? state : previous;
+  state.structured += 1;
   // 配图只在出图那一刻算“进行中”；下一条别的事件到来时退回“等待正文插图”
   if (state.stages.figures.status === "active" && !(ag.type === "CUSTOM" && ag.name === "figure")) {
     state.stages.figures = { ...state.stages.figures, status: "waiting" };
@@ -170,19 +221,19 @@ export function reduce(previous: LiveState, event: Pick<RunEvent, "ag">): LiveSt
       state.run = { ...state.run, status: "error", error: ag.message ?? null };
       break;
     case "STEP_STARTED":
-      stepped(state, ag, true);
+      stepped(state, ag, at, true);
       break;
     case "STEP_FINISHED":
-      stepped(state, ag, false);
+      stepped(state, ag, at, false);
       break;
     case "CUSTOM":
-      customised(state, ag);
+      customised(state, ag, at);
       break;
   }
   return state;
 }
 
 /** 一串事件的最终状态。 */
-export function liveState(events: Pick<RunEvent, "ag">[]): LiveState {
+export function liveState(events: Partial<RunEvent>[]): LiveState {
   return events.reduce(reduce, emptyState());
 }

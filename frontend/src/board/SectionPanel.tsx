@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import type { DemoData, ReplayState } from "./replay";
+import type { PanelModel } from "./model";
 
 // 上下文槽位的颜色：交底（客户原文 + 已核验事实）用谷蓝，本节事实用绿色，其余用中性灰阶。
 const SLOT_COLORS: Record<string, string> = {
@@ -22,21 +22,16 @@ function Label({ children }: { children: React.ReactNode }) {
   return <div className="mb-2 font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">{children}</div>;
 }
 
-export function SectionPanel({ data, state, sectionKey }: { data: DemoData; state: ReplayState; sectionKey: string | null }) {
-  const info = sectionKey ? data.sections[sectionKey] : undefined;
-  const st = sectionKey ? state.sections[sectionKey] : undefined;
-  if (!info || !st) {
+export function SectionPanel({ panel }: { panel: PanelModel | null }) {
+  if (!panel) {
     return <div className="p-6 text-sm text-muted-foreground">点击左侧任意小节，查看它拿到的上下文、稿次和正文。</div>;
   }
-  const calls = data.calls.filter((c) => c.section === info.key);
-  const first = calls[0];
-  const slots = first ? Object.entries(first.slots).filter(([name]) => name !== "标题") : [];
+  const info = panel;
+  const st = panel;
+  const slots = panel.slots.filter(([name]) => name !== "标题");
   const total = slots.reduce((s, [, v]) => s + v, 0);
-  const ended = calls.filter((c) => c.end <= state.t);
-  const cache = ended.reduce((s, c) => s + c.tokens.cache_read, 0);
-  const input = ended.reduce((s, c) => s + c.tokens.input + c.tokens.cache_read, 0);
-  const attempts = info.attempts.filter((a) => calls.some((c) => c.attempt === a.attempt && c.start <= state.t));
-  const live = calls.find((c) => c.start <= state.t && state.t < c.end);
+  const cache = panel.usage.cacheRead;
+  const input = panel.usage.input;
   // 只展示定稿正文：写作中的各稿文字没有留存，不拿定稿冒充中间稿
   const shown = st.status === "done" ? info.excerpt : "";
 
@@ -46,7 +41,7 @@ export function SectionPanel({ data, state, sectionKey }: { data: DemoData; stat
         <div className="font-mono text-[11px] tracking-wider text-muted-foreground">
           小节 {info.key} · 第 {info.key[0]} 章会话
         </div>
-        <h2 className="mt-1 font-serif text-2xl leading-tight font-semibold">{info.heading}</h2>
+        <h2 className="mt-1 font-serif text-2xl leading-tight font-semibold">{info.heading || "等待规划"}</h2>
         <div className={cn("mt-1 text-sm", st.status === "done" ? "text-success" : st.status === "idle" ? "text-muted-foreground" : st.status === "active" ? "text-primary" : "text-warning")}>
           {st.note}
         </div>
@@ -58,14 +53,15 @@ export function SectionPanel({ data, state, sectionKey }: { data: DemoData; stat
           {info.points.map((p) => (
             <li key={p} className="flex gap-2"><span className="mt-2.5 size-1 shrink-0 rounded-full bg-primary" />{p}</li>
           ))}
-          {info.points.length === 0 && <li className="text-muted-foreground">没有单独主述的要点，按下列须展开项写</li>}
+          {info.points.length === 0 && info.expand.length > 0 && <li className="text-muted-foreground">没有单独主述的要点，按下列须展开项写</li>}
+          {info.points.length === 0 && info.expand.length === 0 && <li className="text-muted-foreground">规划完成后显示</li>}
           {info.expand.map((p) => (
             <li key={p} className="flex gap-2 text-muted-foreground"><span className="mt-2.5 size-1 shrink-0 rounded-full bg-muted-foreground/50" />{p}</li>
           ))}
         </ul>
       </section>
 
-      {first && (
+      {slots.length > 0 && (
         <section>
           <Label>它拿到的上下文 · {total.toLocaleString()} 字</Label>
           <div className="flex h-2.5 overflow-hidden rounded-full bg-muted">
@@ -97,14 +93,14 @@ export function SectionPanel({ data, state, sectionKey }: { data: DemoData; stat
         </section>
       )}
 
-      {attempts.length > 0 && (
+      {panel.drafts.length > 0 && (
         <section>
           <Label>稿次</Label>
           <ol className="space-y-3">
-            {attempts.map((a) => (
-              <li key={a.attempt} className="rounded-md border border-border bg-secondary/40 px-3 py-2.5">
+            {panel.drafts.map((a) => (
+              <li key={`${a.draft}-${a.outcome}`} className="rounded-md border border-border bg-secondary/40 px-3 py-2.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium">第 {a.attempt} 稿</span>
+                  <span className="font-medium">第 {a.draft} 稿{a.outcome === "expand" ? " · 篇幅不足，扩写" : ""}</span>
                   <span className="font-mono tabular-nums text-muted-foreground">
                     {a.han?.toLocaleString() ?? "—"} / {a.target?.toLocaleString() ?? "—"} 字
                   </span>
@@ -115,19 +111,19 @@ export function SectionPanel({ data, state, sectionKey }: { data: DemoData; stat
                       <li key={p}>{p.length > 70 ? `${p.slice(0, 70)}…` : p}</li>
                     ))}
                   </ul>
-                ) : (
+                ) : a.outcome === "passed" ? (
                   <div className="mt-1 text-xs text-success">逐节检查通过</div>
-                )}
+                ) : null}
               </li>
             ))}
           </ol>
         </section>
       )}
 
-      {live && (
+      {panel.working && (
         <div className="flex items-center gap-2 text-sm text-primary">
           <span className="inline-block h-4 w-px animate-pulse bg-primary motion-reduce:animate-none" />
-          模型正在生成第 {live.attempt} 稿{live.continued ? "（续写）" : ""} · 已 {Math.floor(state.t - live.start)} 秒
+          模型正在生成第 {panel.working.draft} 稿 · 已 {panel.working.seconds} 秒
         </div>
       )}
 

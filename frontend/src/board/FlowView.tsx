@@ -5,10 +5,8 @@ import { useEffect, useMemo } from "react";
 import { Edge as AnimatedEdges } from "@/components/ai-elements/edge";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { cn } from "@/lib/utils";
-import type { DemoData, ReplayState, Status } from "./replay";
+import { LANES, type BoardModel, type Status } from "./model";
 
-// 四条“章会话”泳道：每章第一批一节、第二批一节，同一会话里续写。
-const LANES: [string, string][] = [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"]];
 const LANE_Y = [0, 128, 256, 384];
 const STAGE_Y = 196;
 const X = { material: 0, plan: 196, wave1: 396, wave2: 664, figures: 936, publish: 1128, score: 1320 };
@@ -23,7 +21,7 @@ type SectionData = {
   status: Status;
   note: string;
   draft: number;
-  han: number;
+  han: number | null;
   target: number | null;
   selected: boolean;
 };
@@ -82,7 +80,7 @@ function StageNode({ data }: NodeProps<Node<StageData>>) {
 }
 
 function SectionNode({ data }: NodeProps<Node<SectionData>>) {
-  const ratio = data.target ? Math.min(1, data.han / data.target) : data.status === "done" ? 1 : 0;
+  const ratio = data.target && data.han ? Math.min(1, data.han / data.target) : data.status === "done" ? 1 : 0;
   return (
     <div className={cn(frame(data.status, data.selected), "w-[244px] cursor-pointer px-3.5 py-3")}>
       <Handles />
@@ -118,7 +116,7 @@ function SectionNode({ data }: NodeProps<Node<SectionData>>) {
         )}
       </div>
       <div className="mt-1 flex justify-between font-mono text-[11px] tabular-nums text-muted-foreground">
-        <span>{data.status === "done" ? `${data.han.toLocaleString()} 字` : "—"}</span>
+        <span>{data.status === "done" && data.han ? `${data.han.toLocaleString()} 字` : "—"}</span>
         <span>{data.target ? `目标 ${data.target.toLocaleString()}` : "测算表由引擎插入"}</span>
       </div>
     </div>
@@ -129,23 +127,21 @@ const nodeTypes = { stage: StageNode, section: SectionNode };
 const edgeTypes = { live: AnimatedEdges.Animated };
 
 export function FlowView({
-  data,
-  state,
+  model,
   selected,
   onSelect,
 }: {
-  data: DemoData;
-  state: ReplayState;
+  model: BoardModel;
   selected: string | null;
   onSelect: (key: string) => void;
 }) {
-  const { stages, sections } = state;
+  const { stages, sections } = model;
   const built = useMemo<Node[]>(() => {
     const stage = (id: keyof typeof stages, x: number, index: string, title: string, value?: string): Node<StageData> => ({
       id,
       type: "stage",
       position: { x, y: STAGE_Y },
-      data: { index, title, value, ...stages[id] },
+      data: { index, title, ...stages[id], value },
       draggable: false,
       selectable: false,
     });
@@ -154,26 +150,25 @@ export function FlowView({
       stage("plan", X.plan, "02", "统稿规划"),
       stage("figures", X.figures, "04", "配图"),
       stage("publish", X.publish, "05", "闸门与发布"),
-      stage("score", X.score, "06", "评分", stages.score.status === "done" ? "88.0" : undefined),
+      stage("score", X.score, "06", "评分", stages.score.value),
     ];
     LANES.forEach((pair, lane) => {
       pair.forEach((key, wave) => {
-        const info = data.sections[key];
         const st = sections[key];
-        if (!info || !st) return;
+        if (!st) return;
         list.push({
           id: key,
           type: "section",
           position: { x: wave === 0 ? X.wave1 : X.wave2, y: LANE_Y[lane] ?? 0 },
           data: {
             key,
-            heading: info.heading,
+            heading: st.heading || "等待规划",
             lane: `第${lane + 1}章 · 第${wave + 1}批`,
             status: st.status,
             note: st.note,
             draft: st.draft,
-            han: info.han,
-            target: info.attempts[0]?.target ?? null,
+            han: st.han,
+            target: st.target,
             selected: selected === key,
           } satisfies SectionData,
           draggable: false,
@@ -182,7 +177,7 @@ export function FlowView({
       });
     });
     return list;
-  }, [data, stages, sections, selected]);
+  }, [stages, sections, selected]);
 
   const edges = useMemo<Edge[]>(() => {
     const live = (id: string) => {

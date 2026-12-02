@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const TICK_MS = 50;
 
-/** 回放时钟：按倍速推进到 duration 为止，可暂停、拖动。 */
-export function useReplay(duration: number, initialSpeed = 8) {
-  const [t, setT] = useState(0);
-  const [playing, setPlaying] = useState(true);
+/** 回放时钟：按倍速推进到 duration 为止，可暂停、拖动。atEnd：停在终点、不自动播放（看已结束的运行）。 */
+export function useReplay(duration: number, initialSpeed = 8, atEnd = false) {
+  const [t, setT] = useState(atEnd ? duration : 0);
+  const [playing, setPlaying] = useState(!atEnd);
   const [speed, setSpeed] = useState(initialSpeed);
   const last = useRef<number | null>(null);
 

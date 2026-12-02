@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 AgEvent = dict[str, Any]
@@ -64,10 +65,15 @@ def model_call(row: dict[str, Any]) -> AgEvent:
     """账本里的一次模型调用 → 事件（只带看板要用的字段，不带正文和哈希）。"""
     slots = {k: v for k, v in (row.get("slots") or {}).items() if isinstance(v, int)}
     tokens = row.get("tokens") or {}
+    name = str(row.get("call") or "")
+    # 调用名“材料-21-2”或“材料-21-2-续1”：第 21 节第 2 稿（续写）；规划、评分等没有小节
+    found = re.match(r"材料-(\d\d)-(\d+)", name)
     return custom(
         "model.call",
         {
-            "call": row.get("call"),
+            "call": name,
+            "section": found.group(1) if found else None,
+            "draft": int(found.group(2)) if found else None,
             "role": row.get("role"),
             "chapter": row.get("chapter"),
             "continued": bool(row.get("continued")),

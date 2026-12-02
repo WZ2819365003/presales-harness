@@ -137,6 +137,13 @@ def revise(
     targets = text.locate(problems, body, spec.titles)
     feedback = messages.compact_feedback(problems, ctx.config.context.budgets["退改"])
     label = f"材料-{spec.key}-{attempt}"
+    touched = list(targets) or [WHOLE]
+    # 在调用模型之前发：看板要在改稿期间显示“第 n 稿写作中”，而不是改完才显示
+    ctx.event(
+        "写作",
+        f"{spec.key} 第 {attempt} 稿只重写：{'、'.join(touched)}",
+        ag=ag.custom("section.draft", {"section": spec.key, "draft": attempt, "rewrite": touched}),
+    )
     if not targets:
         head = f"上一稿 ## {spec.heading} 未通过检查。只改下列句子，其余保持原样，返回完整小节。"
         raw, receipt = _ask(ctx, spec, label, {messages.HEAD: head, "退改": feedback})
@@ -241,13 +248,6 @@ def _attempt_loop(ctx: RunContext, spec: SectionSpec, slots: Mapping[str, str]) 
             touched = [WHOLE]
         else:
             body, receipt, touched = revise(ctx, spec, attempt, body, problems)
-            ctx.event(
-                "写作",
-                f"{spec.key} 第 {attempt} 稿只重写：{'、'.join(touched)}",
-                ag=ag.custom(
-                    "section.draft", {"section": spec.key, "draft": attempt, "rewrite": touched}
-                ),
-            )
         problems = check_section(ctx.work, spec, body, ctx.config.writing)
         advice = _advice(ctx, spec, body)
         _log_attempt(
@@ -296,6 +296,19 @@ def _checked(
     )
 
 
+_EXCERPT_CHARS = 600
+
+
+def _excerpt(body: str) -> str:
+    """定稿正文开头一段（去掉标题、表格和图位标记），给看板的小节面板。"""
+    lines = [
+        line
+        for line in body.splitlines()
+        if line.strip() and not line.startswith(("#", "|", "[", "!"))
+    ]
+    return "\n".join(lines)[:_EXCERPT_CHARS]
+
+
 def _accept(ctx: RunContext, spec: SectionSpec, body: str, record: dict[str, Any]) -> str:
     han = text.prose_han(body)
     write_json(
@@ -307,7 +320,11 @@ def _accept(ctx: RunContext, spec: SectionSpec, body: str, record: dict[str, Any
         "写作",
         f"{spec.key} 已通过逐节检查{note}",
         ag=ag.step_finished(
-            ag.SECTION + spec.key, draft=record.get("attempt"), han=han, target=spec.target
+            ag.SECTION + spec.key,
+            draft=record.get("attempt"),
+            han=han,
+            target=spec.target,
+            excerpt=_excerpt(body),
         ),
     )
     return body

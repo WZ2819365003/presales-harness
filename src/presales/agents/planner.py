@@ -84,6 +84,13 @@ def _announce(ctx: RunContext, value: Plan, budget: UnitBudget, *, reused: bool 
             planned_chars=planned,
             orphans=plan.orphans(value, list(value["各节"])),
             reused=reused,
+            sections={
+                key: {
+                    "points": [p["内容"] for p in value["要点"] if p["主述"] == key],
+                    "expand": list(row.get("须展开") or []),
+                }
+                for key, row in value["各节"].items()
+            },
         ),
     )
 

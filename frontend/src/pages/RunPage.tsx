@@ -49,6 +49,7 @@ export function RunPage({ id }: { id: string }) {
         <h1>{data.name}</h1>
         <Badge status={data.status} />
         {data.replay && <span className="badge idle">录制回放</span>}
+        <a className="button-link" href={`#/board/${id}`}>运行看板</a>
         <p className="lede">
           {data.customer}。目标 {data.length?.toLocaleString("zh-CN")} 字，{data.writer === "doubao" ? "豆包" : "DeepSeek"}写作。
         </p>
