@@ -6,10 +6,11 @@ import {
   type Node,
   type NodeProps,
   type BuiltInEdge,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Check, CornerDownLeft, Download, FileText, PenLine, RotateCw } from "lucide-react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { cn } from "@/lib/utils";
 import type { BoardModel, BoardSection, Card, Status, Wave } from "./model";
@@ -251,10 +252,13 @@ export function FlowView({
   model,
   selected,
   onSelect,
+  bottomInset = 0,
 }: {
   model: BoardModel;
   selected: string | null;
   onSelect: (key: string) => void;
+  /** 底部留白（像素）：上面浮着输入框时，图不要被它挡住。 */
+  bottomInset?: number;
 }) {
   const built = useMemo<Node[]>(() => {
     const header = (id: string, index: number, title: string, x: number, w: number): Node => ({
@@ -324,6 +328,21 @@ export function FlowView({
     ];
   }, [model]);
 
+  // 容器大小变了（窗口缩放、侧栏收起）就重新铺满，底部留白始终生效
+  const fitOptions = useMemo(
+    () => ({ padding: bottomInset ? { x: 0.03, top: 0.04, bottom: `${bottomInset}px` as const } : 0.04 }),
+    [bottomInset],
+  );
+  const wrapper = useRef<HTMLDivElement>(null);
+  const flow = useRef<ReactFlowInstance<Node, BuiltInEdge> | null>(null);
+  useEffect(() => {
+    const el = wrapper.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => void flow.current?.fitView(fitOptions));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fitOptions]);
+
   // React Flow 先量节点尺寸再显示；数据随事件变，量好的尺寸要带过去，否则节点一直隐藏
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(built);
   useEffect(() => {
@@ -331,13 +350,19 @@ export function FlowView({
   }, [built, setNodes]);
 
   return (
+    <div ref={wrapper} className="size-full">
     <ReactFlow
       nodes={nodes}
       onNodesChange={onNodesChange}
       edges={edges}
       nodeTypes={nodeTypes}
       fitView
-      fitViewOptions={{ padding: 0.04 }}
+      fitViewOptions={fitOptions}
+      // 默认最多缩到 50%，窄窗口装不下五列；放宽到 20%，整张图总能完整显示
+      minZoom={0.2}
+      onInit={(instance) => {
+        flow.current = instance;
+      }}
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
@@ -348,5 +373,6 @@ export function FlowView({
       preventScrolling={false}
       className="!bg-transparent"
     />
+    </div>
   );
 }

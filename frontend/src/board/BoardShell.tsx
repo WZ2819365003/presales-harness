@@ -6,6 +6,9 @@ import { FlowView } from "./FlowView";
 import type { BoardModel, PanelModel } from "./model";
 import { SectionPanel } from "./SectionPanel";
 
+/** 工作台里输入框浮在看板下沿，图的底部要空出这么高。 */
+export const FLOATING_BAR_SPACE = 96;
+
 export type CounterItem = { label: string; value: string; sub?: string; live?: boolean };
 export type FeedRow = { time: string; label: string; message: string };
 
@@ -80,12 +83,12 @@ export function BoardBody({ counters, model, selected, onSelect, panel, panelOpe
   );
   if (compact) {
     return (
-      <div className="flex h-full min-h-[560px] flex-col">
+      <div className="flex h-full flex-col">
         <StatsLine counters={counters} toolbar={toolbar} />
-        <div className="min-h-0 flex-1 border-t border-border px-4 pt-2">
-          <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} />
+        <div className="border-t border-border px-6 py-2 text-[13px]">{bottom}</div>
+        <div className="min-h-0 flex-1 px-4 pt-2">
+          <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} bottomInset={FLOATING_BAR_SPACE} />
         </div>
-        <div className="border-t border-border px-6 py-2.5 text-[13px]">{bottom}</div>
         {sheet}
       </div>
     );
