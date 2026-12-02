@@ -29,9 +29,12 @@ state = intake_flow.load(settings, intake_id)
 def accept_all(value):
     """模拟用户按原样确认：待确认的条目一律接受（和长材料对照实验一样）。"""
     if isinstance(value, dict):
-        if value.get("status") not in (None, "ok") and "text" in value:
-            print("按原样确认：", value["text"][:40])
-            value = {**value, "status": "ok"}
+        if value.get("status") == "待确认":
+            print(
+                "按原样确认：",
+                str(value.get("text") or value.get("cells") or value.get("quote"))[:40],
+            )
+            value = {**value, "status": "用户确认"}
         return {k: accept_all(v) for k, v in value.items()}
     if isinstance(value, list):
         return [accept_all(v) for v in value]
