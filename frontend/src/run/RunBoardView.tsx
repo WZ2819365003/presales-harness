@@ -32,6 +32,35 @@ function Finish({ id, state, replay, download }: { id: string; state: LiveState;
   );
 }
 
+/** 工作台里看板底部只留一行：进行中显示最新一条事件，结束显示交付结果，暂停显示原因。 */
+function StatusLine({ state, fmt }: { state: LiveState; fmt: (at: number) => string }) {
+  const seconds = state.first && state.last ? (state.last - state.first) / 1000 : 0;
+  if (state.run.status === "error") {
+    return <p className="truncate text-destructive">运行暂停：{state.run.error}</p>;
+  }
+  if (state.run.status === "finished") {
+    return (
+      <p className="truncate text-muted-foreground">
+        <span className="text-success">已交付</span>
+        <span className="mx-2 text-border">/</span>
+        <span className="text-foreground">{state.run.filename}</span>
+        <span className="mx-2 text-border">/</span>
+        用时 {clock(seconds)}，{state.counters.calls} 次模型调用，{state.counters.figures} 张图
+      </p>
+    );
+  }
+  const latest = state.feed[0];
+  return latest ? (
+    <p className="truncate text-muted-foreground">
+      <span className="font-mono tabular-nums">{fmt(latest.at)}</span>
+      <span className="mx-2">{latest.label}</span>
+      <span className="text-foreground">{latest.message}</span>
+    </p>
+  ) : (
+    <p className="text-muted-foreground">等待第一条事件……</p>
+  );
+}
+
 /** 由运行数据算出看板本体要的全部内容（独立看板页和工作台共用）。 */
 export function useBoardProps(id: string, board: ReturnType<typeof useRunBoard>, compact = false): BoardBodyProps | null {
   const [picked, setPicked] = useState<string | null>(null);
@@ -57,7 +86,9 @@ export function useBoardProps(id: string, board: ReturnType<typeof useRunBoard>,
     panel: livePanel(state, selected, clockNow),
     panelOpen: picked !== null,
     onPanelClose: () => setPicked(null),
-    bottom:
+    bottom: compact ? (
+      <StatusLine state={state} fmt={fmt} />
+    ) :
       state.run.status === "error" ? (
         <div className="text-sm">
           <div className="text-xs text-destructive">运行暂停</div>

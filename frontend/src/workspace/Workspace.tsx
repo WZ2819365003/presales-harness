@@ -27,59 +27,70 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
   const [query, setQuery] = useState("");
   if (collapsed) {
     return (
-      <aside className="flex w-14 shrink-0 flex-col items-center gap-3 border-r border-border py-4">
-        <button type="button" onClick={toggle} aria-label="展开任务栏" className="rounded-md p-2 text-muted-foreground hover:text-foreground">
+      <aside className="flex w-14 shrink-0 flex-col items-center gap-2 bg-sidebar py-4">
+        <button type="button" onClick={toggle} aria-label="展开任务栏" title="展开任务栏" className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
           <PanelLeftOpen className="size-4" />
         </button>
-        <a href="#/" aria-label="新建任务" className="rounded-md border border-border p-2 text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground">
+        <a href="#/" aria-label="新建任务" title="新建任务" className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
           <Plus className="size-4" />
         </a>
       </aside>
     );
   }
   return (
-    <aside className="flex w-[272px] shrink-0 flex-col border-r border-border">
-      <div className="flex items-center justify-between px-4 pt-4 pb-3">
-        <span className="font-serif text-[15px] font-semibold">售前方案工作台</span>
-        <button type="button" onClick={toggle} aria-label="收起任务栏" className="rounded-md p-1.5 text-muted-foreground hover:text-foreground">
+    <aside className="flex w-[268px] shrink-0 flex-col bg-sidebar">
+      <div className="flex h-14 items-center justify-between px-4">
+        <span className="font-serif text-[15px] font-semibold tracking-wide">售前方案工作台</span>
+        <button type="button" onClick={toggle} aria-label="收起任务栏" title="收起任务栏" className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
           <PanelLeftClose className="size-4" />
         </button>
       </div>
-      <div className="space-y-2.5 px-3">
-        <a href="#/" className={cn("flex items-center justify-center gap-2 rounded-md border border-border py-2 text-sm transition-colors hover:border-foreground/40", current === null && "border-foreground/40 bg-accent")}>
-          <Plus className="size-4" /> 新建任务
+      <div className="space-y-1.5 px-3">
+        <a
+          href="#/"
+          className={cn(
+            "flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm transition-colors hover:bg-white/[0.06]",
+            current === null ? "bg-white/[0.07] text-foreground" : "text-foreground/90",
+          )}
+        >
+          <Plus className="size-4 text-muted-foreground" /> 新建任务
         </a>
-        <label className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm text-muted-foreground focus-within:border-foreground/30">
-          <Search className="size-3.5 shrink-0" />
+        <label className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-muted-foreground transition-colors focus-within:bg-white/[0.05] hover:bg-white/[0.04]">
+          <Search className="size-4 shrink-0" />
           <span className="sr-only">搜索任务</span>
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索任务" className="w-full border-0 bg-transparent p-0 text-foreground outline-none placeholder:text-muted-foreground" />
         </label>
       </div>
-      <nav className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-4" aria-label="任务">
+      <nav className="mt-2 min-h-0 flex-1 overflow-y-auto px-3 pb-4" aria-label="任务">
         {groupTasks(tasks, query).map((group) => (
-          <div key={group.title} className="mt-3 first:mt-0">
-            <div className="px-2 pb-1.5 text-xs text-muted-foreground">{group.title}</div>
-            <ul>
+          <div key={group.title} className="mt-4">
+            <div className="px-3 pb-1 text-[11px] text-muted-foreground">{group.title}</div>
+            <ul className="space-y-0.5">
               {group.tasks.map((t) => (
                 <li key={t.id}>
                   <a
                     href={`#/tasks/${t.id}`}
+                    title={t.name}
                     aria-current={current === t.id ? "page" : undefined}
-                    className={cn("flex items-center gap-2.5 rounded-md px-2 py-2 transition-colors hover:bg-accent/60", current === t.id && "bg-accent")}
+                    className={cn("block rounded-lg px-3 py-2 transition-colors hover:bg-white/[0.04]", current === t.id && "bg-white/[0.07]")}
                   >
-                    <span className={cn("size-1.5 shrink-0 rounded-full", DOT[t.tone])} aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">{t.name}</span>
-                      <span className="block text-xs text-muted-foreground">{t.label}</span>
+                    <span className="flex items-center gap-2">
+                      <span className={cn("size-1.5 shrink-0 rounded-full", DOT[t.tone])} aria-hidden />
+                      <span className="truncate text-[13px] leading-5">{t.name}</span>
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{time(t.created)}</span>
+                    <span className="mt-0.5 flex items-center gap-1.5 pl-3.5 text-[11px] text-muted-foreground">
+                      <span>{t.label}</span>
+                      <span aria-hidden>·</span>
+                      <span className="tabular-nums">{time(t.created)}</span>
+                      <span className="ml-auto truncate font-mono text-muted-foreground/70">{t.tag}</span>
+                    </span>
                   </a>
                 </li>
               ))}
             </ul>
           </div>
         ))}
-        {tasks.length === 0 && <p className="px-2 py-4 text-sm text-muted-foreground">还没有任务。</p>}
+        {tasks.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">还没有任务。</p>}
       </nav>
     </aside>
   );

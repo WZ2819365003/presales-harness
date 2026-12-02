@@ -17,6 +17,7 @@
     --font-serif: 'Noto Serif SC Variable', "Songti SC", serif;
     --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
     --color-warning: var(--warning);
+    --color-raised: var(--raised);
     --color-success: var(--success);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
@@ -83,6 +84,7 @@
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
     --radius: 0.5rem;
+    --raised: #ffffff;
     --warning: #b86e00;
     --success: #2e7d4f;
     --sidebar: oklch(0.985 0 0);
@@ -100,6 +102,7 @@
     --background: #0b0c0e;
     --foreground: #edeae3;
     --card: #121418;
+    --raised: #16181d;
     --card-foreground: #edeae3;
     --popover: #121418;
     --popover-foreground: #edeae3;
@@ -122,7 +125,7 @@
     --chart-3: #e0a03a;
     --chart-4: #8b8f98;
     --chart-5: #edeae3;
-    --sidebar: #0b0c0e;
+    --sidebar: #0f1013;
     --sidebar-foreground: #edeae3;
     --sidebar-primary: #5bc0eb;
     --sidebar-primary-foreground: #0b0c0e;
