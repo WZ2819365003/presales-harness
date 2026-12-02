@@ -8,6 +8,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
   server: { port: 5173, proxy: { "/api": "http://127.0.0.1:8770" } },
-  build: { outDir: "dist", emptyOutDir: true },
+  // 演示页（React Flow + 动效）单独成包约 500 kB，按需加载，主包不受影响
+  build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 600 },
   test: { environment: "node" },
 });

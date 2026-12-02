@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { api, type IntakeRow } from "./api";
 import { IntakePage } from "./pages/IntakePage";
 import { NewPage } from "./pages/NewPage";
@@ -6,14 +6,25 @@ import { RunPage } from "./pages/RunPage";
 import { RunsPage } from "./pages/RunsPage";
 import { useRoute } from "./router";
 
+// 演示页带 React Flow 和动效库，按需加载，不拖慢其他页面
+const DemoPage = lazy(() => import("./demo/DemoPage").then((m) => ({ default: m.DemoPage })));
+
 export function App() {
   const route = useRoute();
   const [recent, setRecent] = useState<IntakeRow[]>([]);
   useEffect(() => {
+    if (route.page === "demo") return; // 演示页不需要后端
     api.intakes().then(setRecent).catch(() => setRecent([]));
   }, [route]);
 
   const current = (page: string) => (route.page === page ? "page" : undefined);
+  // 运行现场演示：全屏，不带旧版侧栏（设计规范见 frontend/DESIGN.md）
+  if (route.page === "demo")
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#0b0c0e]" />}>
+        <DemoPage />
+      </Suspense>
+    );
   return (
     <div className="shell">
       <nav className="nav" aria-label="主导航">

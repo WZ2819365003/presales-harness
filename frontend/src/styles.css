@@ -3,7 +3,7 @@
   --paper: #f4f6f3;
   --panel: #ffffff;
   --ink: #1b262c;
-  --muted: #5a686e;
+  --muted-ink: #5a686e;
   --rule: #d5ddd8;
   --rule-strong: #b3bfb9;
   --valley: #2f5d8a;
@@ -98,7 +98,7 @@ a {
 .nav .recent {
   margin-top: 18px;
   padding: 0 10px;
-  color: var(--muted);
+  color: var(--muted-ink);
   font-size: 13px;
 }
 .nav .recent a {
@@ -121,7 +121,7 @@ main {
   flex-wrap: wrap;
 }
 .page-head .lede {
-  color: var(--muted);
+  color: var(--muted-ink);
   max-width: 60ch;
 }
 
@@ -131,7 +131,7 @@ label {
   font-size: 14px;
 }
 .hint {
-  color: var(--muted);
+  color: var(--muted-ink);
   font-size: 13px;
   font-weight: 400;
 }
@@ -201,7 +201,7 @@ button.link {
 }
 .counter {
   justify-self: end;
-  color: var(--muted);
+  color: var(--muted-ink);
   font-size: 13px;
 }
 .counter.over {
@@ -212,7 +212,7 @@ button.link {
   border-radius: var(--radius-m);
   padding: 18px;
   text-align: center;
-  color: var(--muted);
+  color: var(--muted-ink);
   background: var(--panel);
 }
 .drop.active {
@@ -232,7 +232,7 @@ button.link {
   border-bottom: 1px solid var(--rule);
 }
 .files li .size {
-  color: var(--muted);
+  color: var(--muted-ink);
   font-size: 13px;
   margin-left: auto;
 }
@@ -273,7 +273,7 @@ button.link {
 }
 .agent-lane-title span, .agent-lane-event {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 .agent-lane-metric {
   font-size: 13px;
@@ -345,7 +345,7 @@ input[type="range"] {
   position: relative;
   height: 22px;
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 .ticks span {
   position: absolute;
@@ -364,7 +364,7 @@ input[type="range"] {
 }
 .refs {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-ink);
   margin-top: 4px;
 }
 
@@ -399,7 +399,7 @@ input[type="range"] {
 }
 .badge.idle {
   background: #e9ecea;
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 
 /* 确认页：左边草稿，右边原文 */
@@ -451,7 +451,7 @@ table.params td {
 }
 table.params th {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-ink);
   font-weight: 600;
 }
 table.params tr.pending td:first-child {
@@ -462,7 +462,7 @@ table.params input {
   max-width: 150px;
 }
 .unit {
-  color: var(--muted);
+  color: var(--muted-ink);
   font-size: 13px;
   margin-left: 6px;
 }
@@ -521,7 +521,7 @@ table.params input {
 }
 .layer {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 .block {
   padding: 8px 18px;
@@ -530,7 +530,7 @@ table.params input {
 }
 .block .where {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 .block.heading {
   font-weight: 650;
@@ -541,7 +541,7 @@ table.params input {
   font-size: 14px;
 }
 .block.note {
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 .block.focus {
   border-left-color: var(--valley);
@@ -589,7 +589,7 @@ table.runs th {
 }
 table.runs th {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 table.runs tr:last-child td {
   border-bottom: 0;
@@ -610,7 +610,7 @@ table.runs tr:last-child td {
 .stages li::before {
   content: counter(stage) " ";
   font-weight: 700;
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 .stages li.done {
   border-top-color: var(--ok);
@@ -664,10 +664,10 @@ table.runs tr:last-child td {
   border-bottom: 1px solid var(--rule);
 }
 .events .time {
-  color: var(--muted);
+  color: var(--muted-ink);
 }
 .events .tag {
-  color: var(--muted);
+  color: var(--muted-ink);
   font-weight: 600;
 }
 .events li > :last-child {
@@ -701,12 +701,12 @@ table.runs tr:last-child td {
   color: #7a4900;
 }
 .empty {
-  color: var(--muted);
+  color: var(--muted-ink);
   padding: 40px 0;
 }
 details summary {
   cursor: pointer;
-  color: var(--muted);
+  color: var(--muted-ink);
   font-size: 14px;
 }
 
