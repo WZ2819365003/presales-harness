@@ -157,3 +157,15 @@
 .dark .react-flow__attribution a {
   color: var(--muted-foreground);
 }
+
+/* 新版深色页面：清掉旧版 styles.css 里按元素写的按钮、输入框样式。
+   放在 components 层：高于旧版（legacy），低于 Tailwind 的类，所以组件自己的类照常生效。 */
+@layer components {
+  .dark button {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+  }
+}

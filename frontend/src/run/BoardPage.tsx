@@ -137,9 +137,11 @@ export function BoardPage({ id }: { id: string }) {
         { label: "小节通过", value: `${state.counters.passed}/8`, sub: `${inProgress} 节进行中` },
         { label: "模型调用", value: String(state.counters.calls), sub: `${(state.counters.tokens / 1000).toFixed(0)}k token · 缓存 ${cacheShare}%` },
       ]}
-      model={liveBoard(state)}
+      model={liveBoard(state, clockNow, id)}
       selected={selected}
       onSelect={setPicked}
+      panelOpen={picked !== null}
+      onPanelClose={() => setPicked(null)}
       panel={livePanel(state, selected, clockNow)}
       bottom={
         state.run.status === "error" ? (

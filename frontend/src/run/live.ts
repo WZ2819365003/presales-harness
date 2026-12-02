@@ -22,8 +22,11 @@ export type LiveSection = SectionState & {
   expand: string[];
   drafts: LiveDraft[];
   activeSince: number | null;
+  startedAt: number | null;
   excerpt: string;
 };
+
+export type Span = { start: number | null; end: number | null };
 
 export type LiveCall = {
   call: string;
@@ -51,6 +54,13 @@ export type LiveState = {
   first: number | null;
   last: number | null;
   structured: number;
+  /** 各步骤起止时间（毫秒），给悬停摘要算耗时。 */
+  timing: { material: Span; plan: Span; write: Span; publish: Span; waves: Record<number, number> };
+  plan: { points: number | null; units: Record<string, number>; planned: number | null; orphans: string[]; rejected: number; reused: boolean };
+  material: { sections: number | null; samples: number | null; facts: number | null; customerText: boolean | null };
+  figures: { floor: number | null; fixedPlanned: number | null; fixed: number; inline: number; placeholder: number; reused: number };
+  gates: string[];
+  publishSteps: { step: string; exit: number }[];
 };
 
 const FEED_SIZE = 8;
@@ -68,7 +78,17 @@ export function emptyState(): LiveState {
     first: null,
     last: null,
     structured: 0,
+    timing: { material: span(), plan: span(), write: span(), publish: span(), waves: {} },
+    plan: { points: null, units: {}, planned: null, orphans: [], rejected: 0, reused: false },
+    material: { sections: null, samples: null, facts: null, customerText: null },
+    figures: { floor: null, fixedPlanned: null, fixed: 0, inline: 0, placeholder: 0, reused: 0 },
+    gates: [],
+    publishSteps: [],
   };
+}
+
+function span(): Span {
+  return { start: null, end: null };
 }
 
 const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
@@ -79,7 +99,7 @@ function section(state: LiveState, key: string): LiveSection {
   state.sections[key] ??= {
     status: "idle", draft: 0, note: "等待", passedAt: null,
     heading: "", chapter: key[0] ?? "", han: null, target: null, problems: [],
-    points: [], expand: [], drafts: [], activeSince: null, excerpt: "",
+    points: [], expand: [], drafts: [], activeSince: null, startedAt: null, excerpt: "",
   };
   return state.sections[key]!;
 }
@@ -98,6 +118,7 @@ function stepped(state: LiveState, ag: AgEvent, at: number, started: boolean): v
         chapter: str(meta.chapter) || s.chapter,
         target: num(meta.target),
         activeSince: at,
+        startedAt: s.startedAt ?? at,
       });
     } else {
       const han = num(meta.han);
@@ -110,10 +131,22 @@ function stepped(state: LiveState, ag: AgEvent, at: number, started: boolean): v
       state.counters.han += han ?? 0;
     }
   } else if (name === "material") {
+    state.timing.material[started ? "start" : "end"] = at;
+    if (!started) Object.assign(state.material, { sections: num(meta.sections), samples: num(meta.samples) });
     state.stages.material = started
       ? { status: "active", note: "取材中" }
       : { status: "done", note: `${num(meta.sections) ?? "—"} 节召回 ${num(meta.samples) ?? "—"} 条写法样板` };
   } else if (name === "plan") {
+    state.timing.plan[started ? "start" : "end"] = at;
+    if (!started) {
+      Object.assign(state.plan, {
+        points: num(meta.points),
+        units: (meta.units ?? {}) as Record<string, number>,
+        planned: num(meta.planned_chars),
+        orphans: strings(meta.orphans),
+        reused: Boolean(meta.reused),
+      });
+    }
     if (started) state.stages.plan = { status: "active", note: "提炼要点、分配单元" };
     else {
       const orphans = Array.isArray(meta.orphans) ? meta.orphans.length : 0;
@@ -121,14 +154,20 @@ function stepped(state: LiveState, ag: AgEvent, at: number, started: boolean): v
         status: "done",
         note: `${num(meta.points) ?? "—"} 个要点${meta.reused ? "（复用）" : ""}${orphans ? `，${orphans} 节按须展开写` : ""}`,
       };
-      const plan = (meta.sections ?? {}) as Record<string, { points?: unknown; expand?: unknown }>;
+      const plan = (meta.sections ?? {}) as Record<string, { heading?: unknown; points?: unknown; expand?: unknown }>;
       for (const [key, row] of Object.entries(plan)) {
-        Object.assign(section(state, key), { points: strings(row.points), expand: strings(row.expand) });
+        const s = section(state, key);
+        Object.assign(s, { points: strings(row.points), expand: strings(row.expand) });
+        if (!s.heading) s.heading = str(row.heading);
       }
     }
+  } else if (name === "stage:write" && started) {
+    state.timing.write.start ??= at;
   } else if (name === "stage:write" && !started) {
+    state.timing.write.end = at;
     state.stages.figures = { ...state.stages.figures, status: "done", note: `${state.counters.figures} 张` };
   } else if (name === "stage:publish" && started) {
+    state.timing.publish.start ??= at;
     state.stages.publish = { status: "active", note: "整章检查与发布" };
   }
 }
@@ -173,15 +212,36 @@ function customised(state: LiveState, ag: AgEvent, at: number): void {
     }
     case "figure":
       state.counters.figures += 1;
+      state.figures[v.inline ? "inline" : "fixed"] += 1;
+      if (v.placeholder) state.figures.placeholder += 1;
+      if (v.reused) state.figures.reused += 1;
       state.stages.figures = { status: "active", note: `${state.counters.figures} 张${v.placeholder ? "（占位图）" : ""}` };
       break;
-    case "wave.done":
-      state.waves.push(num(v.wave) ?? state.waves.length + 1);
+    case "wave.done": {
+      const wave = num(v.wave) ?? state.waves.length + 1;
+      state.waves.push(wave);
+      state.timing.waves[wave] = at;
+      break;
+    }
+    case "figures.planned":
+      Object.assign(state.figures, { floor: num(v.floor), fixedPlanned: num(v.fixed) });
+      break;
+    case "context.routed":
+      Object.assign(state.material, { facts: num(v.facts), customerText: Boolean(v.customer_text) });
+      break;
+    case "plan.rejected":
+      state.plan.rejected += 1;
+      state.stages.plan = { status: "returned", note: `第 ${num(v.attempt)} 次规划未通过校验，重试` };
       break;
     case "gate.chapter":
+      state.gates.push(str(v.chapter));
       state.stages.publish = { status: "active", note: `第 ${str(v.chapter)} 章写后检查通过` };
       break;
+    case "publish.step":
+      state.publishSteps.push({ step: str(v.step), exit: num(v.exit) ?? 0 });
+      break;
     case "delivered":
+      state.timing.publish.end = at;
       state.stages.publish = { status: "done", note: "Word 已交付" };
       state.run.filename = str(v.filename) || null;
       break;

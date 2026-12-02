@@ -80,6 +80,8 @@ export function DemoPage() {
       model={demoBoard(data, state)}
       selected={selected}
       onSelect={setPicked}
+      panelOpen={picked !== null}
+      onPanelClose={() => setPicked(null)}
       panel={demoPanel(data, state, selected)}
       bottom={
         state.finished ? (

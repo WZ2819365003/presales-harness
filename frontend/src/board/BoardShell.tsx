@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { FlowView } from "./FlowView";
 import type { BoardModel, PanelModel } from "./model";
@@ -45,6 +46,8 @@ export function BoardShell({
   selected,
   onSelect,
   panel,
+  panelOpen,
+  onPanelClose,
   bottom,
   footer,
 }: {
@@ -57,6 +60,9 @@ export function BoardShell({
   selected: string | null;
   onSelect: (key: string) => void;
   panel: PanelModel | null;
+  /** 小节面板在点了某一节之后从右侧滑出，图占满整宽。 */
+  panelOpen: boolean;
+  onPanelClose: () => void;
   bottom: ReactNode;
   footer?: ReactNode;
 }) {
@@ -84,17 +90,19 @@ export function BoardShell({
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1600px] gap-0 2xl:grid-cols-[1fr_380px]">
-        <div className="flex min-w-0 flex-col border-border 2xl:border-r">
-          <div className="h-[560px] px-4">
-            <FlowView model={model} selected={selected} onSelect={onSelect} />
-          </div>
-          <div className="min-h-[188px] border-t border-border px-8 py-6">{bottom}</div>
+      <main className="mx-auto max-w-[1600px]">
+        <div className="h-[540px] px-6 pt-6">
+          <FlowView model={model} selected={panelOpen ? selected : null} onSelect={onSelect} />
         </div>
-        <aside className="border-t border-border 2xl:max-h-[calc(560px+188px)] 2xl:overflow-y-auto 2xl:border-t-0">
-          <SectionPanel panel={panel} />
-        </aside>
+        <div className="min-h-[160px] border-t border-border px-8 py-6">{bottom}</div>
       </main>
+
+      <Sheet open={panelOpen} onOpenChange={(open) => !open && onPanelClose()}>
+        <SheetContent side="right" className="dark w-[400px] overflow-y-auto border-border bg-background p-0 text-foreground sm:max-w-[400px]">
+          <SheetTitle className="sr-only">小节详情</SheetTitle>
+          <SectionPanel panel={panel} />
+        </SheetContent>
+      </Sheet>
 
       {footer && <footer className="mx-auto max-w-[1600px] px-8 py-6 text-xs leading-5 text-muted-foreground">{footer}</footer>}
     </div>
