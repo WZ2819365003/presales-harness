@@ -114,8 +114,9 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
     Raises:
         PlanningFailedError: 三次都没通过结构校验。
     """
-    # 附件输入时按客户原文规划：整理后的交底丢了数字，规划里的数字也要能在原文里核对到
-    brief = ctx.customer_text or ctx.job["brief"]
+    # 资料多时按资料库规划（总览 + 各资料概览）；附件输入时按客户原文规划：整理后的交底丢了数字
+    shelf = getattr(ctx, "library", None)
+    brief = shelf.planner_brief() if shelf is not None else ctx.customer_text or ctx.job["brief"]
     keys = list(sections)
     headings = {key: str(unit[0]) for key, unit in sections.items()}
     saved = _reuse_saved(ctx.work, brief, keys, budget)

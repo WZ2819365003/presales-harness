@@ -36,6 +36,7 @@ from presales.flowtree.core import declare, edge, message, note, status
 from presales.storage import flow_store
 
 INTAKE, WRITE, MATERIAL, PLAN, WRITING = "intake", "write", "material", "plan", "writing"
+LIBRARY = "library"
 FIGURES, FIG_TECH, FIG_INLINE = "figures", "fig:technical", "fig:inline"
 PUBLISH, CALC, GATES, CHECKS, RELEASE = "publish", "fig:calc", "gates", "checks", "release"
 DIAGNOSE, WORD, FINISH = "diagnose", "word", "finish"
@@ -49,6 +50,7 @@ _STEP_NODES = {
     ag.STAGE + "diagnose": DIAGNOSE,
     ag.MATERIAL: MATERIAL,
     ag.PLAN: PLAN,
+    "library": LIBRARY,
     "finish": FINISH,
 }
 _FIGURE_GROUPS = {"technical": FIG_TECH, "inline": FIG_INLINE, "calc": CALC}
@@ -60,6 +62,8 @@ def baseline() -> list[core.Op]:
         declare(INTAKE, "资料与交底", kind="stage", order=0, status="done",
                 message=message("intake.confirmed", "已整理并确认")),
         declare(WRITE, "撰写", kind="stage", order=1, layout="row"),
+        declare(LIBRARY, "资料库", parent=WRITE, order=-1,
+                message=message("library.waiting", "资料多时整理成三层")),
         declare(MATERIAL, "取材", parent=WRITE, order=0),
         declare(PLAN, "统稿规划", parent=WRITE, order=1),
         declare(WRITING, "写作", parent=WRITE, kind="group", order=2, layout="row",
@@ -76,7 +80,8 @@ def baseline() -> list[core.Op]:
         declare(DIAGNOSE, "诊断", kind="stage", order=3),
         declare(WORD, "Word 可下载", order=4),
         declare(FINISH, "运行完成", order=5),
-        edge(INTAKE, MATERIAL),
+        edge(INTAKE, LIBRARY),
+        edge(LIBRARY, MATERIAL),
         edge(MATERIAL, PLAN),
         edge(PLAN, WRITING),
         edge(MATERIAL, FIG_TECH),
@@ -288,6 +293,10 @@ def _finished_message(target: str, meta: Mapping[str, Any]) -> dict[str, Any]:
     if target == MATERIAL:
         return message("material.done", f"{meta.get('sections', 0)} 节取材",
                        sections=meta.get("sections"))  # fmt: skip
+    if target == LIBRARY:
+        how = "复用" if meta.get("reused") else f"整理 {meta.get('calls', 0)} 次"
+        return message("library.done", f"{meta.get('folders', 0)} 份资料 · {how}",
+                       folders=meta.get("folders"), calls=meta.get("calls"))  # fmt: skip
     if target.startswith("sec:"):
         han, goal = meta.get("han"), meta.get("target")
         text = f"第 {meta.get('draft')} 稿通过 · {han} 字" + (f" / {goal}" if goal else "")
