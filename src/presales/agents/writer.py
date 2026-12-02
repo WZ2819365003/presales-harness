@@ -42,9 +42,15 @@ def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
         "经验": ctx.lessons_text,
         "禁用词": banned_phrases(ctx.work),
         # 有冻结事实时，交底槽给客户原文和本章已核验事实（每会话只发一次）；本节主述放“小节事实”槽
+        # 资料多时交底槽给资料库导引（总览、目录、翻查方法），写作自己按需翻查，不再整份给原文
         "交底": ctx.job["brief"]
         if ctx.evidence is None
-        else brief_text(ctx.evidence, spec.key[0], ctx.customer_text),
+        else brief_text(
+            ctx.evidence,
+            spec.key[0],
+            ctx.customer_text,
+            ctx.library.writer_brief() if ctx.library is not None else None,
+        ),
         "样板": json.dumps(spec.profile, ensure_ascii=False) + "\n" + spec.card,
         "契约": block + "\n" + fill,
     }

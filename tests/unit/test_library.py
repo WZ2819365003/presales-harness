@@ -154,3 +154,22 @@ def test_overview_written_as_topics_with_point_lists_is_accepted():
     assert library._parse('{"摘要": "", "概览": []}', {"摘要": "", "概览": ""}) is None, (
         "空字段仍算不合格"
     )
+
+
+def test_writer_slot_gets_the_library_guide_not_the_whole_original(tmp_path, monkeypatch):
+    """第一、二轮对照的教训：资料库建好了，写作的交底槽却还是整份客户原文。"""
+    from presales.agents import writer
+    from presales.domain.section import SectionSpec
+
+    monkeypatch.setattr(writer, "get_contract", lambda engine, kind: ("填写", "块"))
+    monkeypatch.setattr(writer, "banned_phrases", lambda work: "")
+    ctx, _ = _ctx(tmp_path, FakePool())
+    ctx.evidence = Evidence.model_validate({"facts": []})
+    ctx.customer_text = "整份客户原文" * 50
+    spec = SectionSpec(key="21", heading="平台分层", kind=1, scope="写平台")
+    assert writer.section_slots(ctx, spec)["交底"].startswith("客户原文")
+
+    ctx.library = library.build(ctx, _blocks(), {})
+    brief = writer.section_slots(ctx, spec)["交底"]
+    assert "必须先翻查资料" in brief and "资料库/01-调研纪要/" in brief
+    assert "整份客户原文" not in brief
