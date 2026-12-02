@@ -1,0 +1,54 @@
+# ruff: noqa
+"""同一份整理好的整理单建两轮：A 现行（context_mode=full），B 资料库（context_mode=library）。
+
+输入和正式“确认开写”一样拷进运行目录（原件、intake.json、客户原文、facts.json）；两轮只差资料用法。
+用法：python make_ab.py <整理单编号>
+"""
+
+import json
+import os
+import shutil
+import sys
+from datetime import datetime
+
+from presales.domain.evidence import CUSTOMER_TEXT
+from presales.domain.run_id import new_run_id
+from presales.intake.models import Block, Draft
+from presales.intake.normalize import build_evidence, to_scenario
+from presales.pipeline import intake_flow, stages
+from presales.provenance import stamp
+from presales.service.worker import default_deps, enqueuer, redis_broker, settings_and_client
+from presales.storage.files import write_json
+
+intake_id = sys.argv[1]
+settings, client = settings_and_client()
+deps = default_deps(settings, client)
+state = intake_flow.load(settings, intake_id)
+draft = Draft.model_validate(state["draft"])
+source = settings.intakes_dir / intake_id
+
+
+def attach(run_dir):
+    target = run_dir / "input"
+    shutil.copytree(source / "attachments", target / "attachments", dirs_exist_ok=True)
+    if (source / "文本栏.md").is_file():
+        shutil.copy2(source / "文本栏.md", target / "文本栏.md")
+    intake_flow._archive_markdown(target, [Block.model_validate(b) for b in state["blocks"]])
+    if (source / CUSTOMER_TEXT).is_file():
+        shutil.copy2(source / CUSTOMER_TEXT, target / CUSTOMER_TEXT)
+    write_json(target / "intake.json", {**state, "status": "confirmed"})
+    write_json(target / "facts.json", build_evidence(draft).model_dump(mode="json"))
+
+
+send = enqueuer(redis_broker(settings))
+for tag, mode in (("lib-A-full", "full"), ("lib-B-library", "library")):
+    scenario = {**to_scenario(draft), "context_mode": mode, "figure_mode": "placeholder"}
+    run_id = new_run_id(datetime.now().astimezone(), os.urandom(10))
+    job = stages.create_run(
+        deps,
+        stages.NewRun(scenario, run_id, None, tag, None, 20.0),
+        stamp(deps.config),
+        prepare_input=attach,
+    )
+    send(job["id"])
+    print(json.dumps({"tag": tag, "id": job["id"], "status": job["status"]}, ensure_ascii=False))

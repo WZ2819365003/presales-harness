@@ -8,12 +8,15 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from presales.config import AppConfig
 from presales.domain.evidence import Evidence
 from presales.domain.section import FINANCE_KIND, SectionSpec
 from presales.runtime.sessions import ChapterSessions
+
+if TYPE_CHECKING:
+    from presales.agents.library import Library
 
 __all__ = ["FINANCE_KIND", "EventFn", "RunContext", "SectionSpec"]
 
@@ -39,6 +42,8 @@ class RunContext:
     evidence: Evidence | None = None
     customer_text: str | None = None
     """附件输入的运行：整理前的客户原文（input/客户原文.md），交底和规划都以它为准。"""
+    library: Library | None = None
+    """资料多时整理出的三层资料库：规划看各资料概览，写作看总览并按需翻查（替代整份客户原文）。"""
 
     @property
     def logs(self) -> Path:

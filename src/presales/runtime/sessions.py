@@ -204,6 +204,8 @@ class ChapterSessions:
         self.sessions: dict[str, str] = {}
         self.sent: dict[str, set[str]] = {}
         self.lock = threading.Lock()
+        self.read_agents: frozenset[str] = frozenset()
+        """被授予只读目录（资料库）的代理：它们调用只读工具不算出错。"""
 
     def _reserve(self, chapter: str) -> None:
         with self.lock:
@@ -255,7 +257,7 @@ class ChapterSessions:
             seconds=round(time.time() - started, 1), exit=result.returncode,
             replayed=result.replayed,
         )  # fmt: skip
-        _raise_if_failed(agent, label, result, outcome)
+        _raise_if_failed(agent, label, result, outcome, self.read_agents)
         if not result.replayed:
             call = {
                 "label": label,
@@ -321,15 +323,27 @@ def _session_id(response: Any) -> str:
 
 def _outcome(events: list[dict[str, Any]]) -> Outcome:
     tools = [(e.get("part") or {}).get("tool") for e in events if e.get("type") == "tool_use"]
+    # 用过工具的代理（翻资料库）：工具调用之前的“我先看看资料”不算正文，
+    # 只取最后一次工具调用之后的文字
+    last_tool = max((i for i, e in enumerate(events) if e.get("type") == "tool_use"), default=-1)
     text = "".join(
-        (e.get("part") or {}).get("text", "") for e in events if e.get("type") == "text"
+        (e.get("part") or {}).get("text", "")
+        for e in events[last_tool + 1 :]
+        if e.get("type") == "text"
     ).strip()
     return Outcome(events, tools, text)
 
 
-def _raise_if_failed(agent: str, label: str, result: Transport, outcome: Outcome) -> None:
-    if outcome.tools:
-        raise AgentCallError(f"{agent} 会话出现工具调用 {outcome.tools}，该代理不应有工具。")
+READ_TOOLS = frozenset({"read", "glob", "grep", "list"})
+"""只读代理允许用的工具。"""
+
+
+def _raise_if_failed(
+    agent: str, label: str, result: Transport, outcome: Outcome, readers: frozenset[str]
+) -> None:
+    unexpected = [t for t in outcome.tools if agent not in readers or t not in READ_TOOLS]
+    if unexpected:
+        raise AgentCallError(f"{agent} 会话出现不允许的工具调用 {unexpected}。")
     if result.returncode or not outcome.text:
         errors = [
             str((e.get("error") or {}).get("message") or e.get("error"))[:_ERROR_CHARS]

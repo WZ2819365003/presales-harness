@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from presales.agents import planner, writer
+from presales.agents import library, planner, writer
 from presales.agents.context import FINANCE_KIND, EventFn, RunContext, SectionSpec
 from presales.agents.prompts import WRITER_SYSTEM
 from presales.config import AppConfig
@@ -328,7 +328,10 @@ def _section_evidence(
         + "。".join(plan["各节"][key]["须展开"])
         for key, heading in headings.items()
     }
-    records = compile_sections(ctx.evidence, topics, ctx.customer_text)
+    if ctx.library is not None:
+        records = compile_sections(ctx.evidence, topics, library=ctx.library.writer_brief())
+    else:
+        records = compile_sections(ctx.evidence, topics, ctx.customer_text)
     contents = {key: record.model_dump() for key, record in records.items()}
     path = ctx.logs / "section-context.json"
     if resume and path.is_file() and read_json(path) != contents:
@@ -417,7 +420,20 @@ def _resume_waves(ctx: RunContext) -> dict[str, Any] | None:
 AGENTS = {
     "writer": opencode.AgentSpec("按任务资料撰写指定章节，只返回正文 Markdown。", WRITER_SYSTEM),
     "planner": opencode.AgentSpec("统稿规划：分配要点到主述小节。", plan_rules.PLANNER_SYSTEM),
+    "librarian": opencode.AgentSpec("整理客户资料包的摘要与概览。", library.LIBRARIAN_SYSTEM),
 }
+WRITER_READ_STEPS = 12
+"""写作代理翻资料库时的最多步数（每读一次文件算一步，最后一步写正文）。"""
+
+
+def agents(*, use_library: bool) -> dict[str, opencode.AgentSpec]:
+    """这一轮的代理：用资料库时写作代理可以只读 资料库/，其余不变。"""
+    if not use_library:
+        return AGENTS
+    writer = AGENTS["writer"]
+    reader = opencode.AgentSpec(writer.description, writer.system, WRITER_READ_STEPS,
+                                reads=library.FOLDER)  # fmt: skip
+    return {**AGENTS, "writer": reader}
 
 
 def inject_lessons(ctx: RunContext, store: LessonsStore) -> None:

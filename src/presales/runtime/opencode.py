@@ -35,11 +35,28 @@ _HTTP = build_opener(ProxyHandler({}))
 
 @dataclass(frozen=True)
 class AgentSpec:
-    """一个没有工具的代理：说明、系统提示、最多步数。"""
+    """一个代理：说明、系统提示、最多步数。
+
+    reads 给出时可以只读这个目录（read / glob / grep），其余一律禁止。
+    """
 
     description: str
     system: str
     steps: int = 2
+    reads: str | None = None
+    """工作区里允许只读的目录（如“资料库”）；None 表示没有任何工具。"""
+
+
+def agent_permissions(spec: AgentSpec) -> list[dict[str, str]]:
+    """代理的权限：先全部禁止，再放开只读目录（规则按顺序，后面的覆盖前面的）。"""
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    if spec.reads:
+        for pattern in (f"{spec.reads}/*", f"{spec.reads}/**"):
+            rules.append({"action": "read", "resource": pattern, "effect": "allow"})
+            rules.append({"action": "glob", "resource": pattern, "effect": "allow"})
+        # grep 的资源是搜索的正则而不是路径；路径由提示词限定在只读目录里
+        rules.append({"action": "grep", "resource": "*", "effect": "allow"})
+    return rules
 
 
 @dataclass(frozen=True)
@@ -100,7 +117,7 @@ def write_config(
                 "model": model_ref(provider),
                 "system": spec.system,
                 "steps": spec.steps,
-                "permissions": deny_all,
+                "permissions": agent_permissions(spec),
             }
             for name, spec in agents.items()
         },

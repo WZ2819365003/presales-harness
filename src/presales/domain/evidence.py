@@ -101,9 +101,17 @@ def chapter_text(evidence: Evidence, chapter: str) -> str:
     return "\n\n".join(blocks)
 
 
-def brief_text(evidence: Evidence, chapter: str, original: str | None = None) -> str:
-    """交底槽内容：有客户原文时原文在前、整理要点在后；没有时只给整理要点。"""
+def brief_text(
+    evidence: Evidence, chapter: str, original: str | None = None, library: str | None = None
+) -> str:
+    """交底槽内容：有资料库时给资料库导引；有客户原文时原文在前；最后都附整理要点。"""
     facts = chapter_text(evidence, chapter)
+    if library:
+        return (
+            library.strip()
+            + "\n\n整理要点（已核验，便于查找；与原文不一致时以原文为准）：\n"
+            + facts
+        )
     if not original:
         return facts
     return (
@@ -133,7 +141,10 @@ def _owners(fact: Fact, points: Mapping[str, set[str]]) -> Sequence[str]:
 
 
 def compile_sections(
-    evidence: Evidence, topics: Mapping[str, str], original: str | None = None
+    evidence: Evidence,
+    topics: Mapping[str, str],
+    original: str | None = None,
+    library: str | None = None,
 ) -> dict[str, SectionEvidence]:
     """用规划的主述内容找到事实归属，沿用固定规则保护测算和明确边界。
 
@@ -141,6 +152,7 @@ def compile_sections(
         evidence: 冻结的事实。
         topics: 小节编号 → 规划给本节的主述内容。
         original: 整理前的客户原文；给了就放进每章交底（shared_text）。
+        library: 资料库导引（总览、目录、翻查方法）；给了就代替客户原文。
     """
     points = {key: _pairs(topic) for key, topic in topics.items()}
     routed: dict[str, list[Fact]] = {key: [] for key in points}
@@ -148,7 +160,8 @@ def compile_sections(
         for key in _owners(fact, points):
             routed[key].append(fact)
     shared = {
-        chapter: brief_text(evidence, chapter, original) for chapter in {k[0] for k in points}
+        chapter: brief_text(evidence, chapter, original, library)
+        for chapter in {k[0] for k in points}
     }
     records = {}
     everywhere = {f.id for f in evidence.facts if len(_owners(f, points)) == len(points) > 1}

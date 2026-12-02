@@ -26,6 +26,7 @@ from typing import Any
 from sqlalchemy.orm import sessionmaker
 
 from presales import flow_projection, observability
+from presales.agents import library
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -62,6 +63,8 @@ BUDGET_HALTED = "budget_halted"
 STAGE_STATUS = {"write": "writing", "publish": "publishing", "diagnose": "diagnosing"}
 QUEUED, DELIVERED, FAILED = "queued", "delivered", "failed"
 TERMINAL = (DELIVERED, FAILED, BUDGET_HALTED)
+CONTEXT_MODES = ("auto", "library", "full")
+"""资料用法：auto 资料超过整理上限才建资料库；library 总建；full 不建，整份客户原文。"""
 RETRYABLE = (FAILED, BUDGET_HALTED)
 END_LABEL = "结束"
 REPLAY_CASSETTE = "replay-cassette.jsonl"
@@ -227,14 +230,21 @@ class _Run:
 
 
 @contextmanager
-def _writer_pool(run: _Run, job: dict[str, Any]) -> Iterator[tuple[Any, Any]]:
+def _writer_pool(
+    run: _Run, job: dict[str, Any], *, use_library: bool = False
+) -> Iterator[tuple[Any, Any]]:
     """写作用的会话池：回放时查录制，真实运行时起网关和 OpenCode。
+
+    use_library 时多留整理资料库的会话，写作代理可以只读 资料库/。
 
     Yields:
         (会话池, 生图函数或 None)。
     """
     work, config = run.files.work, run.deps.config
     cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
+    if use_library:
+        cap += library.MAX_SESSIONS
+    readers = frozenset({"writer"}) if use_library else frozenset()
     meter = _meter(run, job)
 
     def announce(row: dict[str, Any]) -> None:
@@ -252,15 +262,18 @@ def _writer_pool(run: _Run, job: dict[str, Any]) -> Iterator[tuple[Any, Any]]:
         rows = replay.load(run.files.run_dir / REPLAY_CASSETTE)
         pool = replay.ReplaySessions(work, ledger, cap, config.context, rows)
         pool.nearest = bool(job["replay"].get("nearest", True))
+        pool.read_agents = readers
         yield pool, None
         return
     local_ark = load_local_ark() if job["writer"] == "doubao" else None
     with serve_gateway(local_ark=local_ark) as gateway:
         route = opencode.ModelRoute(gateway.url, gateway.token)
-        config_path = opencode.write_config(work, route, job["writer"], materials.AGENTS)
+        agents = materials.agents(use_library=use_library)
+        config_path = opencode.write_config(work, route, job["writer"], agents)
         env = opencode.server_env(work, config_path, route)
         with opencode.OpencodeServer(run.deps.settings.opencode_binary, work, env) as server:
             pool = sessions.ChapterSessions(server, work, ledger, cap, config.context)
+            pool.read_agents = readers
             generator = local_ark.generate_image if local_ark else mini_bridge.generate_image
             yield pool, _metered(generator, ledger, meter)
 
@@ -317,11 +330,17 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         evidence = load_evidence(session, run.run_id, run.files.run_dir / "input/facts.json")
     original = run.files.run_dir / "input" / CUSTOMER_TEXT
     customer_text = original.read_text() if evidence is not None and original.is_file() else None
-    with _writer_pool(run, job) as (pool, generator):
+    blocks = library.load_blocks(run.files.run_dir / "input") if evidence is not None else []
+    mode = job.get("context_mode") or "auto"
+    use_library = library.wanted(mode, blocks, config.intake.max_context_chars)
+    with _writer_pool(run, job, use_library=use_library) as (pool, generator):
         ctx = RunContext(
             work, job, run.event, pool, config, paths.engine,
             image_generator=generator, evidence=evidence, customer_text=customer_text,
         )  # fmt: skip
+        if use_library:
+            roles = read_json(run.files.run_dir / "input/intake.json").get("roles") or {}
+            ctx.library = library.build(ctx, blocks, roles)
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
         work / _CHECKPOINT,
@@ -628,6 +647,9 @@ def create_run(
     writer = scenario.get("writer") or "doubao"
     if writer not in ("doubao", "deepseek"):
         raise materials.InvalidPayloadError("写作模型须为 doubao 或 deepseek。")
+    context_mode = scenario.get("context_mode") or "auto"
+    if context_mode not in CONTEXT_MODES:
+        raise materials.InvalidPayloadError("资料用法须为 auto、library 或 full。")
     job: dict[str, Any] = {
         "id": new.run_id,
         "created": _now().isoformat(timespec="seconds"),
@@ -639,6 +661,7 @@ def create_run(
         "workflow": "materials",
         "writer": writer,
         "reviewer": writer,
+        "context_mode": context_mode,
         "status": QUEUED,
         "experiment": new.experiment,
         "parent_run": new.parent_run,
