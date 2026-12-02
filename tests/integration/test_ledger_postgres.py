@@ -25,6 +25,8 @@ TABLES = {
     "artifacts",
     "scores",
     "lessons",
+    "flow_states",
+    "flow_events",
 }
 
 
@@ -72,4 +74,36 @@ def test_migrate_import_compare_downgrade(temp_db_url, tmp_path):
     command.downgrade(_alembic(temp_db_url), "base")
     engine = make_engine(temp_db_url)
     assert not TABLES & set(inspect(engine).get_table_names())
+    engine.dispose()
+
+
+def _commit_many(url, worker, count):
+    """另一个进程里提交：进程内的线程锁管不到这里，全靠 Postgres 行锁排队。"""
+    from presales.flowtree.core import message, note
+    from presales.storage import flow_store
+
+    engine = make_engine(url)
+    db = make_sessions(engine)
+    for i in range(count):
+        flow_store.commit(db, "P", lambda s, i=i: [note("n", message("t", f"{worker}-{i}"))])
+    engine.dispose()
+
+
+def test_concurrent_processes_get_contiguous_seq(temp_db_url):
+    from concurrent.futures import ProcessPoolExecutor
+
+    from presales.flowtree.core import declare
+    from presales.storage import flow_store
+
+    command.upgrade(_alembic(temp_db_url), "head")
+    engine = make_engine(temp_db_url)
+    db = make_sessions(engine)
+    flow_store.commit(db, "P", lambda s: [declare("n", "N")])
+    with ProcessPoolExecutor(4) as pool:
+        list(pool.map(_commit_many, [temp_db_url] * 4, range(4), [25] * 4))
+    events = flow_store.events_after(db, "P", 0, limit=1000)
+    assert [e["seq"] for e in events] == list(range(1, 102))
+    bases = [e["event"]["base"] for e in events[1:]]
+    assert bases == list(range(1, 101)), "每条增量都基于前一个版本，没有基于旧树的覆盖"
+    assert flow_store.snapshot(db, "P")["seq"] == 101
     engine.dispose()

@@ -43,11 +43,12 @@ from presales.provenance import stamp
 from presales.runtime.sessions import Ledger
 from presales.service.bus import EventBus
 from presales.settings import PROJECT_ROOT
-from presales.storage import stage_store
+from presales.storage import flow_store, stage_store
 from presales.storage.files import read_json
 from presales.storage.ledger_db import Run
 
 _KEEPALIVE_TICKS = 15
+_FLOW_PING_TICKS = 5
 _LIST_LIMIT = 50
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -168,6 +169,48 @@ def _stream(services: Services, run_id: str, files: RunFiles, after: int) -> Ite
                     break
             else:
                 yield ": ping\n\n"
+
+
+def _flow_sse(envelope: dict[str, Any]) -> str:
+    data = json.dumps(envelope, ensure_ascii=False)
+    return f"id: {envelope['seq']}\nevent: flow\ndata: {data}\n\n"
+
+
+def _flow_stream(services: Services, flow_id: str) -> Iterator[str]:
+    """容器树事件流：每次连上先发整棵树（快照），再按 seq 发之后的事件。
+
+    浏览器刷新、断线重连都从快照开始，不依赖上次收到哪里；快照几十个节点，代价很小。
+    树完成就收尾；失败的树保持连接，续跑后的事件照样推过来。
+    """
+    db = services.deps.db
+    with services.bus.subscribe(flow_id) as next_event:
+        first = flow_store.snapshot(db, flow_id)
+        if first is None:
+            yield "event: missing\ndata: {}\n\n"
+            return
+        yield _flow_sse(first)
+        last, done = first["seq"], first["event"]["snapshot"]["status"] == "done"
+        while not done:
+            for _ in range(_FLOW_PING_TICKS):
+                if next_event() is not None:
+                    break
+                fresh = flow_store.events_after(db, flow_id, last, limit=1)
+                if fresh:
+                    break
+            else:
+                # 具名心跳（注释行浏览器收不到）：网页据此判断连接是否还活着
+                yield "event: ping\ndata: {}\n\n"
+                continue
+            for envelope in flow_store.events_after(db, flow_id, last):
+                last = envelope["seq"]
+                yield _flow_sse(envelope)
+                event = envelope["event"]
+                if event["type"] == "STATE_SNAPSHOT":
+                    done = event["snapshot"]["status"] == "done"
+                else:
+                    done = any(op["path"] == "/status" and op.get("value") == "done"
+                               for op in event["delta"])  # fmt: skip
+        yield "event: complete\ndata: {}\n\n"
 
 
 def _intake(deps: StageDeps, intake_id: str) -> dict[str, Any]:
@@ -303,6 +346,21 @@ def create_app(services: Services) -> FastAPI:
         files = RunFiles(_run_dir(services, run_id))
         return StreamingResponse(
             _stream(services, run_id, files, after),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/flows/{flow_id}/snapshot")
+    def flow_snapshot(flow_id: str) -> dict[str, Any]:
+        found = flow_store.snapshot(deps.db, flow_id)
+        if found is None:
+            raise HTTPException(404, "没有这棵容器树。")
+        return found
+
+    @app.get("/api/flows/{flow_id}/stream")
+    def flow_stream(flow_id: str) -> StreamingResponse:
+        return StreamingResponse(
+            _flow_stream(services, flow_id),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )

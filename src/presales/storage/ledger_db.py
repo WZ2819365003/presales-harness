@@ -111,6 +111,41 @@ class Event(Base):
     """结构化事件本体（见 presales.domain.run_events）。"""
 
 
+class FlowState(Base):
+    """一棵容器树的当前状态（权威来源）。
+
+    flow_id 对售前运行就是运行编号；模拟工作流也可以用，所以不挂 runs 外键。
+    """
+
+    __tablename__ = "flow_states"
+
+    flow_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    """已提交的事件数；等于最后一条事件的 seq。"""
+    state: Mapped[dict[str, Any]] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class FlowEvent(Base):
+    """容器树的一条事件（快照或增量），按 seq 连续编号。和 flow_states 在同一事务里写。"""
+
+    __tablename__ = "flow_events"
+    __table_args__ = (
+        UniqueConstraint("flow_id", "seq", name="uq_flow_events_seq"),
+        UniqueConstraint("flow_id", "source_key", name="uq_flow_events_source"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    flow_id: Mapped[str] = mapped_column(String(80), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(20))
+    """STATE_SNAPSHOT 或 STATE_DELTA。"""
+    body: Mapped[dict[str, Any]] = mapped_column(JSON)
+    source_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    """来源事件的幂等键（同一来源事件重复投递只记一次）。"""
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ModelCall(Base):
     """一次模型调用，即上下文账本的一行。"""
 

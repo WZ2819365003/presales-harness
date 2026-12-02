@@ -265,6 +265,19 @@ def write_waves(
     waves: dict[int, list[str]] = {}
     for key in materials:
         waves.setdefault(int(key[1:]), []).append(key)
+    # 分工定了（新规划或续跑复用）：一次性告诉看板这轮写作分几批、每批哪几节
+    ctx.event(
+        "分工",
+        "；".join(f"第 {o} 批 {len(keys)} 节" for o, keys in sorted(waves.items())),
+        ag=ag.custom(
+            "work.planned",
+            {
+                "waves": {str(o): keys for o, keys in sorted(waves.items())},
+                "headings": headings,
+                "resumed": resume is not None,
+            },
+        ),  # fmt: skip
+    )
     bodies: dict[str, str] = dict(resume["bodies"]) if resume else {}
     cards: dict[str, dict[str, Any]] = dict(resume["cards"]) if resume else {}
     finished_waves: list[int] = list(resume["waves_done"]) if resume else []
