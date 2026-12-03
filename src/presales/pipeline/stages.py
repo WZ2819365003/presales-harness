@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy.orm import sessionmaker
 
 from presales import flow_projection, observability
-from presales.agents import library, viking_shelf
+from presales.agents import corrections, library, viking_shelf
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -369,6 +369,8 @@ def _stage_write(run: _Run) -> dict[str, Any]:
             ctx.requirements = ctx.library.requirements
         elif list_requirements:
             ctx.requirements = library.extract_requirements(ctx, blocks, roles)
+        if (use_library or list_requirements) and blocks:
+            corrections.find(ctx, blocks, roles)
         if viking is not None:
             files = viking_shelf.source_files(run.files.run_dir / "input")
             ctx.library = viking_shelf.build(ctx, viking, run.run_id, files)

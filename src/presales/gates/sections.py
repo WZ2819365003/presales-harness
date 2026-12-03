@@ -74,6 +74,37 @@ def _trace_problems(body: str) -> list[str]:
     ]
 
 
+SUPERSEDED = "logs/superseded.json"
+_NUMBER = re.compile(r"(\d+(?:\.\d+)?)\s*([^\s\d.,，。；;、)）]?)")
+
+
+def _number_pattern(value: str) -> re.Pattern[str] | None:
+    """旧值“520万kWh” → 匹配“520万”“520 万”，不匹配“1520万”“520kW”。"""
+    found = _NUMBER.search(value)
+    if not found:
+        return None
+    number, unit = found.groups()
+    return re.compile(rf"(?<![\d.]){re.escape(number)}(?![\d.])\s*{re.escape(unit)}")
+
+
+def _superseded_problems(work: Path, body: str) -> list[str]:
+    """资料里被后来修正掉的旧数字（见 agents/corrections.py）不能出现在成品里。"""
+    path = work / SUPERSEDED
+    rows = json.loads(path.read_text()).get("rows", []) if path.is_file() else []
+    problems = []
+    for row in rows:
+        old, new = _number_pattern(row.get("旧值", "")), _number_pattern(row.get("新值", ""))
+        if old is None or (new is not None and old.pattern == new.pattern):
+            continue
+        if old.search(body):
+            problems.append(
+                f"正文写了已被修正的旧数字「{row['旧值']}」（{row.get('对象', '')}最终采用"
+                f"「{row.get('新值', '')}」）。成品只写最终采用的数字：删掉旧数字以及新旧对比，"
+                "不要改写成“差异待核对”之类。"
+            )
+    return problems
+
+
 def _other_customer_problems(work: Path, body: str) -> list[str]:
     path = work / OTHER_CUSTOMERS
     if not path.is_file():
@@ -171,5 +202,6 @@ def check_section(work: Path, spec: SectionSpec, body: str, writing: WritingConf
         _structure_problems(spec, body, writing)
         + _other_customer_problems(work, body)
         + _trace_problems(body)
+        + _superseded_problems(work, body)
         + _harness_problems(work, spec.key, body)
     )
