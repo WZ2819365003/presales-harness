@@ -50,6 +50,30 @@ def case_customer_names(files: list[str]) -> list[str]:
     return names
 
 
+_BLOCK_ID = re.compile(r"\[S\d{3,4}(?:[,，、\s]*S?\d{3,4})*\]")
+INTERNAL_TERMS = (
+    "初估", "已修正", "修正后的", "经复核", "客户交底", "整理要点",
+    "历史案例", "写法参考", "不进入现金流", "以原文为准", "块号",
+)  # fmt: skip
+"""只该留在机制层的内部用语：出现在成品正文里就退回改成正式表述。
+
+“待核验”“待核实”“资料库”不在其中：数据治理、档案管理等方案里它们是正当的业务说法
+（如“待核验数据”“设备资料库”），只在写作要求里提醒，不拿来退稿。
+"""
+
+
+def _trace_problems(body: str) -> list[str]:
+    """成品是交给客户的正式方案：内部的出处、修正过程和核对用语不能出现在正文里。"""
+    found = [t for t in INTERNAL_TERMS if t in body]
+    found += sorted(set(_BLOCK_ID.findall(body)))[:3]
+    if not found:
+        return []
+    return [
+        f"正文出现了只该留在内部的用语或标记「{'、'.join(found)}」。成品是交给客户的正式方案："
+        "只写最终采用的数字和结论，删掉出处、块号、修正和核对过程，改成正式的商务表述。"
+    ]
+
+
 def _other_customer_problems(work: Path, body: str) -> list[str]:
     path = work / OTHER_CUSTOMERS
     if not path.is_file():
@@ -59,7 +83,7 @@ def _other_customer_problems(work: Path, body: str) -> list[str]:
         return []
     return [
         f"正文出现了历史案例里其他客户的名称「{'、'.join(named)}」。历史案例只作写法参考："
-        "删掉这些名称和它们的数字，需要时只写“同类项目经验表明……”。"
+        "删掉这句；确需表达这条经验时，直接写成本方案自己的判断和做法，不提出处。"
     ]
 
 
@@ -146,5 +170,6 @@ def check_section(work: Path, spec: SectionSpec, body: str, writing: WritingConf
     return (
         _structure_problems(spec, body, writing)
         + _other_customer_problems(work, body)
+        + _trace_problems(body)
         + _harness_problems(work, spec.key, body)
     )
