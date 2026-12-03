@@ -34,6 +34,7 @@ from presales.domain import pricing as pricing_rules
 from presales.domain import run_events as ag
 from presales.domain.evidence import CUSTOMER_TEXT
 from presales.domain.pricing import TokenPrice
+from presales.gates import sections as sections_gate
 from presales.llm import mini_bridge, openviking
 from presales.llm.gateway import serve_gateway
 from presales.llm.local_ark import load_local_ark
@@ -361,6 +362,8 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         roles = (
             read_json(run.files.run_dir / "input/intake.json").get("roles") or {} if blocks else {}
         )
+        cases = [f for f, role in roles.items() if role == "历史案例"]
+        write_json(work / sections_gate.OTHER_CUSTOMERS, sections_gate.case_customer_names(cases))
         if use_library:
             ctx.library = library.build(ctx, blocks, roles)
             ctx.requirements = ctx.library.requirements

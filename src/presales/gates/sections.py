@@ -27,6 +27,42 @@ _HARNESS_CHECKS = (
 _FATAL = 2
 
 
+OTHER_CUSTOMERS = "logs/other-customers.json"
+"""历史案例里其他客户的名称（建运行时从资料角色里取）：方案正文里出现就退回。"""
+_CASE_PREFIX = re.compile(r"^[\d\s._-]*(?:历史案例|案例|参考案例)?[\s._—-]*")
+_ORG_SUFFIX = re.compile(
+    r"(?:有限责任公司|股份有限公司|有限公司|集团|公司|电子厂|工厂|厂|园区|项目)$"
+)
+
+
+def case_customer_names(files: list[str]) -> list[str]:
+    """从历史案例的文件名里取客户名称：全称，以及去掉“电子厂、公司”等后缀的简称（至少两个字）。
+
+    例：“06-历史案例-澜川电子厂.docx” → ["澜川电子厂", "澜川"]。
+    """
+    names: list[str] = []
+    for file in files:
+        stem = Path(file).stem
+        core = _CASE_PREFIX.sub("", stem).strip(" -_—")
+        for name in (core, _ORG_SUFFIX.sub("", core)):
+            if len(name) >= 2 and name not in names:  # noqa: PLR2004 - 太短的简称容易误伤
+                names.append(name)
+    return names
+
+
+def _other_customer_problems(work: Path, body: str) -> list[str]:
+    path = work / OTHER_CUSTOMERS
+    if not path.is_file():
+        return []
+    named = [n for n in json.loads(path.read_text()) if n in body]
+    if not named:
+        return []
+    return [
+        f"正文出现了历史案例里其他客户的名称「{'、'.join(named)}」。历史案例只作写法参考："
+        "删掉这些名称和它们的数字，需要时只写“同类项目经验表明……”。"
+    ]
+
+
 def banned_phrases(work: Path) -> str:
     """口语词表里的阻断级词条，写作前告诉模型，减少事后退改。"""
     path = work / "assets/contracts/口语词表.json"
@@ -107,4 +143,8 @@ def check_section(work: Path, spec: SectionSpec, body: str, writing: WritingConf
         body: 正文。
         writing: 写作参数（无篇幅目标时的绝对下限）。
     """
-    return _structure_problems(spec, body, writing) + _harness_problems(work, spec.key, body)
+    return (
+        _structure_problems(spec, body, writing)
+        + _other_customer_problems(work, body)
+        + _harness_problems(work, spec.key, body)
+    )
