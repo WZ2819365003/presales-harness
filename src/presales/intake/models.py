@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 BlockKind = Literal["text", "heading", "table", "note"]
 ItemStatus = Literal["ok", "待确认", "用户确认"]
+ParamOrigin = Literal["资料", "联网检索", "估算"]
 SECTIONS = ("现状", "目标", "边界", "待确认事项")
 
 
@@ -38,6 +39,11 @@ class Param(BaseModel):
     quote: str = ""
     status: ItemStatus = "待确认"
     note: str = ""
+    origin: ParamOrigin = "资料"
+    """数值从哪来：资料原文；资料里没有时联网检索（references 有链接）或按行业经验估算。
+    只在确认页和机制层显示，成品里只出现 quote 这句正式表述。"""
+    references: list[dict[str, str]] = Field(default_factory=list)
+    """联网检索的来源：title、url。"""
 
 
 class ResourceRow(BaseModel):

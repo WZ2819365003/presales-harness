@@ -228,7 +228,7 @@ function Review(props: {
 
           <section>
             <h2>测算参数</h2>
-            <p className="hint">数值换算成基本单位填写。每个数都要能在原文里找到（点出处编号就能看到）；找不到的标“待确认”，改过或认可后才能开跑。</p>
+            <p className="hint">数值换算成基本单位填写。每个数都要能在原文里找到（点出处编号就能看到）；原文里没有的，系统会联网查公开资料给出建议值（查不到就按行业经验估算），标“待确认”，认可或改填后才能开跑。</p>
             {!!intake.financial_references?.length && (
               <details>
                 <summary>公开测算参考</summary>
@@ -285,6 +285,16 @@ function Review(props: {
                         <SourceChips ids={p.sources} values={p.value === null ? [] : [p.value]} focus={focus} onFocus={setFocus} />
                       </div>
                       {p.note && <div className="hint" style={{ color: "var(--peak)" }}>{p.note}</div>}
+                      {p.origin && p.origin !== "资料" && (
+                        <div className="hint">
+                          {p.origin === "联网检索" ? "公开资料：" : "行业经验估算，没有可直接引用的公开资料"}
+                          {p.references?.map((r) => (
+                            <a key={r.url} href={r.url} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>
+                              {r.title}
+                            </a>
+                          ))}
+                        </div>
+                      )}
                       {p.status === "待确认" && !locked && p.value !== null && (
                         <AcceptButton what={`${p.value} ${UNITS[name]}`} onAccept={() => setParam(name, {})} />
                       )}

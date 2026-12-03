@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPException
 from typing import Any
@@ -14,6 +15,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from dotenv import dotenv_values
 
 from presales.llm import mini_bridge
+from presales.llm.models import MODELS
 from presales.settings import PROJECT_ROOT
 
 PLAN_URL = "https://ark.cn-beijing.volces.com/api/plan/v3"
@@ -83,6 +85,30 @@ class LocalArk:
                 handler.wfile.write(chunk)
                 handler.wfile.flush()
 
+    def web_answer(self, prompt: str, *, max_keyword: int = 3) -> dict[str, Any]:
+        """用豆包自带的联网搜索回答一个问题：回答正文、引用链接、搜索次数与用量。
+
+        Raises:
+            mini_bridge.MiniBridgeError: 接口出错或连不上。
+        """
+        model = "doubao-seed-2.1-pro" if self.base_url == PLAN_URL else MODELS["doubao"].model_id
+        payload = {
+            "model": model,
+            "input": prompt,
+            "tools": [{"type": "web_search", "max_keyword": max_keyword}],
+            "thinking": {"type": "disabled"},
+        }
+        try:
+            with self._post("/responses", json.dumps(payload).encode(), 240) as response:
+                data = json.load(response)
+        except HTTPError as error:
+            raise mini_bridge.MiniBridgeError(
+                "联网搜索失败：" + self._error(error)["message"]
+            ) from None
+        except (OSError, HTTPException, ValueError):
+            raise mini_bridge.MiniBridgeError("本机无法连接方舟联网搜索接口。") from None
+        return read_web_answer(data)
+
     def generate_image(self, prompt: str) -> tuple[bytes, dict[str, Any]]:
         """使用同一份本机密钥生成 Seedream 图像。"""
         if not 1 <= len(prompt.strip()) <= 2600:  # noqa: PLR2004
@@ -105,6 +131,27 @@ class LocalArk:
             raise mini_bridge.image_http_error(error.code, message) from None
         except (OSError, HTTPException):
             raise mini_bridge.ImageConnectionError("本机无法连接方舟生图接口。") from None
+
+
+def read_web_answer(data: Mapping[str, Any]) -> dict[str, Any]:
+    """从 Responses 接口的回复里取出正文、引用链接（去重保序）、搜索次数与用量。"""
+    text, urls = [], []
+    for item in data.get("output") or []:
+        if item.get("type") != "message":
+            continue
+        for part in item.get("content") or []:
+            text.append(str(part.get("text") or ""))
+            for note in part.get("annotations") or []:
+                url = str(note.get("url") or "")
+                if url.startswith(("https://", "http://")) and url not in urls:
+                    urls.append(url)
+    usage = data.get("usage") or {}
+    return {
+        "text": "".join(text),
+        "urls": urls,
+        "searches": int((usage.get("tool_usage") or {}).get("web_search") or 0),
+        "usage": {k: usage.get(k) for k in ("input_tokens", "output_tokens")},
+    }
 
 
 def load_local_ark() -> LocalArk | None:

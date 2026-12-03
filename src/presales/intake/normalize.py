@@ -138,6 +138,8 @@ def _check_param(name: str, param: Param, blocks: Mapping[str, Block]) -> Param:
     sources = _known(param.sources, blocks)
     texts = [blocks[s].text for s in sources]
     low, high = FINANCIAL_FIELDS[name]
+    if param.origin != "资料" and param.value is not None:
+        return param  # 资料里没有、联网检索或估算补上的建议值：等用户认可或改填
     if param.value is None:
         note = "原文里没找到，请填写"
     elif not sources:

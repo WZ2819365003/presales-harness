@@ -27,7 +27,7 @@ from presales import observability
 from presales.config import AppConfig
 from presales.domain.evidence import CUSTOMER_TEXT
 from presales.domain.run_id import is_intake_id, new_intake_id, new_run_id
-from presales.intake import extract
+from presales.intake import extract, param_search
 from presales.intake.layers import Role, clean_role, group_sources
 from presales.intake.models import Block, Draft
 from presales.intake.normalize import (
@@ -254,10 +254,12 @@ def _draft(
             result, compiled = normalize(blocks, ask, config.intake.max_context_chars, roles)
         # 整理模型读到的原文原样留档：确认时随运行带走，评分以它为准而不是整理后的交底
         (settings.intakes_dir / state["id"] / CUSTOMER_TEXT).write_text(compiled.text)
-        missing = {k for k, p in result.financial.items() if p.status == "待确认"}
         references = []
-        if missing and model.cassette is None and model.simulated_reply is None:
-            references = financial_references(missing)
+        if model.cassette is None and model.simulated_reply is None:
+            result = _search_missing(result, work)
+            missing = {k for k, p in result.financial.items() if p.value is None}
+            if missing:
+                references = financial_references(missing)
         state.update(
             status=DRAFTED,
             error=None,
@@ -283,6 +285,22 @@ def _draft(
             message = message.replace(ark.key, "[密钥已隐藏]")
         state.update(status=FAILED, error=message[:2000])
         return _save(settings, state)
+
+
+def _search_missing(result: Draft, work: Path) -> Draft:
+    """资料里没有的测算参数：联网检索给建议值（仍待用户认可）。搜索失败不影响整理。"""
+    ark = load_local_ark()
+    if ark is None or not param_search.missing(result):
+        return result
+    try:
+        filled, log = param_search.fill(result, ark.web_answer)
+    except MiniBridgeError as error:
+        observability.log.warning("param_search_failed", error=str(error)[:200])
+        write_json(work / "logs/param-search.json", {"错误": str(error)[:500]})
+        return result
+    if log is not None:
+        write_json(work / "logs/param-search.json", log)
+    return filled
 
 
 def update_draft(settings: Settings, intake_id: str, edited: Draft) -> dict[str, Any]:

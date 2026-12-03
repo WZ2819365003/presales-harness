@@ -10,6 +10,9 @@ export type Param = {
   quote: string;
   status: Status;
   note: string;
+  /** 数值从哪来：资料原文；资料里没有时联网检索或估算（只在确认页显示，不进成品）。 */
+  origin?: "资料" | "联网检索" | "估算";
+  references?: { title: string; url: string }[];
 };
 export type ResourceRow = { cells: string[]; sources: string[]; status: Status };
 export type Figure = { caption: string; prompt: string };
