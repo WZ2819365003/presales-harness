@@ -202,12 +202,14 @@ function IntakeTask({ id }: { id: string }) {
         if (stop) return;
         setIntake(i);
         if (i.run_id) window.location.hash = `#/tasks/${i.run_id}`;
-        if (i.status === "drafting") window.setTimeout(load, 3000);
+        // 直接开写的任务：整理完到开跑之间还有几秒，继续等运行编号出现
+        const starting = i.status === "drafted" && i.auto_run && !i.error && !i.run_id;
+        if (i.status === "drafting" || starting) window.setTimeout(load, 3000);
       }).catch((e: Error) => !stop && setError(e.message));
     void load();
     return () => { stop = true; };
   }, [id, attempt]);
-  const startDraft = () => api.startDraft(id, "doubao").then(() => setAttempt((n) => n + 1)).catch((e: Error) => setError(e.message));
+  const startDraft = () => api.startDraft(id, "doubao", undefined, true).then(() => setAttempt((n) => n + 1)).catch((e: Error) => setError(e.message));
   if (error) return <Empty>读取任务失败：{error}</Empty>;
   if (!intake) return <Empty>正在读取任务……</Empty>;
   const facts = Object.values(intake.draft?.sections ?? {}).flat();
@@ -215,6 +217,7 @@ function IntakeTask({ id }: { id: string }) {
   const status =
     intake.status === "drafting" ? { label: "整理中", tone: "live" as const } :
     intake.status === "extracted" ? { label: "待整理", tone: "idle" as const } :
+    intake.status === "drafted" && intake.auto_run && !intake.error ? { label: "开写中", tone: "live" as const } :
     intake.status === "drafted" ? { label: open ? `待确认 ${open} 项` : "待确认", tone: "warn" as const } :
     { label: "整理失败", tone: "error" as const };
   return (
@@ -239,9 +242,14 @@ function IntakeTask({ id }: { id: string }) {
             <p className="flex items-center gap-2 text-sm text-primary">
               <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> 正在整理资料：读附件、提炼事实、核对数字……
             </p>
+          ) : intake.status === "drafted" && intake.auto_run && !intake.error ? (
+            <p className="flex items-center gap-2 text-sm text-primary">
+              <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> 资料整理好了，正在开写初稿……
+            </p>
           ) : intake.status === "drafted" ? (
             <div className="max-w-xl rounded-lg border border-warning/50 p-5">
               <div className="text-sm font-medium">资料整理好了，确认后开写</div>
+              {intake.error && <p className="mt-2 text-sm text-destructive">{intake.error}</p>}
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 整理出 {facts.length} 条事实{open ? `，其中 ${open} 项待你确认` : ""}。确认后冻结事实、开始写作，运行看板会在这里实时显示。
               </p>

@@ -221,6 +221,42 @@ def test_intake_upload_draft_edit_confirm_becomes_a_run(tmp_path, monkeypatch):
         broker.close()
 
 
+def test_auto_run_writes_a_first_draft_without_waiting_for_confirmation(tmp_path, monkeypatch):
+    from tests.support.intake_reply import reply
+    from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
+
+    from presales.intake.models import Block
+
+    client, broker, worker, deps = _intake_service(tmp_path, monkeypatch)
+    try:
+        files = [("files", ("交底.docx", docx_bytes())), ("files", ("汇报.pptx", pptx_bytes())),
+                 ("files", ("参数.xlsx", xlsx_bytes()))]  # fmt: skip
+        intake = client.post("/api/intakes", data={"text": "客户：海沄冷链（虚构）。"},
+                             files=files).json()  # fmt: skip
+        blocks = [Block.model_validate(b) for b in intake["blocks"]]
+        body = {"simulated_reply": reply(blocks), "auto_run": True}
+        started = client.post(f"/api/intakes/{intake['id']}/draft", json=body)
+        assert started.status_code == 202
+        broker.join("intakes")
+        worker.join()
+        state = client.get(f"/api/intakes/{intake['id']}").json()
+        assert state["status"] == "confirmed" and state["auto_adopted"], "有待确认项也直接开写"
+        broker.join("runs")
+        worker.join()
+        assert client.get(f"/api/runs/{state['run_id']}").json()["status"] == "delivered"
+        saved = json.loads((deps.settings.projects_dir / state["run_id"] / "input/intake.json")
+                           .read_text())  # fmt: skip
+        statuses = [p["status"] for p in saved["draft"]["financial"].values()]
+        assert "待确认" not in statuses and "自动采用" in statuses
+        notes = [
+            p["note"] for p in saved["draft"]["financial"].values() if p["status"] == "自动采用"
+        ]
+        assert all(notes), "核对说明留在机制层，供修改轮参考"
+    finally:
+        worker.stop()
+        broker.close()
+
+
 def test_confirm_reuses_run_id_and_queues_only_after_attachments(tmp_path, monkeypatch):
     from tests.support.intake_reply import reply
     from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes

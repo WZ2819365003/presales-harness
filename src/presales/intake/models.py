@@ -7,7 +7,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 BlockKind = Literal["text", "heading", "table", "note"]
-ItemStatus = Literal["ok", "待确认", "用户确认"]
+ItemStatus = Literal["ok", "待确认", "用户确认", "自动采用"]
+"""自动采用：直接出初稿时系统按原样采用的待确认条目（核对说明留在 note）。"""
 ParamOrigin = Literal["资料", "联网检索", "估算"]
 SECTIONS = ("现状", "目标", "边界", "待确认事项")
 
@@ -70,6 +71,23 @@ class Draft(BaseModel):
     financial: dict[str, Param] = Field(default_factory=dict)
     resources: list[ResourceRow] = Field(default_factory=list)
     images: dict[str, Figure] = Field(default_factory=dict)
+
+    def adopted(self) -> Draft:
+        """直接出初稿：所有“待确认”按原样采用，核对说明保留在 note（只在机制层）。"""
+
+        def take(status: ItemStatus) -> ItemStatus:
+            return "自动采用" if status == "待确认" else status
+
+        return self.model_copy(
+            update={
+                "financial": {k: p.model_copy(update={"status": take(p.status)})
+                              for k, p in self.financial.items()},
+                "sections": {s: [i.model_copy(update={"status": take(i.status)}) for i in items]
+                             for s, items in self.sections.items()},
+                "resources": [r.model_copy(update={"status": take(r.status)})
+                              for r in self.resources],
+            }
+        )  # fmt: skip
 
     def open_items(self) -> list[str]:
         """还“待确认”的条目，确认前必须清零。"""

@@ -175,7 +175,7 @@ def set_roles(settings: Settings, intake_id: str, roles: dict[str, str]) -> dict
 
 
 def begin_drafting(
-    settings: Settings, intake_id: str, enqueue: Callable[[], None]
+    settings: Settings, intake_id: str, enqueue: Callable[[], None], *, auto_run: bool = False
 ) -> dict[str, Any]:
     """标记为整理中（排队前调用）。
 
@@ -186,7 +186,7 @@ def begin_drafting(
         state = load(settings, intake_id)
         if state["status"] in (CONFIRMED, DRAFTING) or state.get("pending_run"):
             raise IntakeStateError("正在整理或已进入确认的整理单不能重新整理。")
-        state.update(status=DRAFTING, error=None)
+        state.update(status=DRAFTING, error=None, auto_run=auto_run)
         _save(settings, state)
         try:
             enqueue()
@@ -318,6 +318,35 @@ def update_draft(settings: Settings, intake_id: str, edited: Draft) -> dict[str,
         blocks = [Block.model_validate(b) for b in state["blocks"]]
         state["draft"] = verify(edited, blocks).model_dump()
         return _save(settings, state)
+
+
+def adopt_and_confirm(
+    settings: Settings,
+    intake_id: str,
+    prepare: Callable[[dict[str, Any], str, Callable[[Path], None]], None],
+    enqueue: Callable[[str], None],
+) -> str | None:
+    """直接出初稿：整理完不等人工确认，待确认的条目按原样采用后开跑。
+
+    初稿要体现的是逻辑而不是精准，确认会卡住整个流程；核对说明留在草稿的 note 里，
+    以后“用户意见 → 修改轮”时再用。仍缺必需信息（如参数没有数值、没有项目名称）
+    开不了跑时，把原因记在整理单上，用户可以回到整理单补上再开跑。
+    """
+    with _lock(settings, intake_id):
+        state = load(settings, intake_id)
+        if state["status"] != DRAFTED:
+            return state.get("run_id")
+        state["draft"] = Draft.model_validate(state["draft"]).adopted().model_dump()
+        state["auto_adopted"] = True
+        _save(settings, state)
+    try:
+        return confirm(settings, intake_id, prepare, enqueue)
+    except (IntakeError, IntakeStateError) as error:
+        with _lock(settings, intake_id):
+            state = load(settings, intake_id)
+            state["error"] = f"没能直接开写：{error}。可在整理单里补上后开跑。"
+            _save(settings, state)
+        return None
 
 
 def confirm(

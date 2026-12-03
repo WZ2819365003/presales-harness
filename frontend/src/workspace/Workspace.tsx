@@ -105,7 +105,7 @@ function NewTask({ onCreated }: { onCreated: () => void }) {
     setError(null);
     try {
       const intake = await api.createIntake(text, files);
-      await api.startDraft(intake.id, "doubao");
+      await api.startDraft(intake.id, "doubao", undefined, true);
       onCreated();
       window.location.hash = `#/tasks/${intake.id}`;
     } catch (e) {
@@ -118,7 +118,7 @@ function NewTask({ onCreated }: { onCreated: () => void }) {
       <div className="w-full max-w-2xl">
         <h1 className="font-serif text-3xl font-semibold">要写一份什么方案？</h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          粘贴客户交底，或者把 Word、PPT、Excel、Markdown 资料作为附件发过来。先整理资料、等你确认，再开写。
+          粘贴客户交底，或者把 Word、PPT、Excel、Markdown 资料作为附件发过来。整理完资料直接写出初稿，先把逻辑理清楚；数字和细节在后续修改中再校准。
         </p>
         <div className="mt-6">
           <Composer large busy={busy} onSend={send} />

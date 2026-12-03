@@ -99,6 +99,8 @@ class DraftIn(BaseModel):
     writer: Literal["doubao", "deepseek"] = "doubao"
     cassette: str | None = Field(default=None, max_length=300)
     simulated_reply: str | None = Field(default=None, max_length=200_000)
+    auto_run: bool = False
+    """整理完直接开写初稿（待确认的条目按原样采用），不停下来等人工确认。"""
 
 
 class RolesIn(BaseModel):
@@ -425,10 +427,13 @@ def create_app(services: Services) -> FastAPI:
             if not cassette.is_relative_to(PROJECT_ROOT) or not cassette.is_file():
                 raise HTTPException(400, "录制文件须在项目目录内且存在。")
         model = {"writer": body.writer, "cassette": str(cassette) if cassette else None,
-                 "simulated_reply": body.simulated_reply}  # fmt: skip
+                 "simulated_reply": body.simulated_reply, "auto_run": body.auto_run}  # fmt: skip
         try:
             state = intake_flow.begin_drafting(
-                deps.settings, intake_id, lambda: services.enqueue_intake(intake_id, model)
+                deps.settings,
+                intake_id,
+                lambda: services.enqueue_intake(intake_id, model),
+                auto_run=body.auto_run,
             )
         except intake_flow.IntakeStateError as error:
             raise HTTPException(409, str(error)) from error

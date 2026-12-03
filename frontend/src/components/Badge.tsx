@@ -2,6 +2,7 @@ const LABELS: Record<string, [string, string]> = {
   ok: ["已核对", "ok"],
   待确认: ["待确认", "pending"],
   用户确认: ["已人工确认", "user"],
+  自动采用: ["已自动采用", "idle"],
   extracted: ["已提取", "idle"],
   drafting: ["整理中", "run"],
   drafted: ["待确认草稿", "pending"],

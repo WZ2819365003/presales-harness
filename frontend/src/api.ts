@@ -1,6 +1,6 @@
 // 与 presales serve（FastAPI）对话的薄封装和数据类型。
 
-export type Status = "ok" | "待确认" | "用户确认";
+export type Status = "ok" | "待确认" | "用户确认" | "自动采用";
 
 export type Block = { id: string; file: string; locator: string; kind: string; text: string };
 export type Item = { text: string; sources: string[]; status: Status; note: string };
@@ -41,6 +41,8 @@ export type Intake = {
   error?: string | null;
   financial_references?: { title: string; url: string; summary: string }[];
   run_id?: string;
+  /** 整理完直接开写初稿（不等人工确认）。 */
+  auto_run?: boolean;
 };
 export type IntakeRow = {
   id: string;
@@ -147,10 +149,11 @@ export const api = {
   intake: (id: string) => call<Intake>(`/api/intakes/${id}`),
   setRoles: (id: string, roles: Record<string, string>) =>
     call<Intake>(`/api/intakes/${id}/roles`, json("PUT", { roles })),
-  startDraft: (id: string, writer: string, simulated?: string) =>
+  /** autoRun：整理完直接开写初稿（待确认的条目按原样采用），不停下来等人工确认。 */
+  startDraft: (id: string, writer: string, simulated?: string, autoRun = false) =>
     call<{ status: string }>(
       `/api/intakes/${id}/draft`,
-      json("POST", { writer, simulated_reply: simulated || null }),
+      json("POST", { writer, simulated_reply: simulated || null, auto_run: autoRun }),
     ),
   saveDraft: (id: string, draft: Draft) => call<Intake>(`/api/intakes/${id}/draft`, json("PUT", draft)),
   confirm: (id: string, o: RunOptions, replay?: string) =>

@@ -28,7 +28,14 @@ from presales import observability
 from presales.config import load_config
 from presales.domain.run_id import is_run_dir_name
 from presales.pipeline import intake_flow
-from presales.pipeline.stages import StageDeps, StageFailedError, run_next_stage
+from presales.pipeline.stages import (
+    NewRun,
+    StageDeps,
+    StageFailedError,
+    create_run,
+    run_next_stage,
+)
+from presales.provenance import stamp
 from presales.service.bus import RedisBus
 from presales.settings import Settings, load_settings
 from presales.storage.ledger_db import make_engine, make_sessions
@@ -170,7 +177,17 @@ def make_intake_actor(broker: Broker, deps: StageDeps) -> dramatiq.Actor:
         )
         observability.bind_run(intake_id=intake_id)
         try:
-            intake_flow.draft(deps.settings, deps.config, intake_id, chosen)
+            state = intake_flow.draft(deps.settings, deps.config, intake_id, chosen)
+            if model.get("auto_run") and state.get("status") == intake_flow.DRAFTED:
+                start_run = enqueuer(broker)
+
+                def prepare(
+                    scenario: dict[str, Any], run_id: str, attach: Callable[[Path], None]
+                ) -> None:
+                    new = NewRun(scenario, run_id, None, None, None, None)
+                    create_run(deps, new, stamp(deps.config), prepare_input=attach)
+
+                intake_flow.adopt_and_confirm(deps.settings, intake_id, prepare, start_run)
         except TimeLimitExceeded:
             intake_flow.fail_drafting(deps.settings, intake_id, "整理超时，请重新整理。")
         finally:
