@@ -61,3 +61,23 @@ def test_block_id_lists_are_caught():
 def test_business_wording_about_verification_is_allowed():
     body = "对时间戳不一致的数据，应先标识为待核验数据，并纳入设备资料库统一管理。"
     assert sections._trace_problems(body) == [], "数据治理里的正当说法不退稿"
+
+
+def test_scrub_removes_only_sentences_that_must_not_reach_the_customer(tmp_path):
+    (tmp_path / "logs").mkdir()
+    (tmp_path / sections.OTHER_CUSTOMERS).write_text(json.dumps(["澜川电子厂", "澜川"]))
+    (tmp_path / sections.SUPERSEDED).write_text(json.dumps(
+        {"rows": [{"对象": "空压站年用电量", "旧值": "520万kWh", "新值": "438万kWh"}]},
+        ensure_ascii=False))  # fmt: skip
+    body = (
+        "## 触发复核条件\n\n"
+        "群控与检漏结合可以形成稳定节电效果。澜川案例证明了这一点。"
+        "空压站年用电 438 万 kWh [S012]。\n\n"
+        "与 520 万 kWh 的初估相比差异较大。后续按月复核。\n\n"
+        "| 条件 | 处理 |\n|---|---|\n| 压差低于 10Pa | 暂停 |\n| 参照澜川做法 | 复核 |\n"
+    )
+    cleaned, removed = sections.scrub(tmp_path, body)
+    assert "澜川" not in cleaned and "520" not in cleaned and "[S012]" not in cleaned
+    assert "群控与检漏结合可以形成稳定节电效果。" in cleaned and "后续按月复核。" in cleaned
+    assert "| 压差低于 10Pa | 暂停 |" in cleaned and "| 条件 | 处理 |" in cleaned
+    assert len(removed) == 3

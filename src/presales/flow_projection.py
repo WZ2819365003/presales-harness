@@ -400,6 +400,10 @@ def _section(nodes: Mapping[str, Any], name: str, value: Mapping[str, Any]) -> l
                 message("section.returned", f"第 {draft} 稿退回修改", draft=draft),
             )
         ]
+    if value.get("outcome") == "released":
+        return [
+            note(target, message("section.released", f"第 {draft} 稿后按初稿放行", draft=draft))
+        ]
     return [note(target, message("section.expand", f"第 {draft} 稿篇幅不足，扩写", draft=draft))]
 
 

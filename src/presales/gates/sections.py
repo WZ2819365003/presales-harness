@@ -118,6 +118,60 @@ def _other_customer_problems(work: Path, body: str) -> list[str]:
     ]
 
 
+_SENTENCE = re.compile(r"[^。！？!?；;\n]*[。！？!?；;]?")
+
+
+def _forbidden(work: Path) -> list[re.Pattern[str]]:
+    """不宜进成品的写法：其他客户名称、内部用语、被修正的旧数字。"""
+    names = (
+        json.loads((work / OTHER_CUSTOMERS).read_text())
+        if (work / OTHER_CUSTOMERS).is_file()
+        else []
+    )
+    patterns = [re.compile(re.escape(t)) for t in [*names, *INTERNAL_TERMS]]
+    path = work / SUPERSEDED
+    rows = json.loads(path.read_text()).get("rows", []) if path.is_file() else []
+    for row in rows:
+        old, new = _number_pattern(row.get("旧值", "")), _number_pattern(row.get("新值", ""))
+        if old is not None and (new is None or old.pattern != new.pattern):
+            patterns.append(old)
+    return patterns
+
+
+def scrub(work: Path, body: str) -> tuple[str, list[str]]:
+    """多稿改不掉时的兜底：删掉不宜进成品的句子（表格里删整行数据行），去掉块号。
+
+    初稿要体现的是逻辑，不该因为个别措辞让整轮失败；删掉的句子记进机制层日志。
+
+    Returns:
+        清理后的正文，以及删掉的句子或表格行。
+    """
+    patterns = _forbidden(work)
+    removed: list[str] = []
+    lines = []
+    table_row = 0
+    for line in _BLOCK_ID.sub("", body).split("\n"):
+        table_row = table_row + 1 if line.lstrip().startswith("|") else 0
+        hit = any(p.search(line) for p in patterns)
+        if not hit or line.lstrip().startswith(("#", "[FIGURE", "[TABLE")):
+            lines.append(line)
+        elif table_row:
+            if table_row > 2:  # noqa: PLR2004 - 表头和分隔行之后才是数据行
+                removed.append(line.strip())
+            else:
+                lines.append(line)
+        else:
+            kept = []
+            for sentence in _SENTENCE.findall(line):
+                if sentence and any(p.search(sentence) for p in patterns):
+                    removed.append(sentence.strip())
+                else:
+                    kept.append(sentence)
+            lines.append("".join(kept))
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return cleaned, removed
+
+
 def banned_phrases(work: Path) -> str:
     """口语词表里的阻断级词条，写作前告诉模型，减少事后退改。"""
     path = work / "assets/contracts/口语词表.json"

@@ -17,7 +17,7 @@ from presales.agents.context import RunContext, SectionSpec
 from presales.domain import messages, text
 from presales.domain import run_events as ag
 from presales.domain.evidence import brief_text
-from presales.gates.sections import banned_phrases, check_section
+from presales.gates.sections import banned_phrases, check_section, scrub
 from presales.llm.models import MODELS
 from presales.scenario.retrieval import get_contract
 from presales.storage.files import write_json
@@ -26,10 +26,6 @@ _FENCE = re.compile(r"^\s*```(?:markdown|md)?\s*\n|\n```\s*$", re.I)
 _PER_UNIT = re.compile(r"每单元约 (\d+) 字")
 MAX_ATTEMPTS = 4
 WHOLE = "整节"
-
-
-class SectionFailedError(RuntimeError):
-    """多稿之后仍有阻断问题。"""
 
 
 def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
@@ -213,8 +209,7 @@ def write_section(
         done_in_chapter: 同章已定稿的小节正文（会话里没有时作为衔接材料）。
         extra: 额外槽位，如全文分工、其他章摘要卡。
 
-    Raises:
-        SectionFailedError: 多稿后仍有阻断问题。
+    多稿后仍有问题时按初稿放行（见 _release），不让整轮失败。
     """
     cached, cached_problems = _cached_body(ctx, spec)
     if cached is not None:
@@ -282,9 +277,26 @@ def _attempt_loop(ctx: RunContext, spec: SectionSpec, slots: Mapping[str, str]) 
             "\n".join(problems),
             ag=_checked(spec, attempt, body, "returned", problems),
         )
-    raise SectionFailedError(
-        f"{spec.key} 多稿仍有阻断问题（标题、表、插图、口语或颗粒度），详见逐稿日志。"
+    return _release(ctx, spec, attempt, body, receipt)
+
+
+def _release(ctx: RunContext, spec: SectionSpec, attempt: int, body: str, receipt: Any) -> str:
+    """多稿仍有问题时按初稿放行：删掉不宜进成品的句子，其余问题记进机制层，不让整轮失败。
+
+    初稿要体现的是逻辑而不是完美；剩下的结构问题（缺图、缺表等）留给用户意见和修改轮。
+    """
+    cleaned, removed = scrub(ctx.work, body)
+    left = check_section(ctx.work, spec, cleaned, ctx.config.writing)
+    ctx.event(
+        "放行",
+        f"{spec.key} 第 {attempt} 稿后按初稿放行"
+        + (f"，删去 {len(removed)} 处不宜进成品的句子" if removed else ""),
+        "\n".join(left),
+        ag=_checked(spec, attempt, cleaned, "released", left),
     )
+    return _accept(ctx, spec, cleaned,
+                   {"receipt": receipt, "attempt": attempt, "released_with": left,
+                    "removed": removed})  # fmt: skip
 
 
 def _checked(
