@@ -119,8 +119,8 @@ def _suggestion(
     quote = str(row.get("方案写法") or "").strip()
     if not quote or any(word in quote for word in _BANNED):
         return None, "方案写法为空或不是正式表述"
-    basis = str(row.get("依据") or "").strip()
-    links = [str(u) for u in row.get("来源") or [] if str(u) in cited]
+    basis = str(row.get("依据") or "").strip().rstrip("。.；;")
+    links = _cited_links(row.get("来源") or [], cited)
     if links:
         origin, note = "联网检索", f"资料里没有，按公开资料取值：{basis}"
     else:
@@ -130,6 +130,17 @@ def _suggestion(
     param = Param(value=value, quote=quote, status="待确认", note=note + "。请核对后认可或改填。",
                   origin=origin, references=references)  # fmt: skip
     return param, origin
+
+
+def _host(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    return host.removeprefix("www.")
+
+
+def _cited_links(listed: Any, cited: Sequence[str]) -> list[str]:
+    """模型列的来源常被截成网站首页：按网站对上搜索实际引用的网页，返回那些完整链接。"""
+    hosts = {_host(str(u)) for u in listed if isinstance(listed, list)} - {""}
+    return [u for u in cited if _host(u) in hosts]
 
 
 def fill(draft: Draft, ask: WebAsk) -> tuple[Draft, dict[str, Any] | None]:

@@ -83,6 +83,14 @@ def test_suggestion_survives_recheck_and_blocks_until_accepted():
     assert scenario["financial"]["综合价差"] == 0.5
 
 
+def test_site_level_sources_match_the_full_cited_pages():
+    row = {**GOOD, "来源": ["https://95598.cn/", "https://lumitech.ai/"], "依据": "电价表。"}
+    draft, _ = param_search.apply(_draft(), _answer([row]), ["综合价差"])
+    p = draft.financial["综合价差"]
+    assert p.origin == "联网检索" and [r["url"] for r in p.references] == [URL]
+    assert "。。" not in p.note
+
+
 def test_fill_skips_when_nothing_is_missing():
     full = _draft().model_copy(
         update={"financial": {"系统折旧年限": _draft().financial["系统折旧年限"]}}
