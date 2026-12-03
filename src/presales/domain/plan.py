@@ -81,7 +81,8 @@ def plan_prompt(
         brief: 客户交底。
         sections: 小节编号 → (标题, 锚点, 块型, 分工范围)。
         budget: 篇幅目标、各叙述节单元体量与参数。
-        requirements: 资料里的具体要求（R1、R2……），给了就要求逐条分配到小节。
+        requirements: 不再使用（具体要求改在规划之后单独分配，见 assignment_prompt），
+            保留参数兼容旧调用。
     """
     rules, sizes, target = budget.rules, budget.sizes, budget.target
     rows = "\n".join(f"- {key}《{u[0]}》：{u[3]}" for key, u in sections.items())
@@ -93,20 +94,12 @@ def plan_prompt(
         if budget.min_inline_figures
         else ""
     )
-    asks = ""
-    if requirements:
-        listed = "\n".join(f"- {r['id']}（{r['source']}）：{r['text']}" for r in requirements)
-        asks = (
-            f"\n客户资料里的具体要求（每条都要分配）：\n{listed}\n"
-            f'在 JSON 里加 "要求"：{{"R1":"小节编号"}}，把每条要求分给最该落实它的一个小节；'
-            f"只有确实和本方案无关时才写“{NOT_APPLICABLE}：理由”。\n"
-        )
     return f"""客户交底：
 {brief}
 
 全文小节与分工范围：
 {rows}
-{asks}
+
 输出一个 JSON 对象，格式：
 {{"要点":[{{"id":"K1","内容":"不超过50字，来自交底","主述":"小节编号","指回":["可一句指回的小节编号"]}}],
  "各节":{{"11":{{"须展开":["不超过40字的展开项，2至4条"],"不写":["交给其他小节的内容，0至3条"]}}}},
@@ -288,6 +281,81 @@ def _check_requirements(plan: Plan, keys: Sequence[str], ids: Sequence[str]) -> 
         else:
             errors.append(f"要求 {rid} 分到了不存在的小节「{value}」。")
     return errors
+
+
+def assignment_prompt(
+    plan: Plan,
+    sections: Mapping[str, Sequence[Any]],
+    requirements: Sequence[Mapping[str, str]],
+) -> str:
+    """规划定稿之后单独一次调用：把资料里的具体要求逐条分给最该落实它的小节。
+
+    规划一次同时出全文分工和几十条要求的分配，输出太长容易 JSON 损坏，还会把要求塞进须展开导致超长；
+    拆开后规划回到原来的样子，这一步只输出一张“要求编号 → 小节编号”的小表。
+    """
+    rows = []
+    for key, unit in sections.items():
+        own = [p["内容"] for p in plan.get("要点") or [] if p.get("主述") == key]
+        expand = (plan.get("各节") or {}).get(key, {}).get("须展开") or []
+        own_text, expand_text = "；".join(own) or "无", "；".join(expand)
+        rows.append(f"- {key}《{unit[0]}》：{unit[3]}；主述：{own_text}；须展开：{expand_text}")
+    listed = "\n".join(f"- {r['id']}（{r['source']}）：{r['text']}" for r in requirements)
+    return f"""全文各小节（编号、标题、分工范围、主述要点、须展开）：
+{chr(10).join(rows)}
+
+客户资料里的具体要求：
+{listed}
+
+把每条要求分给最该落实它的一个小节（写作时这一节会逐条写到）。
+只输出一个 JSON 对象：{{"R1":"小节编号","R2":"小节编号"}}，每条要求都要有；
+只有确实和本方案无关时才写 "{NOT_APPLICABLE}：理由"。不要输出别的内容。"""
+
+
+def parse_assignment(reply: str) -> dict[str, str]:
+    """要求分配的回复 → {要求编号: 小节编号或“不适用：理由”}；解析不了就是空表。"""
+    found = re.search(r"\{.*\}", reply, re.S)
+    if not found:
+        return {}
+    try:
+        value = json.loads(found.group(0), strict=False)
+    except ValueError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    if isinstance(value.get("要求"), dict):  # 有时会多包一层
+        value = value["要求"]
+    return {str(k).strip(): str(v).strip() for k, v in value.items() if isinstance(v, str | int)}
+
+
+def valid_assignment(given: Mapping[str, str], keys: Sequence[str], rid: str) -> bool:
+    """一条分配是否合格：分到存在的小节，或写明不适用的理由。"""
+    value = str(given.get(rid) or "").strip()
+    if value in keys:
+        return True
+    reason = value[len(NOT_APPLICABLE) :].strip("：: ") if value.startswith(NOT_APPLICABLE) else ""
+    return len(reason) >= REASON_MIN_CHARS
+
+
+def fallback_assignment(
+    plan: Plan,
+    sections: Mapping[str, Sequence[Any]],
+    requirement: Mapping[str, str],
+) -> str:
+    """模型几次都没分好的要求：按字面重合度分给最相关的小节（不判不适用，宁可多写一句）。"""
+
+    def pairs(text: str) -> set[str]:
+        return {text[i : i + 2] for i in range(len(text) - 1) if text[i : i + 2].isalpha()}
+
+    words = pairs(requirement["text"])
+    best, score = next(iter(sections)), -1
+    for key, unit in sections.items():
+        own = [p["内容"] for p in plan.get("要点") or [] if p.get("主述") == key]
+        expand = (plan.get("各节") or {}).get(key, {}).get("须展开") or []
+        text = "".join([str(unit[0]), str(unit[3]), *own, *expand])
+        overlap = len(words & pairs(text))
+        if overlap > score:
+            best, score = key, overlap
+    return best
 
 
 def assigned(plan: Plan, key: str, requirements: Sequence[Mapping[str, str]]) -> list[str]:

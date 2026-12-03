@@ -64,17 +64,53 @@ def _parse(
     return value, plan.validate(value, brief, keys, budget, requirement_ids)
 
 
-def _note_requirements(ctx: RunContext, value: Plan, ids: Sequence[str]) -> None:
-    if not ids:
-        return
+def _assignment_complete(
+    value: Plan, keys: Sequence[str], requirements: Sequence[Mapping[str, str]]
+) -> bool:
     given = value.get("要求") or {}
-    skipped = [i for i in ids if str(given.get(i, "")).startswith(plan.NOT_APPLICABLE)]
+    return all(plan.valid_assignment(given, keys, r["id"]) for r in requirements)
+
+
+def assign_requirements(
+    ctx: RunContext,
+    value: Plan,
+    sections: Mapping[str, Sequence[Any]],
+    requirements: Sequence[Mapping[str, str]],
+) -> dict[str, str]:
+    """规划定稿后单独一次调用，把具体要求逐条分到小节；最多问三次，每次只追问还没分好的。
+
+    三次后仍没分好的按字面重合度分给最相关的小节——这一步永远不会让整轮失败。
+    """
+    keys = list(sections)
+    given: dict[str, str] = {}
+    pending = list(requirements)
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        prompt = plan.assignment_prompt(value, sections, pending)
+        if attempt > 1:
+            prompt = (
+                f"上一次有 {len(pending)} 条没分好（格式不对或小节编号不存在），只分这些：\n"
+                + prompt
+            )
+        reply, _ = ctx.sessions.ask(PLAN_SESSION, f"要求分配-{attempt}", {messages.HEAD: prompt},
+                                    agent="planner")  # fmt: skip
+        answer = plan.parse_assignment(reply)
+        for r in pending:
+            if plan.valid_assignment(answer, keys, r["id"]):
+                given[r["id"]] = answer[r["id"]]
+        pending = [r for r in requirements if r["id"] not in given]
+        if not pending:
+            break
+    for r in pending:
+        given[r["id"]] = plan.fallback_assignment(value, sections, r)
+    skipped = [i for i, v in given.items() if v.startswith(plan.NOT_APPLICABLE)]
     ctx.event(
         "规划",
-        f"资料里的 {len(ids)} 条具体要求：分到小节 {len(ids) - len(skipped)} 条，"
-        f"不适用 {len(skipped)} 条",
-        "\n".join(f"{i}：{given.get(i)}" for i in skipped),
+        f"资料里的 {len(requirements)} 条具体要求：分到小节 {len(given) - len(skipped)} 条，"
+        f"不适用 {len(skipped)} 条"
+        + (f"，其中 {len(pending)} 条模型没分好、按字面相关度补分" if pending else ""),
+        "\n".join(f"{i}：{given[i]}" for i in skipped),
     )
+    return {r["id"]: given[r["id"]] for r in requirements}
 
 
 def _note_orphans(ctx: RunContext, value: Plan, keys: Sequence[str]) -> None:
@@ -136,27 +172,30 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
     brief = shelf.planner_brief() if shelf is not None else ctx.customer_text or ctx.job["brief"]
     keys = list(sections)
     headings = {key: str(unit[0]) for key, unit in sections.items()}
+    requirements = getattr(ctx, "requirements", None) or []
     saved = _reuse_saved(ctx.work, brief, keys, budget)
     if saved is not None:
+        if requirements and not _assignment_complete(saved, keys, requirements):
+            saved["要求"] = assign_requirements(ctx, saved, sections, requirements)
+            _save_board(ctx.work, saved, budget)
         _announce(ctx, saved, budget, headings, reused=True)
         return saved
     ctx.event("规划", "统稿规划开始", ag=ag.step_started(ag.PLAN, sections=keys))
-    requirements = getattr(ctx, "requirements", None) or []
-    ids = [r["id"] for r in requirements]
-    slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget, requirements)}
+    # 规划只管全文分工；资料里的具体要求等规划定稿后单独分配（见 assign_requirements）
+    slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget)}
     errors: list[str] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
         reply, _ = ctx.sessions.ask(PLAN_SESSION, f"规划-{attempt}", slots, agent="planner")
-        value, errors = _parse(reply, brief, keys, budget, ids)
-        if not errors:
-            _note_requirements(ctx, value, ids)
-            _note_orphans(ctx, value, keys)
-            _save_board(ctx.work, value, budget)
-            _announce(ctx, value, budget, headings)
-            return value
-        if attempt == MAX_ATTEMPTS and value and plan.is_allocation_only(errors):
-            # 篇幅总量只作建议：结构合格、只差总量时按规划接受，不让整轮失败。
-            ctx.event("规划", "单元总量与篇幅目标仍有偏差，按规划接受", "\n".join(errors))
+        value, errors = _parse(reply, brief, keys, budget)
+        accept = not errors or (
+            attempt == MAX_ATTEMPTS and value and plan.is_allocation_only(errors)
+        )
+        if accept:
+            if errors:
+                # 篇幅总量只作建议：结构合格、只差总量时按规划接受，不让整轮失败。
+                ctx.event("规划", "单元总量与篇幅目标仍有偏差，按规划接受", "\n".join(errors))
+            if requirements:
+                value["要求"] = assign_requirements(ctx, value, sections, requirements)
             _note_orphans(ctx, value, keys)
             _save_board(ctx.work, value, budget)
             _announce(ctx, value, budget, headings)
