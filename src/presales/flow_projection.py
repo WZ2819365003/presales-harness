@@ -293,6 +293,10 @@ def _finished_message(target: str, meta: Mapping[str, Any]) -> dict[str, Any]:
     if target == MATERIAL:
         return message("material.done", f"{meta.get('sections', 0)} 节取材",
                        sections=meta.get("sections"))  # fmt: skip
+    if target == LIBRARY and meta.get("mode") == "openviking":
+        how = "复用" if meta.get("reused") else "已上传"
+        return message("library.openviking", f"OpenViking {meta.get('folders', 0)} 份资料 · {how}",
+                       folders=meta.get("folders"))  # fmt: skip
     if target == LIBRARY and meta.get("mode") == "requirements":
         how = "复用" if meta.get("reused") else f"整理 {meta.get('calls', 0)} 次"
         return message("library.requirements", f"具体要求 {meta.get('requirements', 0)} 条 · {how}",

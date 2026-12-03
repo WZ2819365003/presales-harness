@@ -2,7 +2,7 @@
 """同一份整理好的整理单建两轮：A 现行（context_mode=full），B 资料库（context_mode=library）。
 
 输入和正式“确认开写”一样拷进运行目录（原件、intake.json、客户原文、facts.json）；两轮只差资料用法。
-用法：python make_ab.py <整理单编号> [full,library,full-req 中的一个或几个，逗号分隔]
+用法：python make_ab.py <整理单编号> [full,library,full-req,openviking 中的一个或几个，逗号分隔]
 """
 
 import json
@@ -64,6 +64,7 @@ VARIANTS = {
     "full": ("lib-A-full", {"context_mode": "full", "requirements": False}),
     "library": ("lib-B-library", {"context_mode": "library", "requirements": True}),
     "full-req": ("req-B-full", {"context_mode": "full", "requirements": True}),
+    "openviking": ("ov-B-openviking", {"context_mode": "openviking", "requirements": True}),
 }
 chosen = sys.argv[2].split(",") if len(sys.argv) > 2 else ["full", "library"]
 for name in chosen:

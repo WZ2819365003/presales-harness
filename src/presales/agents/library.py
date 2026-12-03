@@ -157,7 +157,7 @@ def wanted(mode: str, blocks: Sequence[Block], limit: int) -> bool:
         blocks: 全部提取块。
         limit: 整理上限（intake.max_context_chars）；超过它，现行做法只能给降层后的原文。
     """
-    if not blocks or mode == "full":
+    if not blocks or mode in ("full", "openviking"):
         return False
     return mode == "library" or total_chars(blocks) > limit
 

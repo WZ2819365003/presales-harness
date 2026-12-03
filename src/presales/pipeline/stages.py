@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy.orm import sessionmaker
 
 from presales import flow_projection, observability
-from presales.agents import library
+from presales.agents import library, viking_shelf
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -34,7 +34,7 @@ from presales.domain import pricing as pricing_rules
 from presales.domain import run_events as ag
 from presales.domain.evidence import CUSTOMER_TEXT
 from presales.domain.pricing import TokenPrice
-from presales.llm import mini_bridge
+from presales.llm import mini_bridge, openviking
 from presales.llm.gateway import serve_gateway
 from presales.llm.local_ark import load_local_ark
 from presales.pipeline import materials
@@ -63,7 +63,7 @@ BUDGET_HALTED = "budget_halted"
 STAGE_STATUS = {"write": "writing", "publish": "publishing", "diagnose": "diagnosing"}
 QUEUED, DELIVERED, FAILED = "queued", "delivered", "failed"
 TERMINAL = (DELIVERED, FAILED, BUDGET_HALTED)
-CONTEXT_MODES = ("auto", "library", "full")
+CONTEXT_MODES = ("auto", "library", "full", "openviking")
 """资料用法：auto 资料超过整理上限才建资料库；library 总建；full 不建，整份客户原文。"""
 RETRYABLE = (FAILED, BUDGET_HALTED)
 END_LABEL = "结束"
@@ -231,11 +231,17 @@ class _Run:
 
 @contextmanager
 def _writer_pool(
-    run: _Run, job: dict[str, Any], *, use_library: bool = False, organizing: bool = False
+    run: _Run,
+    job: dict[str, Any],
+    *,
+    use_library: bool = False,
+    organizing: bool = False,
+    viking: openviking.Viking | None = None,
 ) -> Iterator[tuple[Any, Any]]:
     """写作用的会话池：回放时查录制，真实运行时起网关和 OpenCode。
 
-    use_library 时多留整理资料库的会话，写作代理可以只读 资料库/。
+    use_library 时多留整理资料库的会话，写作代理可以只读 资料库/；
+    给了 viking 时写作代理通过 MCP 只读检索 OpenViking（密钥只进 OpenCode 进程环境）。
 
     Yields:
         (会话池, 生图函数或 None)。
@@ -244,7 +250,7 @@ def _writer_pool(
     cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
     if use_library or organizing:
         cap += library.MAX_SESSIONS
-    readers = frozenset({"writer"}) if use_library else frozenset()
+    readers = frozenset({"writer"}) if use_library or viking is not None else frozenset()
     meter = _meter(run, job)
 
     def announce(row: dict[str, Any]) -> None:
@@ -268,9 +274,11 @@ def _writer_pool(
     local_ark = load_local_ark() if job["writer"] == "doubao" else None
     with serve_gateway(local_ark=local_ark) as gateway:
         route = opencode.ModelRoute(gateway.url, gateway.token)
-        agents = materials.agents(use_library=use_library)
-        config_path = opencode.write_config(work, route, job["writer"], agents)
-        env = opencode.server_env(work, config_path, route)
+        agents = materials.agents(use_library=use_library, viking=viking is not None)
+        mcp = openviking.mcp_config(viking) if viking is not None else None
+        config_path = opencode.write_config(work, route, job["writer"], agents, mcp)
+        extra = {openviking.KEY_ENV: viking.key} if viking is not None else None
+        env = opencode.server_env(work, config_path, route, extra)
         with opencode.OpencodeServer(run.deps.settings.opencode_binary, work, env) as server:
             pool = sessions.ChapterSessions(server, work, ledger, cap, config.context)
             pool.read_agents = readers
@@ -333,11 +341,19 @@ def _stage_write(run: _Run) -> dict[str, Any]:
     blocks = library.load_blocks(run.files.run_dir / "input") if evidence is not None else []
     mode = job.get("context_mode") or "auto"
     use_library = library.wanted(mode, blocks, config.intake.max_context_chars)
+    viking = None
+    if mode == "openviking" and blocks:
+        viking = openviking.load_viking()
+        if viking is None:
+            raise RuntimeError(
+                "资料用法是 openviking，但本机 .env 没有 OPENVIKING_URL / OPENVIKING_API_KEY。"
+            )
     # 资料不多、不建资料库时，也从原文列具体要求交给规划（可按轮关掉做对照）
     list_requirements = bool(blocks) and not use_library and job.get("requirements", True)
     with _writer_pool(
-        run, job, use_library=use_library, organizing=use_library or list_requirements
-    ) as (pool, generator):
+        run, job, use_library=use_library, organizing=use_library or list_requirements,
+        viking=viking,
+    ) as (pool, generator):  # fmt: skip
         ctx = RunContext(
             work, job, run.event, pool, config, paths.engine,
             image_generator=generator, evidence=evidence, customer_text=customer_text,
@@ -350,6 +366,9 @@ def _stage_write(run: _Run) -> dict[str, Any]:
             ctx.requirements = ctx.library.requirements
         elif list_requirements:
             ctx.requirements = library.extract_requirements(ctx, blocks, roles)
+        if viking is not None:
+            files = viking_shelf.source_files(run.files.run_dir / "input")
+            ctx.library = viking_shelf.build(ctx, viking, run.run_id, files)
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
         work / _CHECKPOINT,

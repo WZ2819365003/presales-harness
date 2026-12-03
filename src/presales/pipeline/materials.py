@@ -20,6 +20,7 @@ from presales.domain.evidence import SectionEvidence, compile_sections
 from presales.domain.scenario import FINANCIAL_FIELDS
 from presales.figures import images, placement
 from presales.finance import report
+from presales.llm import openviking
 from presales.publish import assemble
 from presales.runtime import harness, opencode, sessions
 from presales.scenario import retrieval, template
@@ -433,11 +434,15 @@ WRITER_READ_STEPS = 12
 """写作代理翻资料库时的最多步数（每读一次文件算一步，最后一步写正文）。"""
 
 
-def agents(*, use_library: bool) -> dict[str, opencode.AgentSpec]:
-    """这一轮的代理：用资料库时写作代理可以只读 资料库/，其余不变。"""
+def agents(*, use_library: bool, viking: bool = False) -> dict[str, opencode.AgentSpec]:
+    """这一轮的代理：用资料库时写作代理可以只读 资料库/；用 OpenViking 时只能用它的只读检索工具。"""
+    writer = AGENTS["writer"]
+    if viking:
+        reader = opencode.AgentSpec(writer.description, writer.system, WRITER_READ_STEPS,
+                                    tools=tuple(openviking.tool_names()))  # fmt: skip
+        return {**AGENTS, "writer": reader}
     if not use_library:
         return AGENTS
-    writer = AGENTS["writer"]
     reader = opencode.AgentSpec(writer.description, writer.system, WRITER_READ_STEPS,
                                 reads=library.FOLDER)  # fmt: skip
     return {**AGENTS, "writer": reader}

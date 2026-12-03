@@ -24,6 +24,7 @@ from uuid import uuid4
 from presales import observability
 from presales.config import ContextConfig
 from presales.domain import messages
+from presales.llm import openviking
 from presales.runtime.budget import BudgetMeter
 
 CALL_TIMEOUT_SECONDS = 240
@@ -334,7 +335,7 @@ def _outcome(events: list[dict[str, Any]]) -> Outcome:
     return Outcome(events, tools, text)
 
 
-READ_TOOLS = frozenset({"read", "glob", "grep", "list"})
+READ_TOOLS = frozenset({"read", "glob", "grep", "list", *openviking.tool_names()})
 """只读代理允许用的工具。"""
 
 

@@ -45,6 +45,8 @@ class AgentSpec:
     steps: int = 2
     reads: str | None = None
     """工作区里允许只读的目录（如“资料库”）；None 表示没有任何工具。"""
+    tools: tuple[str, ...] = ()
+    """额外放开的工具名（如 MCP 工具 openviking_find）；只放只读的。"""
 
 
 def agent_permissions(spec: AgentSpec) -> list[dict[str, str]]:
@@ -56,6 +58,7 @@ def agent_permissions(spec: AgentSpec) -> list[dict[str, str]]:
             rules.append({"action": "glob", "resource": pattern, "effect": "allow"})
         # grep 的资源是搜索的正则而不是路径；路径由提示词限定在只读目录里
         rules.append({"action": "grep", "resource": "*", "effect": "allow"})
+    rules += [{"action": tool, "resource": "*", "effect": "allow"} for tool in spec.tools]
     return rules
 
 
@@ -78,7 +81,11 @@ def model_ref(provider: str) -> str:
 
 
 def write_config(
-    work: Path, route: ModelRoute, provider: str, agents: Mapping[str, AgentSpec]
+    work: Path,
+    route: ModelRoute,
+    provider: str,
+    agents: Mapping[str, AgentSpec],
+    mcp: Mapping[str, Any] | None = None,
 ) -> Path:
     """写出 opencode.json：两家供应商都指向本机网关，代理全部无工具。
 
@@ -87,6 +94,7 @@ def write_config(
         route: 网关地址与令牌（令牌不写进文件，由环境变量传给进程）。
         provider: 默认文本模型（doubao 或 deepseek）。
         agents: 代理名 → 说明与系统提示。
+        mcp: 远程 MCP 服务配置（如 OpenViking）；密钥须写成 {env:…} 引用。
 
     Returns:
         配置文件路径。
@@ -123,12 +131,16 @@ def write_config(
         },
         "permissions": deny_all,
     }
+    if mcp:
+        config["mcp"] = dict(mcp)  # 远程 MCP 服务；密钥用 {env:…} 引用，不写进文件
     path = work / "opencode.json"
     write_json(path, config)
     return path
 
 
-def server_env(work: Path, config_path: Path, route: ModelRoute) -> dict[str, str]:
+def server_env(
+    work: Path, config_path: Path, route: ModelRoute, extra: Mapping[str, str] | None = None
+) -> dict[str, str]:
     """OpenCode 服务进程的环境：隔离的 HOME 与数据目录、关掉配置发现、密钥只是网关令牌。"""
     home = work / ".native-state"
     home.mkdir(exist_ok=True, mode=0o700)
@@ -143,6 +155,9 @@ def server_env(work: Path, config_path: Path, route: ModelRoute) -> dict[str, st
         "OPENCODE_CONFIG": str(config_path),
     }
     env.update({spec.key_env: route.token for spec in MODELS.values()})
+    env.update(
+        extra or {}
+    )  # 例如 OpenViking 的密钥：只进 OpenCode 进程环境，配置文件里用 {env:…} 引用
     env.update(
         {
             f"XDG_{name}_HOME": str(home / name.lower())
