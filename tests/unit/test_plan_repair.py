@@ -67,3 +67,13 @@ def test_planner_plans_from_customer_original_when_present(tmp_path):
     with pytest.raises(planner.PlanningFailedError):
         planner.make_plan(ctx, sections, budget)  # type: ignore[arg-type]
     assert "-22℃" in prompts[0] and "温度下限" not in prompts[0]
+
+
+def test_doubled_field_name_is_repaired_before_parsing():
+    # 真实运行里出现过两次的损坏形状
+    one = '{"要点":[{"id":"K11","content":"内容":"数据本地存放","主述":"22"}]}'
+    two = '{"要点":[{"id":"K14","content":"":"内容":"采购须三方比价","主述":"41"}]}'
+    assert plan.load_json(one)["要点"][0] == {"id": "K11", "内容": "数据本地存放", "主述": "22"}
+    assert plan.load_json(two)["要点"][0]["内容"] == "采购须三方比价"
+    normal = '{"要点":[{"id":"K1","content":"正常的英文字段名","主述":"11"}]}'
+    assert plan.load_json(normal)["要点"][0]["content"] == "正常的英文字段名", "正常写法不动"

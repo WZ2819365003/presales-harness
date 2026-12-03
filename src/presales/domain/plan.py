@@ -486,9 +486,17 @@ def balance(raw: str) -> str:
     return "".join(out)
 
 
+_DOUBLED_KEY = re.compile(r'"(?:content|text)"\s*:\s*"(?:"\s*:\s*")?(内容|标题|覆盖)"\s*:')
+"""模型偶尔把字段名写两遍：“"content":"内容":…”或“"content":"":"内容":…”，
+
+规划因此连续 JSON 损坏。
+"""
+
+
 def load_json(text: str) -> Any:
-    """从模型回复里取出 JSON：去尾逗号，解析失败时再修补括号。"""
+    """从模型回复里取出 JSON：修重复字段名、去尾逗号，解析失败时再修补括号。"""
     raw = text[text.find("{") : text.rfind("}") + 1]
+    raw = _DOUBLED_KEY.sub(r'"\1":', raw)
     raw = re.sub(r",\s*([}\]])", r"\1", raw)
     try:
         return json.loads(raw)
