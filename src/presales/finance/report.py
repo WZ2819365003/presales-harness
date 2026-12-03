@@ -199,7 +199,7 @@ def numeric_material(payload: Mapping[str, Any], fragments: Mapping[str, str]) -
         "以下数值为示意值，实际以尽调与初步设计核定为准。测算参数及其口径如下表所示。\n"
         "[TABLE: 自用时段迁移试算参数]\n\n| 参数 | 采用值 | 取值口径 |\n|---|---|---|\n"
         + rows
-        + "\n\n年迁移电量对应经复核、可错峰的电量，综合价差以迁移前后的有效电费差为准。"
+        + "\n\n年迁移电量指具备错峰条件的用电量，综合价差以迁移前后的有效电费差为准。"
     )
     output = fragments["8"].replace("默认口径逐年现金流测算", "自用时段迁移逐年现金流测算")
     conclusion = (
