@@ -86,8 +86,9 @@ pricing:                     # 价目表：元 / 百万 token、元 / 张。只�
   fallback_yuan_per_kchar: 0.06   # 没有历史真实运行可参考时，每千字文字费用的兜底估计
 
 budget:                      # 超过就停（budget_halted），提高预算后 retry 从检查点续跑
-  per_run_yuan: 5.0
-  per_day_yuan: 20.0
+  # 研究阶段（2026-12 起）按用户要求不设费用上限：设成永远碰不到的值。上线前改回（原为 5 / 20），见 docs/待办.md
+  per_run_yuan: 100000.0
+  per_day_yuan: 1000000.0
 
 intake:                      # 附件输入（P6）
   max_files: 10              # 一次最多几个附件

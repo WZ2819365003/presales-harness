@@ -72,7 +72,7 @@ for name in chosen:
     run_id = new_run_id(datetime.now().astimezone(), os.urandom(10))
     job = stages.create_run(
         deps,
-        stages.NewRun(scenario, run_id, None, tag, None, 20.0),
+        stages.NewRun(scenario, run_id, None, tag, None, None),
         stamp(deps.config),
         prepare_input=attach,
     )

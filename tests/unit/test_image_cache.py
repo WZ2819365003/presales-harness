@@ -105,3 +105,27 @@ def test_spare_capacity_goes_to_extra_marks_when_another_section_wrote_too_few()
     assert sections["42"].count("[FIGURE:") == 4, (
         "12 节没写图，余下的 1 张给 42 节，总数仍满足图下限"
     )
+
+
+def test_dropping_a_mark_also_drops_its_lead_in_sentence():
+    from presales.figures.placement import _drop_extra_marks
+
+    sections = {
+        "42": "\n".join([
+            "风险按三类管理。",
+            "第一类风险的处置如下图所示。",
+            "[FIGURE: 图一 | 场景一]",
+            "",
+            "第二类风险的应对路径见下图。",
+            "[FIGURE: 图二 | 场景二]",
+            "",
+            "| 风险 | 处置 |",
+            "|---|---|",
+            "| 通讯中断 | 回退 |",
+        ])
+    }  # fmt: skip
+    _drop_extra_marks(sections, {"42": 1}, 0, lambda *a, **k: None)
+    text = sections["42"]
+    assert "[FIGURE: 图一 | 场景一]" in text and "第一类风险的处置如下图所示。" in text
+    assert "图二" not in text and "见下图" not in text, "删图时引出句一起删，不能指着后面的表"
+    assert "风险按三类管理。" in text and "| 通讯中断 | 回退 |" in text

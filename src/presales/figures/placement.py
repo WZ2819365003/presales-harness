@@ -8,6 +8,7 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -105,6 +106,26 @@ def _failed(event: EventFn, slot: str, error: Exception) -> None:
     )
 
 
+_FIGURE_LEAD = re.compile(r"[^。！？\n]*(?:下图|如图|见图|图示|图中)[^。！？\n]*[。！？]?\s*$")
+
+
+def _remove_mark(text: str, mark: str) -> str:
+    """删掉一个图位标记，连同紧挨在它前面、指向这张图的引出句（如“……如下图所示。”）。
+
+    只删引出句不留图，后面若是表格，报告体闸会判“引出句与图表错配”而阻断出件。
+    """
+    at = text.find(mark)
+    if at < 0:
+        return text
+    before, after = text[:at].rstrip(), text[at + len(mark) :].lstrip("\n")
+    lead = _FIGURE_LEAD.search(before)
+    if lead:
+        before = before[: lead.start()].rstrip()
+    if not before:
+        return after
+    return before + ("\n\n" + after if after else "\n")
+
+
 def _drop_extra_marks(
     sections: dict[str, str], need: Mapping[str, int], extra: int, event: EventFn
 ) -> None:
@@ -122,7 +143,7 @@ def _drop_extra_marks(
             continue
         for caption, scene in dropped:
             mark = f"[FIGURE: {caption} | {scene}]"
-            sections[key] = sections[key].replace(mark + "\n", "", 1).replace(mark, "", 1)
+            sections[key] = _remove_mark(sections[key], mark)
         event(
             "配图",
             f"{key} 写了 {len(marks)} 个图位标记，规划 {need.get(key, 0)} 张，"
