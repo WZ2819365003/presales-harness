@@ -106,11 +106,7 @@ class Library:
     @property
     def requirements(self) -> list[dict[str, str]]:
         """全部资料里的具体要求，编号 R1、R2……（交给规划逐条分配到小节）。"""
-        rows = []
-        for folder in self.folders:
-            for text in folder.get("requirements") or []:
-                rows.append({"id": f"R{len(rows) + 1}", "text": text, "source": folder["name"]})
-        return rows
+        return number_requirements(self.folders)
 
     def writer_brief(self) -> str:
         """写作用的交底：总览 + 目录清单 + 怎么往下翻。"""
@@ -350,6 +346,62 @@ def _as_text(value: Any, depth: int = 0) -> str:
     return "" if value is None else str(value)
 
 
+REQUIREMENTS_FILE = "要求清单.json"
+
+
+def number_requirements(folders: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """各资料的具体要求汇成一张表，编号 R1、R2……（交给规划逐条分配到小节）。"""
+    rows: list[dict[str, str]] = []
+    for folder in folders:
+        for text in folder.get("requirements") or []:
+            rows.append({"id": f"R{len(rows) + 1}", "text": text, "source": folder["name"]})
+    return rows
+
+
+def extract_requirements(
+    ctx: RunContext, blocks: Sequence[Block], roles: Mapping[str, str]
+) -> list[dict[str, str]]:
+    """资料不多、不建资料库时：逐份资料读原文，只列具体要求（同一份资料已列过就复用）。
+
+    和资料库里的“要求”同一个口径、同样编号，规划照样逐条分配到小节。
+    """
+    path = ctx.work / REQUIREMENTS_FILE
+    fingerprint = _fingerprint(blocks, roles)
+    saved = read_json(path) if path.is_file() else {}
+    if saved.get("fingerprint") == fingerprint and saved.get("version") == MANIFEST_VERSION:
+        rows = number_requirements(saved["folders"])
+        _announce_requirements(ctx, rows, calls=0, reused=True)
+        return rows
+    ctx.event("资料整理", "逐份资料列出具体要求", ag=ag.step_started(STEP))
+    calls = _Counter()
+    folders = []
+    fields = {"要求": _FOLDER_FIELDS["要求"]}
+    for name, group in _by_file(blocks).items():
+        head = f"资料名称：{name}\n资料角色：{roles.get(name, '其他')}\n\n"
+        items: list[str] = []
+        for part in _parts(group):
+            items += _requirements(_ask(ctx, calls, "要求", head + _render(part), fields)["要求"])
+        unique = list(dict.fromkeys(items))  # 分段列出时可能重复
+        folders.append({"name": name, "requirements": unique[:REQUIREMENTS_PER_FOLDER]})
+    write_json(path, {"fingerprint": fingerprint, "version": MANIFEST_VERSION, "folders": folders})
+    rows = number_requirements(folders)
+    _announce_requirements(ctx, rows, calls=calls.n, reused=False)
+    return rows
+
+
+def _announce_requirements(
+    ctx: RunContext, rows: Sequence[Mapping[str, str]], *, calls: int, reused: bool
+) -> None:
+    how = "复用已列出的清单" if reused else f"整理 {calls} 次"
+    ctx.event(
+        "资料整理",
+        f"从原文列出具体要求 {len(rows)} 条（{how}）",
+        ag=ag.step_finished(
+            STEP, mode="requirements", requirements=len(rows), calls=calls, reused=reused
+        ),  # fmt: skip
+    )
+
+
 def _announce(ctx: RunContext, library: Library, blocks: Sequence[Block], *, calls: int) -> None:
     how = "复用已整理的资料库" if library.reused else f"整理 {calls} 次"
     ctx.event(
@@ -361,5 +413,6 @@ def _announce(ctx: RunContext, library: Library, blocks: Sequence[Block], *, cal
             chars=total_chars(blocks),
             calls=calls,
             reused=library.reused,
+            requirements=len(library.requirements),
         ),  # fmt: skip
     )

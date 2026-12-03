@@ -297,11 +297,7 @@ def write_waves(
                 extra = {"分工": plan_rules.division(value, key, headings)}
                 if key in evidence:
                     extra["小节事实"] = evidence[key].text
-                asks = (
-                    plan_rules.assigned(value, key, ctx.library.requirements)
-                    if ctx.library is not None
-                    else []
-                )
+                asks = plan_rules.assigned(value, key, ctx.requirements or [])
                 if asks:
                     extra["小节事实"] = (
                         extra.get("小节事实", "")

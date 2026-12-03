@@ -231,7 +231,7 @@ class _Run:
 
 @contextmanager
 def _writer_pool(
-    run: _Run, job: dict[str, Any], *, use_library: bool = False
+    run: _Run, job: dict[str, Any], *, use_library: bool = False, organizing: bool = False
 ) -> Iterator[tuple[Any, Any]]:
     """写作用的会话池：回放时查录制，真实运行时起网关和 OpenCode。
 
@@ -242,7 +242,7 @@ def _writer_pool(
     """
     work, config = run.files.work, run.deps.config
     cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
-    if use_library:
+    if use_library or organizing:
         cap += library.MAX_SESSIONS
     readers = frozenset({"writer"}) if use_library else frozenset()
     meter = _meter(run, job)
@@ -333,14 +333,23 @@ def _stage_write(run: _Run) -> dict[str, Any]:
     blocks = library.load_blocks(run.files.run_dir / "input") if evidence is not None else []
     mode = job.get("context_mode") or "auto"
     use_library = library.wanted(mode, blocks, config.intake.max_context_chars)
-    with _writer_pool(run, job, use_library=use_library) as (pool, generator):
+    # 资料不多、不建资料库时，也从原文列具体要求交给规划（可按轮关掉做对照）
+    list_requirements = bool(blocks) and not use_library and job.get("requirements", True)
+    with _writer_pool(
+        run, job, use_library=use_library, organizing=use_library or list_requirements
+    ) as (pool, generator):
         ctx = RunContext(
             work, job, run.event, pool, config, paths.engine,
             image_generator=generator, evidence=evidence, customer_text=customer_text,
         )  # fmt: skip
+        roles = (
+            read_json(run.files.run_dir / "input/intake.json").get("roles") or {} if blocks else {}
+        )
         if use_library:
-            roles = read_json(run.files.run_dir / "input/intake.json").get("roles") or {}
             ctx.library = library.build(ctx, blocks, roles)
+            ctx.requirements = ctx.library.requirements
+        elif list_requirements:
+            ctx.requirements = library.extract_requirements(ctx, blocks, roles)
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
         work / _CHECKPOINT,
@@ -648,6 +657,9 @@ def create_run(
     if writer not in ("doubao", "deepseek"):
         raise materials.InvalidPayloadError("写作模型须为 doubao 或 deepseek。")
     context_mode = scenario.get("context_mode") or "auto"
+    list_requirements = scenario.get("requirements", True)
+    if not isinstance(list_requirements, bool):
+        raise materials.InvalidPayloadError("requirements 须为 true 或 false。")
     if context_mode not in CONTEXT_MODES:
         raise materials.InvalidPayloadError("资料用法须为 auto、library 或 full。")
     job: dict[str, Any] = {
@@ -662,6 +674,7 @@ def create_run(
         "writer": writer,
         "reviewer": writer,
         "context_mode": context_mode,
+        "requirements": list_requirements,
         "status": QUEUED,
         "experiment": new.experiment,
         "parent_run": new.parent_run,

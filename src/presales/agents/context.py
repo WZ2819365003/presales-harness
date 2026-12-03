@@ -44,6 +44,8 @@ class RunContext:
     """附件输入的运行：整理前的客户原文（input/客户原文.md），交底和规划都以它为准。"""
     library: Library | None = None
     """资料多时整理出的三层资料库：规划看各资料概览，写作看总览并按需翻查（替代整份客户原文）。"""
+    requirements: list[dict[str, str]] | None = None
+    """资料里的具体要求（R1、R2……）：规划逐条分到小节，写作逐条落实。资料多少都有。"""
 
     @property
     def logs(self) -> Path:

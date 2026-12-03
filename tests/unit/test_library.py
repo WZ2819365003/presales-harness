@@ -207,3 +207,19 @@ def test_library_without_requirements_is_rebuilt(tmp_path):
     again = RequirementsPool()
     lib = library.build(_ctx(tmp_path, again)[0], _blocks(), {})
     assert again.calls and not lib.reused and len(lib.requirements) == 2
+
+
+def test_small_material_gets_requirements_without_a_library(tmp_path):
+    pool = RequirementsPool()
+    ctx, events = _ctx(tmp_path, pool)
+    rows = library.extract_requirements(ctx, _blocks(), {"调研纪要.docx": "客户交底"})
+    assert [r["id"] for r in rows] == ["R1", "R2"]
+    assert rows[0]["source"] == "三年电费账单.xlsx"
+    assert not (tmp_path / library.FOLDER).exists(), "不建资料库，只列要求"
+    assert all("要求" in label for _, label, _ in pool.calls)
+    assert events[-1][1]["ag"]["metadata"]["requirements"] == 2
+
+    again = RequirementsPool()
+    roles = {"调研纪要.docx": "客户交底"}
+    assert library.extract_requirements(_ctx(tmp_path, again)[0], _blocks(), roles) == rows
+    assert again.calls == [], "同一份资料复用清单，不再花钱"

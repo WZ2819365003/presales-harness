@@ -141,7 +141,7 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
         _announce(ctx, saved, budget, headings, reused=True)
         return saved
     ctx.event("规划", "统稿规划开始", ag=ag.step_started(ag.PLAN, sections=keys))
-    requirements = shelf.requirements if shelf is not None else []
+    requirements = getattr(ctx, "requirements", None) or []
     ids = [r["id"] for r in requirements]
     slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget, requirements)}
     errors: list[str] = []

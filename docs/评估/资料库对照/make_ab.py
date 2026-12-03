@@ -2,7 +2,7 @@
 """同一份整理好的整理单建两轮：A 现行（context_mode=full），B 资料库（context_mode=library）。
 
 输入和正式“确认开写”一样拷进运行目录（原件、intake.json、客户原文、facts.json）；两轮只差资料用法。
-用法：python make_ab.py <整理单编号> [full|library]
+用法：python make_ab.py <整理单编号> [full,library,full-req 中的一个或几个，逗号分隔]
 """
 
 import json
@@ -59,10 +59,16 @@ def attach(run_dir):
 
 
 send = enqueuer(redis_broker(settings))
-pairs = (("lib-A-full", "full"), ("lib-B-library", "library"))
-only = sys.argv[2] if len(sys.argv) > 2 else None  # 例如 library：只重跑 B
-for tag, mode in [p for p in pairs if only is None or p[1] == only]:
-    scenario = {**to_scenario(draft), "context_mode": mode, "figure_mode": "placeholder"}
+# 各对照轮：资料用法 + 是否列具体要求。full = 改版前的现行做法（整份原文、不列要求）
+VARIANTS = {
+    "full": ("lib-A-full", {"context_mode": "full", "requirements": False}),
+    "library": ("lib-B-library", {"context_mode": "library", "requirements": True}),
+    "full-req": ("req-B-full", {"context_mode": "full", "requirements": True}),
+}
+chosen = sys.argv[2].split(",") if len(sys.argv) > 2 else ["full", "library"]
+for name in chosen:
+    tag, extra = VARIANTS[name]
+    scenario = {**to_scenario(draft), **extra, "figure_mode": "placeholder"}
     run_id = new_run_id(datetime.now().astimezone(), os.urandom(10))
     job = stages.create_run(
         deps,

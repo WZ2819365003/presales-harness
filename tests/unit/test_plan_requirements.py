@@ -37,3 +37,26 @@ def test_prompt_lists_requirements_and_sections_get_only_their_own():
     value = {"要求": {"R1": "21", "R2": "41", "R3": "不适用：无关"}}
     assert plan.assigned(value, "21", REQS) == ["R1 储能舱防火间距不小于 12 米"]
     assert plan.assigned(value, "11", REQS) == []
+
+
+def test_requirements_switch_is_validated_per_run(tmp_path):
+    import json
+
+    import pytest
+    from tests.integration.test_stages_replay import SCENARIO
+    from tests.support.runs import Sink, make_deps
+
+    from presales.domain.run_id import new_run_id
+    from presales.pipeline import materials, stages
+
+    deps = make_deps(tmp_path, Sink())
+    base = json.loads(SCENARIO.read_text())
+
+    def create(scenario, seed):
+        run_id = new_run_id(stages._now(), seed * 10)
+        return stages.create_run(deps, stages.NewRun(scenario, run_id), {})
+
+    assert create({**base, "requirements": False}, b"r")["requirements"] is False
+    assert create(base, b"s")["requirements"] is True, "默认开"
+    with pytest.raises(materials.InvalidPayloadError):
+        create({**base, "requirements": "是"}, b"t")

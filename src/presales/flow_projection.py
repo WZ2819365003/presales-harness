@@ -62,8 +62,8 @@ def baseline() -> list[core.Op]:
         declare(INTAKE, "资料与交底", kind="stage", order=0, status="done",
                 message=message("intake.confirmed", "已整理并确认")),
         declare(WRITE, "撰写", kind="stage", order=1, layout="row"),
-        declare(LIBRARY, "资料库", parent=WRITE, order=-1,
-                message=message("library.waiting", "资料多时整理成三层")),
+        declare(LIBRARY, "资料整理", parent=WRITE, order=-1,
+                message=message("library.waiting", "列出具体要求；资料多时整理成三层")),
         declare(MATERIAL, "取材", parent=WRITE, order=0),
         declare(PLAN, "统稿规划", parent=WRITE, order=1),
         declare(WRITING, "写作", parent=WRITE, kind="group", order=2, layout="row",
@@ -293,6 +293,10 @@ def _finished_message(target: str, meta: Mapping[str, Any]) -> dict[str, Any]:
     if target == MATERIAL:
         return message("material.done", f"{meta.get('sections', 0)} 节取材",
                        sections=meta.get("sections"))  # fmt: skip
+    if target == LIBRARY and meta.get("mode") == "requirements":
+        how = "复用" if meta.get("reused") else f"整理 {meta.get('calls', 0)} 次"
+        return message("library.requirements", f"具体要求 {meta.get('requirements', 0)} 条 · {how}",
+                       requirements=meta.get("requirements"), calls=meta.get("calls"))  # fmt: skip
     if target == LIBRARY:
         how = "复用" if meta.get("reused") else f"整理 {meta.get('calls', 0)} 次"
         return message("library.done", f"{meta.get('folders', 0)} 份资料 · {how}",
