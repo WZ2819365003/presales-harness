@@ -299,3 +299,17 @@ def test_topic_only_reply_can_have_null_customer_and_unknown_resource_sizes():
     draft, _ = normalize(source, ask, 40000)
     assert draft.resources[0].cells == ["哈尔滨数据中心", "", ""]
     assert draft.resources[0].status == "待确认"
+
+
+def test_topic_only_draft_runs_without_customer_name(blocks):
+    """一句话主题没有客户名：用项目名里的对象当客户名开跑，不卡在自动开写。"""
+    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    for name, subject in (
+        ("哈尔冰数据中心售前解决方案", "哈尔冰数据中心"),
+        ("园区储能建设方案", "园区储能"),
+        ("数据中心", "数据中心"),
+    ):
+        job = to_scenario(draft.model_copy(update={"name": name, "customer": ""}))
+        assert job["customer"] == subject
+    with pytest.raises(IntakeError, match="项目名称"):
+        to_scenario(draft.model_copy(update={"name": " ", "customer": ""}))

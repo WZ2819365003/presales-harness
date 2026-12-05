@@ -340,6 +340,15 @@ def _sentence(items: Sequence[Item]) -> str:
     return "".join(i.text.rstrip("。；;") + "。" for i in items)
 
 
+_PROPOSAL_SUFFIX = re.compile(r"(的)?(售前)?(解决|建设|实施|技术)?(方案|建议书|项目)+$")
+
+
+def _subject(name: str) -> str:
+    """项目名去掉"售前解决方案"这类后缀，剩下的就是方案对象。"""
+    subject = _PROPOSAL_SUFFIX.sub("", name.strip()).strip()
+    return subject or name.strip()
+
+
 def to_scenario(draft: Draft) -> dict[str, Any]:
     """把确认后的草稿转成情景（和 config/scenarios/*.json 同格式）。
 
@@ -351,8 +360,11 @@ def to_scenario(draft: Draft) -> dict[str, Any]:
     pending = draft.open_items()
     if pending:
         raise IntakeError("还有待确认的条目：" + "；".join(pending[:8]))
-    if not draft.name.strip() or not draft.customer.strip():
-        raise IntakeError("请填写项目名称和客户名称。")
+    if not draft.name.strip():
+        raise IntakeError("请填写项目名称。")
+    # 只有一句主题时客户名常常为空：用项目名里的对象当客户名
+    # （"哈尔滨数据中心售前解决方案" → "哈尔滨数据中心"），不让初稿卡在这里；以后在修改轮里校准
+    customer = draft.customer.strip() or _subject(draft.name)
     parts = [f"{s}：{_sentence(draft.sections[s])}" for s in SECTIONS if draft.sections.get(s)]
     if missing := [
         name
@@ -371,7 +383,7 @@ def to_scenario(draft: Draft) -> dict[str, Any]:
         financial[name] = int(value) if float(value).is_integer() else value
     return {
         "name": draft.name.strip(),
-        "customer": draft.customer.strip(),
+        "customer": customer,
         "brief": "\n".join(parts),
         "financial": financial,
         "resources": [row.cells for row in draft.resources],
