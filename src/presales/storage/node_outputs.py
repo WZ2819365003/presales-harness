@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from presales.storage.ledger_db import NodeOutput
 
-_CN = "一二三四五六七八九十"
+_CN = "一二三四五六七八九十"  # 章号、批次的中文序数
 _CHAPTER = re.compile(r"^##\s+([一二三四五六七八九十])、(.+)$")
 _SECTION = re.compile(r"^###\s+(\d)\.(\d)\s+(.+)$")
 
@@ -167,36 +167,56 @@ def _plan(run_dir: Path) -> tuple[Output, Output]:
 
 
 def _sections(run_dir: Path, names: dict[str, str]) -> list[Output]:
+    """各节终稿按写作批次分组：节号第二位是批次（11、21… 第一批，12、22… 第二批）。
+
+    3.1 第一批 → 3.1.1、3.1.2 …；3.2 第二批 → 3.2.1 …
+    """
     logs = run_dir / "workspace/logs"
     keys = sorted(
         m[1]
         for p in logs.glob("section-*.json")
         if (m := re.fullmatch(r"section-(\d+)\.json", p.name))
     )
+    batches: dict[int, list[str]] = {}
+    for key in keys:
+        batches.setdefault(int(key[1:]), []).append(key)
     rows = []
-    for i, key in enumerate(keys, 1):
-        body = (_json(logs / f"section-{key}.json") or {}).get("body")
-        title = f"{key[0]}.{key[1:]} {names.get(key, '')}".strip()
-        rows.append(Output(f"3.{i}", "3", title, body, f"workspace/logs/section-{key}.json"))
+    for i, order in enumerate(sorted(batches), 1):
+        group = f"3.{i}"
+        label = f"第{_CN[order - 1]}批" if 0 < order <= len(_CN) else f"第 {order} 批"
+        rows.append(Output(group, "3", label))
+        for j, key in enumerate(batches[order], 1):
+            body = (_json(logs / f"section-{key}.json") or {}).get("body")
+            title = names.get(key) or f"{key} 节"
+            source = f"workspace/logs/section-{key}.json"
+            rows.append(Output(f"{group}.{j}", group, title, body, source))
     return rows
 
 
-def _figures(run_dir: Path, after: int) -> Output | None:
+def _slot_order(slot: str) -> tuple[int, str]:
+    digits = re.match(r"\d+", slot)
+    return (int(digits[0]) if digits else 0, slot)
+
+
+def _figures(run_dir: Path, number: int) -> list[Output]:
+    """配图一组，每张图一个子节点：图题、提示词、图片文件。"""
     jobs = _json(run_dir / "workspace/figure-jobs.json") or {}
     done = _json(run_dir / "workspace/logs/figures.json") or {}
     if not jobs and not done:
-        return None
-    lines = []
-    for slot in sorted(set(jobs) | set(done)):
+        return []
+    group = f"3.{number}"
+    rows = [Output(group, "3", "配图")]
+    for j, slot in enumerate(sorted(set(jobs) | set(done), key=_slot_order), 1):
         job, image = jobs.get(slot) or {}, done.get(slot) or {}
-        lines.append(f"## {slot} {image.get('caption') or job.get('caption') or ''}".rstrip())
+        caption = image.get("caption") or job.get("caption") or f"图位 {slot}"
+        lines = [f"图题：{caption}", f"图位：{slot}"]
         if job.get("prompt"):
             lines.append(f"提示词：{job['prompt']}")
         if image.get("filename"):
             lines.append(f"图片：{image['filename']}")
-        lines.append("")
-    return Output(f"3.{after + 1}", "3", "配图", "\n".join(lines).strip(),
-                  "workspace/figure-jobs.json")  # fmt: skip
+        source = f"workspace/figure-jobs.json#{slot}"
+        rows.append(Output(f"{group}.{j}", group, caption, "\n".join(lines), source))
+    return rows
 
 
 def _gates(run_dir: Path, chapters: dict[str, str]) -> list[Output]:
@@ -245,7 +265,7 @@ def collect(run_dir: Path) -> list[Output]:
     """读运行目录，按固定编号列出全部节点。没产出的节点原文为空。"""
     chapters, names = _outline(run_dir)
     sections = _sections(run_dir, names)
-    figures = _figures(run_dir, len(sections))
+    figures = _figures(run_dir, sum(1 for row in sections if row.parent == "3") + 1)
     word = _word(run_dir, chapters)
     brief = run_dir / "workspace/project/输入/交底.md"
     groups = [
@@ -270,7 +290,7 @@ def collect(run_dir: Path) -> list[Output]:
         *_plan(run_dir),
         groups[2],
         *sections,
-        figures,
+        *figures,
         groups[3],
         *_gates(run_dir, chapters),
         groups[4],

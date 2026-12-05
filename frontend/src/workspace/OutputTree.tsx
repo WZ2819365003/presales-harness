@@ -18,7 +18,7 @@ export function outputFor(nodes: NodeOutput[], focus?: string): string | undefin
   if (fixed[focus]) return fixed[focus];
   if (focus.startsWith("sec:")) return bySource(`section-${focus.slice(4)}.json`);
   if (focus.startsWith("gate:")) return bySource(`chapter-${focus.slice(5)}-hooks.json`);
-  if (focus.startsWith("img:")) return nodes.find((n) => n.parent === "3" && n.title === "配图")?.node;
+  if (focus.startsWith("img:")) return bySource(`figure-jobs.json#${focus.slice(4)}`);
   if (focus.startsWith("step:")) return "5.1";
   return undefined;
 }
@@ -83,37 +83,30 @@ export function OutputTree({
   const kids = children.get(selected.node) ?? [];
   const label = (n: NodeOutput) => (n.parent ? `${n.node} ${n.title}` : n.title);
 
+  /** 一层一层往下画：顶层是“一、消化素材”这类分组，其下按编号缩进。 */
+  function entry(n: NodeOutput) {
+    const kids = children.get(n.node) ?? [];
+    const grouping = kids.length > 0;
+    return (
+      <li key={n.node}>
+        <button
+          className={grouping ? "ctx-entry font-medium" : "ctx-entry"}
+          aria-current={n.node === selected.node ? "page" : undefined}
+          onClick={() => setPicked(n.node)}
+        >
+          {n.parent && <span>{n.node}</span>}
+          {n.title}
+          {!grouping && !n.text && <em className="ctx-empty">暂无</em>}
+        </button>
+        {grouping && <ul>{kids.map(entry)}</ul>}
+      </li>
+    );
+  }
+
   return (
     <div className="ctx-layout">
       <nav aria-label="节点目录">
-        <ul>
-          {(children.get(null) ?? []).map((group) => (
-            <li key={group.node}>
-              <button
-                className="ctx-entry font-medium"
-                aria-current={group.node === selected.node ? "page" : undefined}
-                onClick={() => setPicked(group.node)}
-              >
-                {group.title}
-              </button>
-              <ul>
-                {(children.get(group.node) ?? []).map((n) => (
-                  <li key={n.node}>
-                    <button
-                      className="ctx-entry"
-                      aria-current={n.node === selected.node ? "page" : undefined}
-                      onClick={() => setPicked(n.node)}
-                    >
-                      <span>{n.node}</span>
-                      {n.title}
-                      {!n.text && <em className="ctx-empty">暂无</em>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
+        <ul>{(children.get(null) ?? []).map(entry)}</ul>
       </nav>
       <article key={selected.node}>
         <h3 className="mb-1 font-serif text-2xl">{label(selected)}</h3>

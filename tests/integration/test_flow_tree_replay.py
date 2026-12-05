@@ -366,7 +366,9 @@ def test_gate_block_releases_the_chapter_as_draft(tmp_path, monkeypatch):
         nodes = {r.node: r for r in load_outputs(session, run_id)}
     assert [n for n in nodes if "." not in n] == ["1", "2", "3", "4", "5"]
     assert nodes["1.3"].text and nodes["2.1"].text and nodes["2.2"].text
-    assert nodes["3.1"].title.startswith("1.1") and nodes["3.1"].text
+    assert nodes["3.1"].title == "第一批" and nodes["3.2"].title == "第二批"
+    assert nodes["3.1.1"].source.endswith("section-11.json") and nodes["3.1.1"].text
+    assert nodes["3.2.1"].source.endswith("section-12.json")
     gate = next(r for r in nodes.values() if r.parent == "4" and "按初稿放行" in (r.text or ""))
     assert "不一致" in gate.text
     assert nodes["5.1"].text
