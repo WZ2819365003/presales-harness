@@ -53,6 +53,7 @@ from presales.settings import PROJECT_ROOT
 from presales.storage import flow_store, stage_store
 from presales.storage.files import read_json
 from presales.storage.ledger_db import Run
+from presales.storage.node_outputs import load_outputs, sync_outputs
 
 _KEEPALIVE_TICKS = 15
 _FLOW_PING_TICKS = 5
@@ -382,6 +383,29 @@ def create_app(services: Services) -> FastAPI:
             if match and path.is_file():
                 files.setdefault(match[1], {})[int(match[2])] = path.name
         return files
+
+    @app.get("/api/runs/{run_id}/outputs")
+    def node_outputs(run_id: str) -> dict[str, Any]:
+        """工作台 Tab 2：编号节点树和各节点最终原文，从账本 node_outputs 表读。
+
+        老运行还没有这张表的数据时，从运行目录补登一次再读。
+        """
+        with deps.db() as session:
+            rows = load_outputs(session, run_id)
+        if not rows:
+            run_dir = _run_dir(services, run_id)
+            with deps.db.begin() as session:
+                if session.get(Run, run_id) is not None:
+                    sync_outputs(session, run_id, run_dir)
+            with deps.db() as session:
+                rows = load_outputs(session, run_id)
+        return {
+            "nodes": [
+                {"node": r.node, "parent": r.parent, "title": r.title,
+                 "text": r.text, "source": r.source}
+                for r in rows
+            ]
+        }  # fmt: skip
 
     @app.get("/api/runs/{run_id}/node-context/{node_id}")
     def node_context(run_id: str, node_id: str, draft: int | None = None) -> dict[str, Any]:

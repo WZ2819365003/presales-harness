@@ -1,0 +1,308 @@
+"""各节点的最终产物原文：从运行目录读出来，按固定编号写进账本 node_outputs 表。
+
+工作台 Tab 2 左边是这棵编号树，右边是选中节点的原文，全部从数据库取：
+
+    一、消化素材   1.1 用户输入  1.2 联网检索  1.3 汇总交底
+    二、统稿规划   2.1 规划      2.2 要求分配
+    三、写作与配图 3.1… 各节终稿，最后一项是配图
+    四、质量闸     4.1… 各章写后检查结论
+    五、生成 Word  装配进 Word 的四章正文
+
+只记最终结果，不记过程稿。每次同步按运行整体重建（覆盖式），阶段结束时和收尾时各同步一次。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from presales.storage.ledger_db import NodeOutput
+
+_CN = "一二三四五六七八九十"
+_CHAPTER = re.compile(r"^##\s+([一二三四五六七八九十])、(.+)$")
+_SECTION = re.compile(r"^###\s+(\d)\.(\d)\s+(.+)$")
+
+
+@dataclass(frozen=True)
+class Output:
+    """一个节点：编号、父编号、标题、原文（分组节点没有原文）。"""
+
+    node: str
+    parent: str | None
+    title: str
+    text: str | None = None
+    source: str | None = None
+
+
+def _read(path: Path) -> str | None:
+    return path.read_text() if path.is_file() else None
+
+
+def _json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _outline(run_dir: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """大纲里的章名（01 → 现状与建设需求）和节名（11 → 资源现状与证据缺口）。"""
+    chapters: dict[str, str] = {}
+    sections: dict[str, str] = {}
+    text = _read(run_dir / "workspace/project/预处理/大纲.md") or ""
+    for line in text.splitlines():
+        if match := _CHAPTER.match(line.strip()):
+            chapters[f"{_CN.index(match[1]) + 1:02}"] = match[2].strip()
+        elif match := _SECTION.match(line.strip()):
+            sections[match[1] + match[2]] = match[3].strip()
+    return chapters, sections
+
+
+def _user_input(run_dir: Path) -> Output:
+    """用户提交的原话（文本栏）和附件清单；早期运行没有文本栏时用归档原文或交底。"""
+    folder = run_dir / "input"
+    typed = _read(folder / "文本栏.md")
+    attachments = sorted(p.name for p in (folder / "attachments").glob("*") if p.is_file())
+    if typed is not None or attachments:
+        parts = [typed.strip()] if typed else []
+        if attachments:
+            parts.append("附件：\n" + "\n".join(f"- {name}" for name in attachments))
+        return Output("1.1", "1", "用户输入", "\n\n".join(parts), "input/文本栏.md")
+    for name in ("客户原文.md", "原文.md"):
+        if (folder / name).is_file():
+            return Output("1.1", "1", "用户输入", _read(folder / name), f"input/{name}")
+    brief = (_json(run_dir / "status.json") or {}).get("brief")
+    return Output("1.1", "1", "用户输入", brief, "status.json")
+
+
+def _search_log(run_dir: Path) -> tuple[Any, str]:
+    """联网检索记录：运行目录 input/ 里的副本；早期运行到原整理单目录找。"""
+    copy = run_dir / "input/param-search.json"
+    if copy.is_file():
+        return _json(copy), "input/param-search.json"
+    intake = (_json(run_dir / "input/intake.json") or {}).get("id")
+    if intake and re.fullmatch(r"[\w-]+", intake):
+        original = run_dir.parent.parent / "intakes" / intake / "work/logs/param-search.json"
+        return _json(original), f"intakes/{intake}/work/logs/param-search.json"
+    return None, ""
+
+
+def _pretty(text: Any) -> str:
+    """模型回答是一整行 JSON 时按缩进排开（内容不变）。"""
+    raw = str(text or "")
+    try:
+        return json.dumps(json.loads(raw, strict=False), ensure_ascii=False, indent=2)
+    except ValueError:
+        return raw
+
+
+def _web_search(run_dir: Path) -> Output:
+    log, source = _search_log(run_dir)
+    if not isinstance(log, dict):
+        return Output("1.2", "1", "联网检索", None)
+    if log.get("错误"):
+        return Output("1.2", "1", "联网检索", f"检索失败：{log['错误']}", source)
+    answer = log.get("回答") or {}
+    parts = [
+        f"检索的参数：{'、'.join(log.get('缺的参数') or [])}",
+        "",
+        _pretty(answer.get("text")),
+    ]
+    urls = answer.get("urls") or []
+    if urls:
+        parts += ["", "引用网页：", *(f"- {u}" for u in urls)]
+    return Output("1.2", "1", "联网检索", "\n".join(parts).strip(), source)
+
+
+def _plan(run_dir: Path) -> tuple[Output, Output]:
+    board = _json(run_dir / "workspace/logs/state-board.json") or {}
+    plan = board.get("plan") or {}
+    outline = _read(run_dir / "workspace/project/预处理/大纲.md")
+    lines: list[str] = []
+    if outline:
+        lines += [outline.strip(), ""]
+    if plan.get("要点"):
+        lines.append("## 要点")
+        for point in plan["要点"]:
+            back = "、".join(point.get("指回") or [])
+            refer = f"，指回 {back}" if back else ""
+            head = f"- {point.get('id', '')} {point.get('内容', '')}"
+            lines.append(f"{head}（主述 {point.get('主述', '')}{refer}）")
+        lines.append("")
+    for key, units in (plan.get("单元") or {}).items():
+        lines.append(f"## {key} 节单元")
+        lines += [f"- {u.get('标题', '')}：{u.get('覆盖', '')}" for u in units]
+        lines.append("")
+    first = Output("2.1", "2", "规划", "\n".join(lines).strip() or None,
+                   "workspace/logs/state-board.json")  # fmt: skip
+
+    lines = []
+    listing = _json(run_dir / "workspace/要求清单.json") or {}
+    numbered = [
+        r for folder in listing.get("folders") or [] for r in folder.get("requirements") or []
+    ]
+    owners = plan.get("要求") or {}
+    if numbered:
+        lines.append("## 客户要求")
+        for i, text in enumerate(numbered, 1):
+            owner = owners.get(f"R{i}")
+            lines.append(f"- R{i} {text}" + (f" → 由 {owner} 节回应" if owner else ""))
+        lines.append("")
+    for key, section in (plan.get("各节") or {}).items():
+        lines.append(f"## {key} 节")
+        lines += [f"- 须展开：{item}" for item in section.get("须展开") or []]
+        lines += [f"- 不写：{item}" for item in section.get("不写") or []]
+        lines.append("")
+    second = Output("2.2", "2", "要求分配", "\n".join(lines).strip() or None,
+                    "workspace/logs/state-board.json")  # fmt: skip
+    return first, second
+
+
+def _sections(run_dir: Path, names: dict[str, str]) -> list[Output]:
+    logs = run_dir / "workspace/logs"
+    keys = sorted(
+        m[1]
+        for p in logs.glob("section-*.json")
+        if (m := re.fullmatch(r"section-(\d+)\.json", p.name))
+    )
+    rows = []
+    for i, key in enumerate(keys, 1):
+        body = (_json(logs / f"section-{key}.json") or {}).get("body")
+        title = f"{key[0]}.{key[1:]} {names.get(key, '')}".strip()
+        rows.append(Output(f"3.{i}", "3", title, body, f"workspace/logs/section-{key}.json"))
+    return rows
+
+
+def _figures(run_dir: Path, after: int) -> Output | None:
+    jobs = _json(run_dir / "workspace/figure-jobs.json") or {}
+    done = _json(run_dir / "workspace/logs/figures.json") or {}
+    if not jobs and not done:
+        return None
+    lines = []
+    for slot in sorted(set(jobs) | set(done)):
+        job, image = jobs.get(slot) or {}, done.get(slot) or {}
+        lines.append(f"## {slot} {image.get('caption') or job.get('caption') or ''}".rstrip())
+        if job.get("prompt"):
+            lines.append(f"提示词：{job['prompt']}")
+        if image.get("filename"):
+            lines.append(f"图片：{image['filename']}")
+        lines.append("")
+    return Output(f"3.{after + 1}", "3", "配图", "\n".join(lines).strip(),
+                  "workspace/figure-jobs.json")  # fmt: skip
+
+
+def _gates(run_dir: Path, chapters: dict[str, str]) -> list[Output]:
+    logs = run_dir / "workspace/logs"
+    rows = []
+    for i, path in enumerate(sorted(logs.glob("chapter-*-hooks.json")), 1):
+        key = path.name.split("-")[1]
+        receipt = _json(path) or {}
+        released = receipt.get("released_with")
+        verdict = "按初稿放行" if released else "检查通过"
+        lines = [f"结论：{verdict}", f"送审稿：{receipt.get('draft', '')}"]
+        if released:
+            lines += ["", "未通过的原因：", released]
+        lines += _section_gates(logs, key)
+        title = f"第 {int(key)} 章 {chapters.get(key, '')}".strip()
+        rows.append(Output(f"4.{i}", "4", title, "\n".join(lines), f"workspace/logs/{path.name}"))
+    return rows
+
+
+def _section_gates(logs: Path, chapter: str) -> list[str]:
+    """本章各节在写作闸的最终结论（检查通过 / 按初稿放行）。"""
+    lines = []
+    for path in sorted(logs.glob(f"section-{int(chapter)}?.json")):
+        record = _json(path) or {}
+        key = path.stem.split("-")[1]
+        left = record.get("released_with")
+        verdict = "按初稿放行" if left else "检查通过"
+        lines.append(f"- {key} 节写作检查：{verdict}，第 {record.get('attempt', '?')} 稿")
+        lines += [f"  - 遗留：{p}" for p in left or []]
+        lines += [f"  - 删去：{r}" for r in record.get("removed") or []]
+    return ["", "各节写作检查：", *lines] if lines else []
+
+
+def _word(run_dir: Path, chapters: dict[str, str]) -> Output | None:
+    approved = run_dir / "workspace/project/中间件/已审"
+    files = sorted(approved.glob("0*.md")) if approved.is_dir() else []
+    if not files:
+        return None
+    status = _json(run_dir / "status.json") or {}
+    head = f"交付文件：交付/{status['filename']}\n\n" if status.get("filename") else ""
+    body = "\n\n".join(p.read_text().strip() for p in files)
+    return Output("5.1", "5", "装配正文", head + body, "workspace/project/中间件/已审")
+
+
+def collect(run_dir: Path) -> list[Output]:
+    """读运行目录，按固定编号列出全部节点。没产出的节点原文为空。"""
+    chapters, names = _outline(run_dir)
+    sections = _sections(run_dir, names)
+    figures = _figures(run_dir, len(sections))
+    word = _word(run_dir, chapters)
+    brief = run_dir / "workspace/project/输入/交底.md"
+    groups = [
+        Output("1", None, "一、消化素材"),
+        Output("2", None, "二、统稿规划"),
+        Output("3", None, "三、写作与配图"),
+        Output("4", None, "四、质量闸"),
+        Output("5", None, "五、生成 Word"),
+    ]
+    rows: Iterable[Output | None] = [
+        groups[0],
+        _user_input(run_dir),
+        _web_search(run_dir),
+        Output(
+            "1.3",
+            "1",
+            "汇总交底",
+            _read(brief) or (_json(run_dir / "status.json") or {}).get("brief"),
+            "workspace/project/输入/交底.md",
+        ),  # fmt: skip
+        groups[1],
+        *_plan(run_dir),
+        groups[2],
+        *sections,
+        figures,
+        groups[3],
+        *_gates(run_dir, chapters),
+        groups[4],
+        word,
+    ]
+    return [row for row in rows if row is not None]
+
+
+def sync_outputs(session: Session, run_id: str, run_dir: Path) -> int:
+    """把各节点原文写进账本（覆盖本运行的旧行）。调用方负责提交事务。返回行数。"""
+    session.execute(delete(NodeOutput).where(NodeOutput.run_id == run_id))
+    rows = [
+        NodeOutput(
+            run_id=run_id,
+            node=o.node,
+            parent=o.parent,
+            position=i,
+            title=o.title,
+            text=o.text,
+            source=o.source,
+            sha256=hashlib.sha256(o.text.encode()).hexdigest() if o.text else None,
+        )
+        for i, o in enumerate(collect(run_dir))
+    ]
+    session.add_all(rows)
+    return len(rows)
+
+
+def load_outputs(session: Session, run_id: str) -> list[NodeOutput]:
+    """按树的顺序取出本运行的全部节点。"""
+    return list(
+        session.scalars(
+            select(NodeOutput).where(NodeOutput.run_id == run_id).order_by(NodeOutput.position)
+        )
+    )

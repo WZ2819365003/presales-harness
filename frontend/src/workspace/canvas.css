@@ -227,6 +227,11 @@
   font: 11px monospace;
   color: var(--muted-foreground);
 }
+.ctx-entry .ctx-empty {
+  font-size: 11px;
+  font-style: normal;
+  color: var(--muted-foreground);
+}
 .ctx-entry[aria-current="page"] {
   background: var(--secondary);
   color: var(--primary);

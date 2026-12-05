@@ -399,6 +399,9 @@ def confirm(
                 if (source / CUSTOMER_TEXT).is_file():
                     shutil.copy2(source / CUSTOMER_TEXT, target / CUSTOMER_TEXT)
                 write_json(target / "intake.json", confirmed)
+                searched = source / "work/logs/param-search.json"
+                if searched.is_file():
+                    shutil.copy2(searched, target / "param-search.json")
                 write_json(target / "facts.json", build_evidence(draft).model_dump(mode="json"))
 
             prepare(scenario, run_id, attach)

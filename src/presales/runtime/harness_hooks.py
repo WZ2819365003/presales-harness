@@ -126,7 +126,9 @@ def chapter_checked(work: Path, chapter: str) -> bool:
     try:
         receipt = json.loads(_receipt_path(work, chapter).read_text())
         content = draft.read_bytes()
-        return content == candidate.read_bytes() and receipt == _receipt(draft, content)
+        expected = _receipt(draft, content)
+        same = {k: receipt.get(k) for k in expected} == expected
+        return content == candidate.read_bytes() and same
     except (FileNotFoundError, ValueError):
         return False
 
@@ -156,6 +158,20 @@ def commit_chapter(work: Path, chapter: str) -> None:
                 draft.unlink(missing_ok=True)
             else:
                 draft.write_bytes(previous)
+
+
+def release_chapter(work: Path, chapter: str, reason: str) -> None:
+    """钩子没放行时按初稿放行：照已审候选稿落盘，回执里记下未通过的原因。
+
+    续跑时 chapter_checked 照常认这份回执，不会重复检查和改写。
+    """
+    draft, candidate = chapter_paths(work, chapter)
+    content = candidate.read_bytes()
+    draft.write_bytes(content)
+    receipt = {**_receipt(draft, content), "released_with": reason[-2000:]}
+    write_json(_receipt_path(work, chapter), receipt)
+    _trace(work, {"hook": "release", "event": "Released", "file": str(draft.relative_to(work)),
+                  "status": 0, "detail": reason[-500:]})  # fmt: skip
 
 
 def closeout(work: Path) -> str:

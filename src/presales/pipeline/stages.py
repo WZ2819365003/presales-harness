@@ -54,6 +54,7 @@ from presales.storage import stage_store
 from presales.storage.context_store import load_evidence, sync_context
 from presales.storage.files import read_json, write_json
 from presales.storage.lessons_store import LessonsStore
+from presales.storage.node_outputs import sync_outputs
 from presales.storage.object_store import open_store
 from presales.storage.run_queries import text_usage_history
 from presales.storage.run_sync import sync_model_calls, sync_run
@@ -519,10 +520,20 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
     spent = sessions.Ledger(run.files.work).spent()
     observability.log.info("stage_finished", seconds=round(time.time() - started, 1), spent=spent)
     run.event("阶段", f"{stage}阶段完成", ag=ag.step_finished(ag.STAGE + stage, attempt=attempt))
+    _sync_outputs(run)
     if len(pending) > 1:
         return pending[1]
     _finish(run, run_dir)
     return None
+
+
+def _sync_outputs(run: _Run) -> None:
+    """阶段结束把各节点最终原文写进账本，工作台 Tab 2 直接从库里读。失败不影响出件。"""
+    try:
+        with run.deps.db.begin() as session:
+            sync_outputs(session, run.run_id, run.files.run_dir)
+    except Exception:  # noqa: BLE001 - 账本是附加记录，收尾同步会再补
+        observability.log.error("node_outputs_sync_failed", run_id=run.run_id)
 
 
 def _sync_paused_calls(run: _Run) -> None:

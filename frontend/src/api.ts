@@ -140,6 +140,15 @@ const json = (method: string, data: unknown): RequestInit => ({
   body: JSON.stringify(data),
 });
 
+/** Tab 2 节点树的一个节点：层级编号、父编号、标题、最终原文和取自哪个文件。 */
+export type NodeOutput = {
+  node: string;
+  parent: string | null;
+  title: string;
+  text: string | null;
+  source: string | null;
+};
+
 export const api = {
   lengthScale: () => call<LengthScale>("/api/length-scale"),
   estimate: (o: RunOptions) =>
@@ -171,6 +180,7 @@ export const api = {
   draftFiles: (id: string) => call<Record<string, Record<number, string>>>(`/api/runs/${id}/draft-files`),
   nodeContext: (id: string, node: string, draft?: number) =>
     call<{ records: { title: string; text: string }[]; output?: { title: string; text: string } | null }>(`/api/runs/${id}/node-context/${encodeURIComponent(node)}${draft ? "?draft=" + draft : ""}`),
+  outputs: (id: string) => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`),
   run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
   retry: (id: string, budget: number | null) =>
     call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget })),

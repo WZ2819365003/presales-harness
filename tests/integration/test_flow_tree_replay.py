@@ -334,27 +334,42 @@ def test_figure_failure(tmp_path, monkeypatch):
     assert final["nodes"]["img:21"]["status"] in ("done", "reused")
 
 
-def test_gate_blocks_a_chapter(tmp_path, monkeypatch):
+def test_gate_block_releases_the_chapter_as_draft(tmp_path, monkeypatch):
+    """章写后钩子不放行时按初稿放行：本轮照常出 Word，原因留在回执和事件里，续跑不重查。"""
     from presales.runtime import harness_hooks
 
-    def patch(mp):
-        real, hit = harness_hooks.commit_chapter, _once(lambda key: key == "02")
+    deps, run_id, run_dir = _create(tmp_path, "gate")
+    real = harness_hooks.commit_chapter
 
-        def commit(work, key):
-            if hit(key):
-                raise harness_hooks.HookBlockedError("模拟：第二章数字与测算表不一致")
-            return real(work, key)
+    def commit(work, key):
+        if key == "02":
+            raise harness_hooks.HookBlockedError("模拟：第二章数字与测算表不一致")
+        return real(work, key)
 
-        mp.setattr(harness_hooks, "commit_chapter", commit)
-
-    failed, final = _fail_then_finish(tmp_path, monkeypatch, "gate", patch)
-    assert failed["nodes"]["gate:01"]["status"] == "done"
-    assert failed["nodes"]["gate:02"]["status"] == "failed"
-    assert "不一致" in failed["nodes"]["gate:02"]["message"]["text"]
-    assert failed["nodes"]["word"]["status"] == "declared"
-    assert final["nodes"]["gate:01"]["status"] == "reused", "续跑时已通过的章节复用"
+    monkeypatch.setattr(harness_hooks, "commit_chapter", commit)
+    _to_end(deps, run_id, run_dir)
+    final = _assert_complete_and_consistent(deps, run_id, run_dir)
+    assert final["nodes"]["gate:01"]["status"] == "done"
     assert final["nodes"]["gate:02"]["status"] == "done"
-    assert final["nodes"]["publish"]["attempt"] == 2
+    work = run_dir / "workspace"
+    receipt = json.loads((work / "logs/chapter-02-hooks.json").read_text())
+    assert "不一致" in receipt["released_with"]
+    assert harness_hooks.chapter_checked(work, "02"), "放行回执续跑时可复用"
+    draft, candidate = harness_hooks.chapter_paths(work, "02")
+    assert draft.read_bytes() == candidate.read_bytes()
+    events = json.loads((run_dir / "status.json").read_text())["events"]
+    assert any(e["label"] == "放行" and "第 02 章" in e["message"] for e in events)
+
+    from presales.storage.node_outputs import load_outputs
+
+    with deps.db() as session:
+        nodes = {r.node: r for r in load_outputs(session, run_id)}
+    assert [n for n in nodes if "." not in n] == ["1", "2", "3", "4", "5"]
+    assert nodes["1.3"].text and nodes["2.1"].text and nodes["2.2"].text
+    assert nodes["3.1"].title.startswith("1.1") and nodes["3.1"].text
+    gate = next(r for r in nodes.values() if r.parent == "4" and "按初稿放行" in (r.text or ""))
+    assert "不一致" in gate.text
+    assert nodes["5.1"].text
 
 
 def test_release_step_fails(tmp_path, monkeypatch):

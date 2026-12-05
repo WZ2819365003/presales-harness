@@ -10,6 +10,7 @@ import { Playback } from "../board/Playback";
 import { useReplay } from "../demo/useReplay";
 import { CanvasBoard } from "./CanvasBoard";
 import { NodeContext } from "./NodeContext";
+import { OutputTree } from "./OutputTree";
 import { IntakeSteps } from "./BusinessBoard";
 import type { FlowNode } from "../flowtree/core";
 import { useFlowTree } from "../flowtree/useFlowTree";
@@ -34,70 +35,10 @@ function Empty({ children }: { children: React.ReactNode }) {
 }
 
 type SourceLink = { title: string; url: string };
-type ParameterSource = {
-  name: string; value: number; unit: string; origin: string; status?: string;
-  sources: string[]; references: SourceLink[];
-};
 
 function SourceLinks({ links }: { links: SourceLink[] }) {
   return links.filter(r => /^https?:\/\//i.test(r.url)).map((r, i) =>
     <a key={i} href={r.url} target="_blank" rel="noreferrer" className="mt-1 block break-words text-xs text-primary underline">{r.title || r.url}</a>);
-}
-
-/** 资料与上下文：这一轮用了什么资料、规划把要点怎么分给各节。 */
-function RunContext({ state, web, webOnly = false }: { state: LiveState; web?: FlowNode; webOnly?: boolean }) {
-  const keys = Object.keys(state.sections).sort();
-  const references = (web?.meta?.references ?? []) as SourceLink[];
-  const parameters = (web?.meta?.parameters ?? []) as ParameterSource[];
-  return (
-    <>
-      {!webOnly && <Section title="用户提供资料">
-        <p className="text-sm leading-6 text-muted-foreground">
-          {state.material.customerText ? "附件整理后确认的事实，加上整理前的客户原文，一起交给写作。" : "情景交底，直接交给写作。"}
-          {state.material.facts !== null && ` 已核验事实 ${state.material.facts} 条，按节分发。`}
-          {state.material.samples !== null && ` 写法样板 ${state.material.samples} 条。`}
-        </p>
-      </Section>}
-      <Section title="网上检索补充信息">
-        <p className="text-sm text-muted-foreground">{web?.message?.text ?? "本轮暂无联网补充记录。"}</p>
-        <SourceLinks links={references} />
-      </Section>
-      {parameters.length > 0 && <Section title="交底采用的测算参数">
-        <dl className="max-w-2xl divide-y divide-border">
-          {parameters.map(p => <div key={p.name} className="grid grid-cols-2 gap-3 py-2 text-sm">
-            <dt>{p.name}</dt>
-            <dd>{p.value} {p.unit}
-              <p className="mt-1 text-xs text-muted-foreground">{[p.origin, ...p.sources, p.status === "ok" ? "已核对" : p.status].filter(Boolean).join(" · ")}</p>
-              <SourceLinks links={p.references} />
-            </dd>
-          </div>)}
-        </dl>
-      </Section>}
-      {!webOnly && <Section title="规划给各节的要点">
-        {keys.length === 0 ? (
-          <p className="text-sm text-muted-foreground">规划完成后显示。</p>
-        ) : (
-          <div className="grid gap-x-10 gap-y-5 lg:grid-cols-2">
-            {keys.map((key) => {
-              const s = state.sections[key]!;
-              return (
-                <div key={key}>
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-mono text-xs text-muted-foreground">{key}</span>
-                    <span className="text-sm font-medium">{s.heading}</span>
-                  </div>
-                  <ul className="mt-2 space-y-1 text-[13px] leading-6">
-                    {s.points.map((p) => <li key={p}>{p}</li>)}
-                    {s.expand.map((p) => <li key={p} className="text-muted-foreground">{p}</li>)}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Section>}
-    </>
-  );
 }
 
 /** 成品：交付的 Word 和这一轮的花费。 */
@@ -201,7 +142,6 @@ function RunTask({ id }: { id: string }) {
   const tree = flow.replica.state;
   const [tab, setTab] = useState<Tab>("board");
   const [selected, setSelected] = useState("intake");
-  const [selectedDraft, setSelectedDraft] = useState<number>();
   const [files, setFiles] = useState<Record<string, Record<number, string>>>({});
   const finishedDrafts = Object.values(board.state.sections).reduce((sum, s) => sum + s.drafts.length, 0);
   useEffect(() => {
@@ -211,11 +151,7 @@ function RunTask({ id }: { id: string }) {
     }, 100);
     return () => { active = false; window.clearTimeout(timer); };
   }, [id, finishedDrafts, board.terminal]);
-  const detail = (n: FlowNode, draft?: number) => { setSelected(n.id); setSelectedDraft(draft); setTab("context"); };
-  const select = (key: string) => { setSelected(key); setSelectedDraft(undefined); };
-  const sectionKey = selected.startsWith("sec:") ? selected.slice(4) : "";
-  const archived = Object.keys(files[sectionKey] ?? {}).map(Number);
-  const draft = selectedDraft ?? (sectionKey ? board.state.sections[sectionKey]?.draft || Math.max(0, ...archived) || undefined : undefined);
+  const detail = (n: FlowNode) => { setSelected(n.id); setTab("context"); };
   const { meta, state } = board;
   const tone = !meta ? "idle" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
   const label = !meta ? "读取中" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
@@ -231,7 +167,7 @@ function RunTask({ id }: { id: string }) {
       tab={tab}
       setTab={setTab}
       board={tree ? <CanvasBoard runId={id} state={tree} sections={state.sections} files={files} detail={detail} /> : flow.link === "missing" ? <RunBoardView id={id} board={board} /> : <Empty>正在读取运行看板……</Empty>}
-      context={tree ? <NodeContext runId={id} tree={tree} selected={selected} select={select} draft={draft} draftFile={draft && files[sectionKey]?.[draft] || undefined} live={state} sources={<RunContext state={state} web={tree.nodes.web} webOnly />} /> : meta ? <RunContext state={state} /> : null}
+      context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}`} />}
       result={meta ? <RunResult id={id} state={state} /> : null}
       footer={<Composer disabledNote="修改要求（比如“第三章写保守一点”）在第一版之后开放" />}
     />
@@ -280,9 +216,6 @@ function RecordedTask({ id, recording }: { id: string; recording: Recording }) {
   const tree = frame.tree;
   const state = useMemo(() => liveState(meta.events.filter((e, i) => (e.seq ?? i) <= frame.seq)), [meta, frame.seq]);
   const available = useMemo(() => filesAtCursor(files, state), [files, state]);
-  const sectionKey = selection.id.startsWith("sec:") ? selection.id.slice(4) : "";
-  const draft = selection.draft ?? state.sections[sectionKey]?.draft;
-  const draftFile = draft ? available[sectionKey]?.[draft] : undefined;
   function changeTab(next: Tab) {
     if (next !== "board") player.pause();
     setTab(next);
@@ -302,9 +235,7 @@ function RecordedTask({ id, recording }: { id: string; recording: Recording }) {
       </div>
     </div>}
     board={<CanvasBoard runId={id} state={tree} sections={state.sections} files={available} detail={detail} />}
-    context={<NodeContext key={selection.id} runId={id} tree={tree} selected={selection.id}
-      select={key => select({ id: key })} draft={draft} draftFile={draftFile} historical
-      live={state} sources={<RunContext state={state} web={tree.nodes.web} webOnly />} />}
+    context={<OutputTree runId={id} focus={selection.id} />}
     result={<RunResult id={id} state={state} />} />;
 }
 

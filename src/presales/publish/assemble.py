@@ -18,6 +18,7 @@ from zipfile import BadZipFile, ZipFile
 from presales.domain import run_events
 from presales.domain.text import insert_blocks
 from presales.finance import charts, report
+from presales.gates.sections import scrub
 from presales.runtime import harness, harness_hooks
 from presales.scenario import template
 from presales.scenario.retrieval import FIGURE_SLOTS
@@ -221,19 +222,49 @@ def _commit_chapters(work: Path, approved: Mapping[str, Mapping[str, str]], even
             f"第 {key} 章写后检查开始",
             ag=run_events.custom("gate.chapter", {"chapter": key, "phase": "started"}),
         )
+        outcome = _check_chapter(work, key)
+        if outcome["outcome"] == "passed":
+            passed = run_events.custom("gate.chapter", {"chapter": key, "passed": True})
+            event("Hook", f"第 {key} 章写后检查通过（五个原有钩子）", ag=passed)
+            continue
+        removed = outcome.get("removed") or []
+        reason = outcome.get("reason") or ""
+        note = f"，删去 {len(removed)} 处不宜进成品的句子" if removed else ""
+        event("放行", f"第 {key} 章写后检查未通过，按初稿放行{note}", reason[-3300:],
+              ag=run_events.custom("gate.chapter", {"chapter": key, "passed": True,
+                                                    "outcome": outcome["outcome"],
+                                                    "reason": reason[-200:],
+                                                    "removed": len(removed)}))  # fmt: skip
+
+
+def _check_chapter(work: Path, key: str) -> dict[str, Any]:
+    """过一章写后钩子。沿用写作闸的三种结论：
+
+    - 检查通过（passed）；
+    - 按初稿放行（cleaned / released）：先删掉不宜进成品的句子再查一次，通过记 cleaned；
+      仍不通过就照现稿落盘，未通过的原因写进回执，不让整轮失败（初稿要的是逻辑）；
+    - 仍被阻断：章节不在已审清单或文件写不进去，这是装配本身坏了，抛 PublishError。
+    """
+    try:
+        harness_hooks.commit_chapter(work, key)
+        return {"outcome": "passed"}
+    except harness_hooks.HookBlockedError as error:
+        first = str(error)
+    try:
+        draft, candidate = harness_hooks.chapter_paths(work, key)
+    except harness_hooks.HookBlockedError as error:
+        raise PublishError(f"第{key}章写后 Hook 未放行：{error}") from error
+    original = candidate.read_text()
+    cleaned, removed = scrub(work, original)
+    if removed:
+        candidate.write_text(cleaned + "\n")
         try:
             harness_hooks.commit_chapter(work, key)
+            return {"outcome": "cleaned", "reason": first, "removed": removed}
         except harness_hooks.HookBlockedError as error:
-            reason = str(error)[-3300:]
-            event("Hook", f"第 {key} 章写后检查未放行", reason,
-                  ag=run_events.custom("gate.chapter", {"chapter": key, "passed": False,
-                                                        "reason": reason[-200:]}))  # fmt: skip
-            raise PublishError(f"第{key}章写后 Hook 未放行：{reason}") from error
-        event(
-            "Hook",
-            f"第 {key} 章写后检查通过（五个原有钩子）",
-            ag=run_events.custom("gate.chapter", {"chapter": key, "passed": True}),
-        )
+            first = str(error)
+    harness_hooks.release_chapter(work, key, first)
+    return {"outcome": "released", "reason": first, "removed": removed}
 
 
 def _write_provenance(

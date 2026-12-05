@@ -43,6 +43,7 @@ from presales.storage.ledger_db import (
     make_engine,
     make_sessions,
 )
+from presales.storage.node_outputs import sync_outputs
 from presales.storage.object_store import ObjectStore, open_store
 
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -346,6 +347,7 @@ def sync_run(
     sections = _sections(run_id, diagnosis)
     score = _new_score(session, run_id, run_dir / "评分/评分.json")
     artifacts = _artifacts(run_id, run_dir, store, previous)
+    outputs = sync_outputs(session, run_id, run_dir)
     extras = [score] if score is not None else []
     session.add_all([*events, *sections, *extras, *artifacts])
     counts = {
@@ -355,6 +357,7 @@ def sync_run(
         "new_scores": int(score is not None),
         "artifacts": len(artifacts),
         "facts": context_counts["facts"],
+        "node_outputs": outputs,
     }
     return SyncResult(run_id, name, created, counts)
 

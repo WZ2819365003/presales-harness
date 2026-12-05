@@ -221,6 +221,25 @@ class Artifact(Base):
     size: Mapped[int] = mapped_column(Integer)
 
 
+class NodeOutput(Base):
+    """工作台节点树的一个节点及其最终产物原文（见 storage.node_outputs）。"""
+
+    __tablename__ = "node_outputs"
+    __table_args__ = (UniqueConstraint("run_id", "node"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey(_RUN_FK, ondelete="CASCADE"), index=True)
+    node: Mapped[str] = mapped_column(String(10))
+    """层级编号：1、1.1、3.2 …"""
+    parent: Mapped[str | None] = mapped_column(String(10))
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(200))
+    text: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str | None] = mapped_column(String(300))
+    """原文取自运行目录的哪个文件。"""
+    sha256: Mapped[str | None] = mapped_column(String(64))
+
+
 class Score(Base):
     """一次评分。重评分新增一行，不新建运行。"""
 
