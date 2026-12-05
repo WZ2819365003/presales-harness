@@ -212,13 +212,14 @@ def decode_image(result: dict[str, Any], request_id: str) -> tuple[bytes, dict[s
     return data, meta
 
 
-def forward(
+def forward(  # noqa: PLR0913 - 网关转发及可选的正文观察器
     handler: Any,
     provider: str,
     model: str,
     token: str,
     *,
-    upstream: Callable[[Any, bytes], None] | None = None,
+    upstream: Callable[..., None] | None = None,
+    on_line: Callable[[bytes], None] | None = None,
 ) -> None:
     """把一次 chat/completions 请求转发到 Mini，并把结果（含流式）原样写回。
 
@@ -228,6 +229,7 @@ def forward(
         model: 本端点允许的模型 ID。
         token: 本机网关令牌，请求须带 Bearer 令牌。
         upstream: 设置时使用本机供应商连接。
+        on_line: 按行观察写作请求的 SSE 响应。
     """
     host_ok = handler.headers.get("Host") == f"127.0.0.1:{handler.server.server_port}"
     auth = handler.headers.get("Authorization", "")
@@ -248,12 +250,17 @@ def forward(
         handler.json({"error": "模型请求无效。"}, 400)
         return
     if upstream is not None:
-        upstream(handler, body)
+        if on_line is None:
+            upstream(handler, body)
+        else:
+            upstream(handler, body, on_line=on_line)
     else:
-        _stream(handler, build_command(REMOTE, provider, model), body)
+        _stream(handler, build_command(REMOTE, provider, model), body, on_line)
 
 
-def _stream(handler: Any, command: list[str], body: bytes) -> None:
+def _stream(
+    handler: Any, command: list[str], body: bytes, on_line: Callable[[bytes], None] | None = None
+) -> None:
     with subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as process:
@@ -275,6 +282,8 @@ def _stream(handler: Any, command: list[str], body: bytes) -> None:
             for line in process.stdout:
                 handler.wfile.write(line)
                 handler.wfile.flush()
+                if on_line and status == 200 and content_type == "text/event-stream":
+                    on_line(line)
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:

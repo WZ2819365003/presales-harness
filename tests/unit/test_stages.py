@@ -4,7 +4,7 @@ from contextlib import nullcontext
 from datetime import datetime
 
 import pytest
-from tests.support.runs import Sink, make_deps, scenario
+from tests.support.runs import make_deps, scenario
 
 from presales.domain.run_id import new_run_id
 from presales.figures import images
@@ -34,10 +34,9 @@ def env(tmp_path, monkeypatch):
         return stage
 
     monkeypatch.setattr(stages, "_STAGE_FUNCS", {s: fake(s) for s in stages.STAGES})
-    sink = Sink()
-    deps = make_deps(tmp_path, sink)
+    deps = make_deps(tmp_path)
     stages.create_run(deps, stages.NewRun(scenario(), RUN_ID), STAMP)
-    return deps, calls, sink, deps.settings.projects_dir / RUN_ID
+    return deps, calls, deps.settings.projects_dir / RUN_ID
 
 
 def _advance_all(deps, run_dir):
@@ -47,7 +46,7 @@ def _advance_all(deps, run_dir):
 
 
 def test_create_run_registers_queued_run(env):
-    deps, _, _, run_dir = env
+    deps, _, run_dir = env
     job = stages.RunFiles(run_dir).load()
     assert (job["status"], job["git_commit"], job["writer"]) == ("queued", "test", "doubao")
     with deps.db() as session:
@@ -62,7 +61,7 @@ def test_create_run_rejects_incomplete_scenario(tmp_path):
 
 
 def test_stages_run_in_order_and_finish_delivered(env):
-    deps, calls, sink, run_dir = env
+    deps, calls, run_dir = env
     assert stages.run_next_stage(deps, RUN_ID, run_dir) == "publish"
     _advance_all(deps, run_dir)
 
@@ -71,7 +70,7 @@ def test_stages_run_in_order_and_finish_delivered(env):
     assert job["status"] == "delivered"
     seqs = [e["seq"] for e in job["events"]]
     assert seqs == list(range(len(seqs))), "事件顺序号连续，SSE 断线重连靠它补发"
-    assert [e for _, e in sink.seen][-1]["label"] == stages.END_LABEL
+    assert job["events"][-1]["label"] == stages.END_LABEL
     with deps.db() as session:
         states = stage_store.stage_states(session, RUN_ID)
         assert {s: (r.status, r.attempts) for s, r in states.items()} == {
@@ -81,7 +80,7 @@ def test_stages_run_in_order_and_finish_delivered(env):
 
 
 def test_failure_is_checkpointed_and_retry_skips_done_stages(env, monkeypatch):
-    deps, calls, _, run_dir = env
+    deps, calls, run_dir = env
     stages.run_next_stage(deps, RUN_ID, run_dir)
     original = stages._STAGE_FUNCS["publish"]
 
@@ -104,7 +103,7 @@ def test_failure_is_checkpointed_and_retry_skips_done_stages(env, monkeypatch):
 
 
 def test_stage_left_running_by_killed_worker_is_rerun(env):
-    deps, calls, _, run_dir = env
+    deps, calls, run_dir = env
     stages.run_next_stage(deps, RUN_ID, run_dir)
     with deps.db.begin() as session:  # 模拟：publish 开始后 Worker 被杀，没来得及收尾
         stage_store.begin_stage(session, RUN_ID, "publish", stages._now())
@@ -115,7 +114,7 @@ def test_stage_left_running_by_killed_worker_is_rerun(env):
 
 
 def test_interrupted_finish_is_completed_on_redelivery(env, monkeypatch):
-    deps, calls, _, run_dir = env
+    deps, calls, run_dir = env
     real_finish = stages._finish
 
     def killed_mid_finish(run, run_dir):
@@ -137,13 +136,13 @@ def test_interrupted_finish_is_completed_on_redelivery(env, monkeypatch):
 
 
 def test_requeue_refuses_non_failed_run(env):
-    deps, _, _, run_dir = env
+    deps, _, run_dir = env
     with pytest.raises(ValueError, match="失败"):
         stages.requeue_failed(deps, RUN_ID, run_dir)
 
 
 def test_archive_failure_can_retry_just_finish(env, monkeypatch):
-    deps, calls, _, run_dir = env
+    deps, calls, run_dir = env
     stages.run_next_stage(deps, RUN_ID, run_dir)
     stages.run_next_stage(deps, RUN_ID, run_dir)
 
@@ -167,7 +166,7 @@ def test_archive_failure_can_retry_just_finish(env, monkeypatch):
 
 @pytest.mark.parametrize("error_type", [RuntimeError, BudgetExceededError])
 def test_paused_run_syncs_cost_without_object_storage(env, monkeypatch, error_type):
-    deps, _, _, run_dir = env
+    deps, _, run_dir = env
     old_write = stages._STAGE_FUNCS["write"]
 
     def pause(run):
@@ -193,7 +192,7 @@ def test_paused_run_syncs_cost_without_object_storage(env, monkeypatch, error_ty
 
 @pytest.mark.parametrize("writer", ["doubao", "deepseek"])
 def test_mini_images_are_metered_when_local_ark_is_unavailable(env, monkeypatch, writer):
-    deps, _, _, run_dir = env
+    deps, _, run_dir = env
     run = stages._Run(RUN_ID, stages.RunFiles(run_dir), deps)
     work = run.files.work
     work.mkdir(exist_ok=True)
@@ -232,7 +231,7 @@ def test_mini_images_are_metered_when_local_ark_is_unavailable(env, monkeypatch,
 def test_budget_overrun_halts_and_raised_budget_resumes(env, monkeypatch):
     from presales.runtime.budget import BudgetExceededError
 
-    deps, calls, _, run_dir = env
+    deps, calls, run_dir = env
     original = stages._STAGE_FUNCS["write"]
 
     def overspend(run):
@@ -257,7 +256,7 @@ def test_budget_overrun_halts_and_raised_budget_resumes(env, monkeypatch):
 def test_meter_uses_run_budget_and_counts_previous_spend(env):
     from presales.runtime.sessions import Ledger
 
-    deps, _, _, run_dir = env
+    deps, _, run_dir = env
     stages.RunFiles(run_dir).update(budget_yuan=3.5)
     Ledger(run_dir / "workspace").record(call="写-1", role="writer", tokens={}, cost=1.25)
     run = stages._Run(RUN_ID, stages.RunFiles(run_dir), deps)
@@ -269,7 +268,7 @@ def test_meter_uses_run_budget_and_counts_previous_spend(env):
 
 
 def test_new_run_carries_an_estimate(env):
-    _, _, _, run_dir = env
+    _, _, run_dir = env
     guess = stages.RunFiles(run_dir).load()["estimate"]
     assert guess["yuan"] > 0
     assert "兜底" in guess["basis"], "临时账本里没有历史真实运行，用兜底单价"
@@ -278,7 +277,7 @@ def test_new_run_carries_an_estimate(env):
 def test_estimate_uses_history_of_real_runs(env):
     from presales.storage.ledger_db import ModelCall
 
-    deps, _, _, _ = env
+    deps, _, _ = env
     with deps.db.begin() as session:
         run = session.get(Run, RUN_ID)
         run.body_chars = 10_000
@@ -304,7 +303,7 @@ def test_each_stage_emits_a_span(env):
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
-    deps, _, _, run_dir = env
+    deps, _, run_dir = env
     _advance_all(deps, run_dir)
 
     spans = {s.name: s for s in exporter.get_finished_spans()}

@@ -100,6 +100,8 @@ def add_event(session: Session, run_id: str, at: datetime, entry: dict[str, Any]
         Event(
             run_id=run_id,
             at=at,
+            run_seq=entry.get("seq") if "writer" in entry else None,
+            writer=entry.get("writer"),
             tag=entry["label"],
             message=entry["message"],
             kind=ag.get("type") if ag else None,

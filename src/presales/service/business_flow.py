@@ -1,0 +1,287 @@
+"""任务看板的五步业务树，从运行树和本轮冻结的输入构建。原始执行记录仍可独立回放。"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from presales import flow_projection
+from presales.domain.scenario import FINANCIAL_UNITS
+from presales.flowtree import core
+from presales.storage.files import read_json
+
+
+def _input_node(key: str, label: str, status: str, text: str, **meta: Any) -> core.Node:
+    return core.declare(key, label, parent="intake", status=status,
+                        message=core.message(key, text), meta=meta)["node"]  # fmt: skip
+
+
+def _web_input(intake: Mapping[str, Any], *, ready: bool) -> core.Node:
+    params = (intake.get("draft") or {}).get("financial", {})
+    cited = [name for name, p in params.items() if p.get("origin") == "联网检索"]
+    estimated = [name for name, p in params.items() if p.get("origin") == "估算"]
+    references = intake.get("financial_references") or []
+    parameters = [
+        {
+            "name": name,
+            "value": p.get("value"),
+            "unit": FINANCIAL_UNITS.get(name, ""),
+            "origin": p.get("origin", "资料"),
+            "status": p.get("status"),
+            "sources": p.get("sources", []),
+            "references": p.get("references", []),
+        }
+        for name, p in params.items()
+        if p.get("value") is not None
+    ]
+    outcome = intake.get("parameter_search")
+    statuses = {
+        "unneeded": ("skipped", "测算参数齐全，无需补充"),
+        "offline": ("skipped", "模拟或录制回放，跳过联网"),
+        "unconfigured": ("skipped", "联网补参服务未配置"),
+        "failed": ("failed", "联网补参失败"),
+        "searched": ("done", "已检索，未取得可引用的参数"),
+    }
+    status, text = statuses.get(outcome or "", ("skipped", "历史整理单未记录检索过程"))
+    if cited or estimated:
+        status = "done"
+        parts = [f"公开来源 {len(cited)} 项"] if cited else []
+        if estimated:
+            parts.append(f"经验估算 {len(estimated)} 项")
+        text = " · ".join(parts)
+    if references:
+        text += f" · 附公开参考 {len(references)} 条"
+        if status == "skipped":
+            status = "done"
+    status_label = (
+        "无记录" if ready and outcome is None and not (cited or estimated or references) else None
+    )
+    if not ready:
+        status, text, references = "declared", "等待资料整理", []
+        if intake.get("searching"):
+            status = "failed" if intake["status"] == "failed" else "running"
+            text = "补充测算参数和公开参考"
+    return _input_node(
+        "web",
+        "联网补充",
+        status,
+        text,
+        parameters=parameters if ready else [],
+        references=references,
+        statusLabel=status_label,
+    )
+
+
+def input_nodes(intake: Mapping[str, Any] | None) -> list[core.Node]:
+    """建运行前用当前整理单；建运行后只用随运行归档的那份。"""
+    if intake is None:
+        nodes = [
+            _input_node("input", "用户资料整理", "skipped", "直接使用场景配置"),
+            _input_node("web", "联网补充", "skipped", "场景配置直接开写，跳过联网"),
+            _input_node(
+                "brief", "汇总交底", "done", "采用场景配置中的交底", outputLabel="场景交底"
+            ),
+        ]
+    else:
+        phase = intake["status"]
+        ready = phase in ("drafted", "confirmed")
+        applied = phase == "confirmed" or intake.get("run_prepared")
+        count = len(intake.get("blocks", []))
+        files = len(intake.get("files", []))
+        source = f"{files} 个附件 · {count} 段原文" if files else f"文本输入 · {count} 段原文"
+        mode = "自动采用" if intake.get("auto_adopted") else "已确认"
+        input_status = {"drafting": "running", "failed": "failed"}.get(phase, "declared")
+        nodes = [
+            _input_node(
+                "input",
+                "用户资料整理",
+                "done" if ready or intake.get("searching") else input_status,
+                source,
+            ),
+            _web_input(intake, ready=ready),
+            _input_node(
+                "brief",
+                "汇总交底",
+                "done" if applied else "planned",
+                f"{mode}，交底已归档"
+                if applied
+                else "已生成交底，等待开写"
+                if ready
+                else "等待资料整理",
+            ),
+        ]
+    if intake and intake.get("draft"):
+        nodes[0].setdefault("meta", {})["outputLabel"] = "资料整理稿"
+        if nodes[2]["status"] == "done":
+            nodes[2].setdefault("meta", {})["outputLabel"] = "汇总交底"
+    if nodes[1]["status"] == "done":
+        nodes[1]["meta"]["outputLabel"] = "检索结果"
+    for order, node in enumerate(nodes):
+        node["order"] = order
+    return nodes
+
+
+def _progress(nodes: list[core.Node]) -> str:
+    states = {n["status"] for n in nodes}
+    for priority in ("failed", "returned", "running"):
+        if priority in states:
+            return priority
+    if states and states <= set(core.FINISHED):
+        return "skipped" if states == {"skipped"} else "done"
+    return "running" if states & set(core.FINISHED) else "declared"
+
+
+def _canvas_plan(nodes: Mapping[str, core.Node]) -> dict[str, Any]:
+    """声明内容与相对位置，字号、像素尺寸和视口行为由画布统一决定。"""
+    batches = sorted(
+        (n for n in nodes.values() if n["parent"] == "writing" and n["id"] != "figures"),
+        key=lambda n: (n["order"], n["id"]),
+    )
+    return {
+        "schema": "canvas/1",
+        "stages": {
+            "intake": {"mode": "merge", "items": ["input", "brief", "web"]},
+            "plan": {"mode": "stack", "items": ["plan", "allocation"]},
+            "writing": {
+                "mode": "lanes",
+                "items": [n["id"] for n in batches],
+                "reserve": 2,
+                "footer": "figures",
+            },
+            "quality": {"mode": "summary", "items": ["gates" if "gates" in nodes else "quality"]},
+            "word": {"mode": "summary", "items": ["word"]},
+        },
+    }
+
+
+def business_tree(state: core.State, inputs: list[core.Node]) -> core.State:
+    """将可下载、章节退改等真实事件映射到对用户可见的环节。"""
+    raw = state["nodes"]
+    # 动态节点用原来的稳定 id，重新归属后仍可追到具体小节、图位和检查结果。
+    nodes = {
+        k: dict(n) for k, n in raw.items() if k not in {"write", "publish", "diagnose", "finish"}
+    }
+    nodes.update({n["id"]: n for n in inputs})
+    roots = [
+        ("intake", "消化素材"),
+        ("plan", "统稿规划"),
+        ("writing", "写作"),
+        ("quality", "质量闸"),
+        ("word", "生成 Word"),
+    ]
+    for order, (key, label) in enumerate(roots):
+        original = raw.get(key, {})
+        nodes[key] = {
+            **core.declare(key, label, kind="stage", order=order)["node"],
+            **{f: original[f] for f in ("attempt", "status", "message") if f in original},
+        }
+    for key, parent, label in (
+        ("material", "plan", "召回写法样板"),
+        ("library", "plan", "整理写作要求"),
+        ("figures", "writing", "配图"),
+        ("fig:calc", "quality", "生成测算图"),
+        ("gates", "quality", "章节检查"),
+        ("checks", "quality", "收尾检查"),
+        ("release", "word", "出件记录"),
+    ):
+        if key in nodes:
+            nodes[key].update(parent=parent, label=label)
+    if "figures" in nodes:
+        nodes["figures"]["order"] = 100
+    nodes["intake"].pop("message", None)
+    if nodes["plan"]["status"] == "declared":
+        prep = [raw[k] for k in ("material", "library") if k in raw]
+        if raw["write"]["status"] == "failed":
+            nodes["plan"]["status"] = "failed"
+        elif any(n["status"] in (*core.LIVE, "done") for n in prep):
+            nodes["plan"]["status"] = "running"
+    # 测算图、章节闸、收尾检查同在 publish；检查过完才能产出 Word。
+    checks = [nodes[k] for k in ("fig:calc", "gates", "checks") if k in nodes]
+    checked = raw.get("checks", {}).get("status") == "done"
+    nodes["quality"]["status"] = _progress(checks)
+    if not checks:
+        nodes["quality"]["meta"] = {"statusLabel": "无记录"}
+        nodes["quality"]["message"] = core.message("quality.legacy", "本轮未单独记录质量闸")
+    elif raw["publish"]["status"] == "failed" and not checked:
+        nodes["quality"]["status"] = "failed"
+    if checked:
+        nodes["quality"]["status"] = "done"
+    if raw["word"]["status"] != "done":
+        release = raw.get("release", {}).get("status", "declared")
+        if release != "declared":
+            nodes["word"]["status"] = "running" if release in core.FINISHED else release
+        if raw["publish"]["status"] == "failed" and nodes["quality"]["status"] == "done":
+            nodes["word"]["status"] = "failed"
+    if (
+        nodes["writing"]["status"] == "declared"
+        and raw.get("figures", {}).get("status") in core.LIVE
+    ):
+        nodes["writing"]["status"] = "running"
+    if raw["write"]["status"] == "failed" and nodes["plan"]["status"] in core.FINISHED:
+        nodes["writing"]["status"] = "failed"
+    waves = [n for n in raw.values() if n["parent"] == "writing"]
+    sections = sum(1 for n in raw.values() if n["id"].startswith("sec:"))
+    allocation_text = f"{len(waves)} 批 · {sections} 个小节" if waves else "等待规划分工"
+    nodes["allocation"] = core.declare(
+        "allocation",
+        "写作分工",
+        parent="plan",
+        order=2,
+        status="done" if waves else "declared",
+        message=core.message("allocation.summary", allocation_text),
+    )["node"]
+    edges = [core.edge(a[0], b[0])["edge"] for a, b in zip(roots, roots[1:], strict=False)]
+    edges.extend(
+        core.edge(source, target)["edge"]
+        for source, target in (
+            ("input", "brief"),
+            ("web", "brief"),
+            ("plan", "allocation"),
+        )
+    )
+    edges.extend(
+        e
+        for e in state["edges"].values()
+        if e["source"].startswith("wave:") and e["target"].startswith("wave:")
+    )
+    return {
+        **state,
+        "nodes": nodes,
+        "edges": {e["id"]: e for e in edges},
+        "canvas": _canvas_plan(nodes),
+    }
+
+
+def intake_canvas(inputs: list[core.Node]) -> core.State:
+    """在创建 run 之前就按同一套业务声明呈现待运行阶段。"""
+    baseline, _ = core.apply(core.empty(), flow_projection.baseline())
+    tree = business_tree(baseline, inputs)
+    tree["nodes"]["intake"]["status"] = _progress(inputs)
+    return tree
+
+
+class BusinessView:
+    """一个订阅的业务投影，沿用执行树的 seq、断线快照和增量协议。"""
+
+    def __init__(self, run_dir: Path) -> None:
+        archived = run_dir / "input/intake.json"
+        self.inputs = input_nodes(read_json(archived) if archived.is_file() else None)
+        self.raw = core.Replica()
+        self.previous: core.State | None = None
+
+    def render(self, envelope: dict[str, Any]) -> dict[str, Any]:
+        """将执行快照或增量转换为同序号的业务快照或增量。"""
+        if self.raw.receive(envelope) != "applied" or self.raw.state is None:
+            raise core.FlowError("执行业务树的事件序号不连续")
+        tree = business_tree(self.raw.state, self.inputs)
+        if self.previous is None or envelope["event"]["type"] == "STATE_SNAPSHOT":
+            event = {"type": "STATE_SNAPSHOT", "snapshot": tree}
+        else:
+            event = {
+                "type": "STATE_DELTA",
+                "base": self.previous["version"],
+                "delta": core.diff(self.previous, tree),
+            }
+        self.previous = tree
+        return {**envelope, "event": event}

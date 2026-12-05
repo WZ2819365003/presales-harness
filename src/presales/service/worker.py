@@ -36,7 +36,6 @@ from presales.pipeline.stages import (
     run_next_stage,
 )
 from presales.provenance import stamp
-from presales.service.bus import RedisBus
 from presales.settings import Settings, load_settings
 from presales.storage.ledger_db import make_engine, make_sessions
 from presales.storage.stage_store import StaleAttemptError
@@ -251,13 +250,18 @@ class RedisDailySpend:
 
 def default_deps(settings: Settings, client: redis.Redis) -> StageDeps:
     """按本机配置组装编排依赖（数据库、事件总线、当天花费计数）。"""
+    preview_factory = None
+    if settings.probe_enabled:
+        from presales.probe.preview import capture_drafts  # noqa: PLC0415
+
+        preview_factory = capture_drafts
     engine = make_engine(settings.database_url)
     return StageDeps(
         settings,
         load_config(),
         make_sessions(engine),
-        RedisBus(client).publish,
-        RedisDailySpend(client),
+        daily=RedisDailySpend(client),
+        preview_factory=preview_factory,
     )
 
 

@@ -66,14 +66,16 @@ def model_call(row: dict[str, Any]) -> AgEvent:
     slots = {k: v for k, v in (row.get("slots") or {}).items() if isinstance(v, int)}
     tokens = row.get("tokens") or {}
     name = str(row.get("call") or "")
-    # 调用名“材料-21-2”或“材料-21-2-续1”：第 21 节第 2 稿（续写）；规划、评分等没有小节
-    found = re.match(r"材料-(\d\d)-(\d+)", name)
+    identity = row.get("draft_part") or {}
+    if "draft_part" not in row and (found := re.match(r"材料-(\d\d)-(\d+)", name)):
+        # 旧账本没有显式稿次，只能从历史调用名恢复。
+        identity = {"section": found[1], "draft": int(found[2])}
     return custom(
         "model.call",
         {
             "call": name,
-            "section": found.group(1) if found else None,
-            "draft": int(found.group(2)) if found else None,
+            "section": identity.get("section"),
+            "draft": identity.get("draft"),
             "role": row.get("role"),
             "chapter": row.get("chapter"),
             "continued": bool(row.get("continued")),

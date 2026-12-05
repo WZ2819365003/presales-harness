@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPException
 from typing import Any
@@ -56,7 +56,9 @@ class LocalArk:
                 message = "方舟接口返回错误"
         return {"message": str(message).replace(self.key, "[密钥已隐藏]")[:500]}
 
-    def forward(self, handler: Any, body: bytes) -> None:
+    def forward(
+        self, handler: Any, body: bytes, *, on_line: Callable[[bytes], None] | None = None
+    ) -> None:
         """转发本机文本请求，保留供应商状态码和流式响应。"""
         payload = json.loads(body)
         if self.base_url == PLAN_URL:
@@ -84,6 +86,8 @@ class LocalArk:
             for chunk in response:
                 handler.wfile.write(chunk)
                 handler.wfile.flush()
+                if on_line and response.headers.get_content_type() == "text/event-stream":
+                    on_line(chunk)
 
     def web_answer(self, prompt: str, *, max_keyword: int = 3) -> dict[str, Any]:
         """用豆包自带的联网搜索回答一个问题：回答正文、引用链接、搜索次数与用量。

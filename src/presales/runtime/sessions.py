@@ -15,7 +15,8 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -24,6 +25,7 @@ from uuid import uuid4
 from presales import observability
 from presales.config import ContextConfig
 from presales.domain import messages
+from presales.domain.section import DraftPart
 from presales.llm import openviking
 from presales.runtime.budget import BudgetMeter
 
@@ -205,6 +207,7 @@ class ChapterSessions:
         self.sessions: dict[str, str] = {}
         self.sent: dict[str, set[str]] = {}
         self.lock = threading.Lock()
+        self.watch_draft: Callable[[str, DraftPart], AbstractContextManager[None]] | None = None
         self.read_agents: frozenset[str] = frozenset()
         """被授予只读目录（资料库）的代理：它们调用只读工具不算出错。"""
 
@@ -220,7 +223,13 @@ class ChapterSessions:
             self.sent[chapter] = set()
 
     def ask(
-        self, chapter: str, label: str, slots: Mapping[str, str], *, agent: str = "writer"
+        self,
+        chapter: str,
+        label: str,
+        slots: Mapping[str, str],
+        *,
+        agent: str = "writer",
+        draft_part: DraftPart | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """在某章的会话里发一条消息，返回 (回复正文, 回执)。
 
@@ -233,25 +242,37 @@ class ChapterSessions:
         session = self.sessions[chapter]
         started = time.time()
         with observability.tracer.start_as_current_span(f"chat {agent}") as span:
-            result = self._transport(agent, session, message, label)
+            watch = nullcontext()
+            transport_session = session
+            bind = self.watch_draft
+            if bind and draft_part is not None:
+                transport_session = session or self._create_session(label)
+                watch = observability.optional_observer(lambda: bind(transport_session, draft_part))
+            with watch:
+                result = self._transport(agent, transport_session, message, label)
             span.set_attribute("gen_ai.operation.name", "chat")
             span.set_attribute("gen_ai.agent.name", agent)
             span.set_attribute("presales.call", label)
             span.set_attribute("presales.chapter", chapter)
+            if draft_part is not None:
+                span.set_attribute("presales.section", draft_part.section)
+                span.set_attribute("presales.draft", draft_part.draft)
+                span.set_attribute("presales.part", draft_part.part)
             span.set_attribute("presales.message_chars", len(message))
             span.set_attribute("presales.replayed", result.replayed)
-        events = parse_events(result.stdout)
-        self._write_trace(label, result.stdout)
-        sid = next((e["sessionID"] for e in events if e.get("sessionID")), session)
-        if not session:
-            self.sessions[chapter] = sid
-        outcome = _outcome(events)
-        tools, text = outcome.tools, outcome.text
-        usage = tokens_of(events)
-        span.set_attribute("gen_ai.usage.input_tokens", usage["input"] + usage["cache_read"])
-        span.set_attribute("gen_ai.usage.output_tokens", usage["output"])
+            events = parse_events(result.stdout)
+            self._write_trace(label, result.stdout)
+            sid = next((e["sessionID"] for e in events if e.get("sessionID")), session)
+            if not session:
+                self.sessions[chapter] = sid
+            outcome = _outcome(events)
+            tools, text = outcome.tools, outcome.text
+            usage = tokens_of(events)
+            span.set_attribute("gen_ai.usage.input_tokens", usage["input"] + usage["cache_read"])
+            span.set_attribute("gen_ai.usage.output_tokens", usage["output"])
         self.ledger.record(
             call=label, role=agent, chapter=chapter, session=sid, continued=bool(session),
+            draft_part=asdict(draft_part) if draft_part else None,
             slots=slot_sizes, message_chars=len(message), tokens=usage, tools=tools,
             request_sha=messages.request_sha(agent, message),
             slot_sha=_slot_sha(slots, slot_sizes),

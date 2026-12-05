@@ -111,11 +111,6 @@ def figure_id(slot: str) -> str:
     return f"img:{slot}"
 
 
-def writer_token(stage: str, attempt: int) -> str:
-    """执行者标识。"""
-    return f"{stage}#{attempt}"
-
-
 def _rank(token: str) -> list[int]:
     stage, _, attempt = token.partition("#")
     return [STAGES.index(stage) if stage in STAGES else len(STAGES), int(attempt or 0)]

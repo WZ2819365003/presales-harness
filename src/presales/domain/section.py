@@ -38,3 +38,12 @@ class SectionSpec:
     def is_finance(self) -> bool:
         """是不是测算块。"""
         return self.kind == FINANCE_KIND
+
+
+@dataclass(frozen=True)
+class DraftPart:
+    """正在生成的节、稿次和续写段。"""
+
+    section: str
+    draft: int
+    part: int = 0

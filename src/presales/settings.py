@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     web_dist: Path = PROJECT_ROOT / "frontend" / "dist"
     app_url: str = "http://127.0.0.1:8765"
     api_url: str = "http://127.0.0.1:8770"
+    probe_enabled: bool = True
     trace_file: Path | None = None
     log_json: bool = True
 

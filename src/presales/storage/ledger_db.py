@@ -17,6 +17,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -41,6 +42,7 @@ class Run(Base):
     __tablename__ = "runs"
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    journal_version: Mapped[int | None] = mapped_column(Integer)
     legacy_id: Mapped[str | None] = mapped_column(String(32), unique=True)
     scenario: Mapped[str] = mapped_column(String(200))
     customer: Mapped[str | None] = mapped_column(String(200))
@@ -99,6 +101,10 @@ class Event(Base):
     """一条进度事件。"""
 
     __tablename__ = "events"
+    __table_args__ = (Index("ix_events_run_seq", "run_id", "run_seq", unique=True),)
+
+    run_seq: Mapped[int | None] = mapped_column(Integer)
+    writer: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[str] = mapped_column(ForeignKey(_RUN_FK, ondelete="CASCADE"), index=True)

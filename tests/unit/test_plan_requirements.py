@@ -117,12 +117,12 @@ def test_requirements_switch_is_validated_per_run(tmp_path):
 
     import pytest
     from tests.integration.test_stages_replay import SCENARIO
-    from tests.support.runs import Sink, make_deps
+    from tests.support.runs import make_deps
 
     from presales.domain.run_id import new_run_id
     from presales.pipeline import materials, stages
 
-    deps = make_deps(tmp_path, Sink())
+    deps = make_deps(tmp_path)
     base = json.loads(SCENARIO.read_text())
 
     def create(scenario, seed):

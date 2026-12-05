@@ -50,3 +50,35 @@ def test_refuses_to_start_without_both_models():
         gateway.serve_gateway(),
     ):
         pass
+
+
+@pytest.mark.parametrize("failure", ["attach", "line", "flush"])
+def test_stream_parser_failure_preserves_model_response(monkeypatch, failure):
+    def maybe_fail(stage):
+        if stage == failure:
+            raise RuntimeError(stage)
+
+    class Response:
+        def feed(self, line: bytes) -> None:
+            maybe_fail("line")
+
+        def flush(self) -> None:
+            maybe_fail("flush")
+
+    class Observer:
+        def bind(self, session, identity):
+            raise AssertionError("此测试直接使用网关")
+
+        def response(self, session: str) -> Response:
+            maybe_fail("attach")
+            return Response()
+
+    def forward(handler, *_args, on_line=None, **_kwargs):
+        if on_line:
+            on_line(b"data: {}")
+        handler.json({"answer": "模型的完整响应"})
+
+    monkeypatch.setattr(mini_bridge, "probe", lambda: {"doubao": True})
+    monkeypatch.setattr(mini_bridge, "forward", forward)
+    with gateway.serve_gateway(streams=Observer()) as gw:
+        assert _post(gw, "/model/doubao/chat/completions", {}) == 200

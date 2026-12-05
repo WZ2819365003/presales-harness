@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -23,6 +25,24 @@ from presales.settings import Settings
 tracer = trace.get_tracer("presales")
 log = structlog.get_logger("presales")
 _TRACE_OUT: list[TextIO] = []
+
+
+@contextmanager
+def optional_observer[T](factory: Callable[[], AbstractContextManager[T]]) -> Iterator[T | None]:
+    """观察器装配或清理失败时降级；业务代码自己的异常仍按原路径传播。"""
+    cleanup = ExitStack()
+    try:
+        observer = cleanup.enter_context(factory())
+    except Exception:  # noqa: BLE001 - 观察器不可用时业务照常执行
+        log.warning("observer_attach_failed")
+        observer = None
+    try:
+        yield observer
+    finally:
+        try:
+            cleanup.close()
+        except Exception:  # noqa: BLE001 - 清理失败不得覆盖原业务异常
+            log.warning("observer_detach_failed")
 
 
 def configure(settings: Settings, service: str) -> None:

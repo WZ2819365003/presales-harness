@@ -72,3 +72,62 @@ def test_sessions_run_on_real_opencode_against_fake_model(work, binary):
     assert not any(r.get("tools") for r in requests), "写作代理不应带任何工具"
     assert "You name conversations" not in system, "不应为会话额外调用模型起标题"
     assert len(requests) == 3, "三次提问对应三次模型请求，不多不少"
+
+
+def test_gateway_captures_the_explicit_draft_with_a_custom_call_label(
+    tmp_path, binary, monkeypatch
+):
+    from urllib.request import Request, urlopen
+
+    from presales.domain.section import DraftPart
+    from presales.llm.gateway import serve_gateway
+    from presales.llm.local_ark import LocalArk
+    from presales.probe.archive import read_archive
+    from presales.probe.preview import capture_drafts
+    from presales.storage.files import write_json
+
+    work = tmp_path / "workspace"
+    (work / "logs").mkdir(parents=True)
+    write_json(
+        tmp_path / "status.json",
+        {
+            "status": "writing",
+            "events": [{"writer": "write#1", "seq": 0, "label": "写作"}],
+        },
+    )
+    label = "补充容量边界"
+    with serve_fake_llm() as fake:
+
+        def post_to_fixture(_self, path, data, timeout):
+            request = Request(fake.base_url + path, data=data)  # noqa: S310 - 测试回环服务
+            return urlopen(request, timeout=timeout)  # noqa: S310
+
+        monkeypatch.setattr(LocalArk, "_post", post_to_fixture)
+        with (
+            capture_drafts(tmp_path, "write#1") as observer,
+            serve_gateway(
+                local_ark=LocalArk("https://unused.invalid", "test"), streams=observer
+            ) as gw,
+        ):
+            route = opencode.ModelRoute(gw.url, gw.token)
+            config = opencode.write_config(work, route, "doubao", AGENTS)
+            env = opencode.server_env(work, config, route)
+            with opencode.OpencodeServer(binary, work, env) as server:
+                pool = sessions.ChapterSessions(
+                    server, work, sessions.Ledger(work), 2, load_config().context
+                )
+                pool.watch_draft = observer.bind
+                text, _ = pool.ask(
+                    "1", label, {"_head": "继续本稿"}, draft_part=DraftPart("11", 3, 1)
+                )
+    assert text == fake.reply
+    events = read_archive(tmp_path)["events"]
+    chunks = [e["ag"]["value"] for e in events[1:]]
+    assert chunks and all((c["section"], c["draft"], c["part"]) == ("11", 3, 1) for c in chunks)
+    assert "".join(c["text"] for c in chunks) == text
+    ledger = json.loads((work / "logs/context-ledger.jsonl").read_text())
+    assert ledger["call"] == label and ledger["draft_part"] == {
+        "section": "11",
+        "draft": 3,
+        "part": 1,
+    }

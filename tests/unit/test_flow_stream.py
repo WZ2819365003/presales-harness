@@ -5,7 +5,7 @@ import threading
 import time
 
 from fastapi.testclient import TestClient
-from tests.support.runs import Sink, make_deps
+from tests.support.runs import make_deps
 
 from presales.flowtree.core import declare, run_status, status
 from presales.service.api import Services, create_app
@@ -25,7 +25,7 @@ def _frames(text):
 
 
 def test_snapshot_then_ordered_deltas_then_complete(tmp_path):
-    deps = make_deps(tmp_path, Sink())
+    deps = make_deps(tmp_path)
     client = TestClient(create_app(Services(deps, MemoryBus(), lambda run_id: None)))
     assert client.get("/api/flows/X/snapshot").status_code == 404
 
@@ -62,7 +62,7 @@ class _BrokenBus(MemoryBus):
 
 
 def test_stream_survives_a_broken_bus_and_a_failed_then_resumed_flow(tmp_path):
-    deps = make_deps(tmp_path, Sink())
+    deps = make_deps(tmp_path)
     client = TestClient(create_app(Services(deps, _BrokenBus(), lambda run_id: None)))
     flow_store.commit(deps.db, "Y", lambda s: [declare("a", "A"), run_status("running")])
 

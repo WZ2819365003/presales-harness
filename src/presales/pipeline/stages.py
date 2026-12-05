@@ -15,9 +15,8 @@ import itertools
 import statistics
 import threading
 import time
-import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -25,7 +24,7 @@ from typing import Any
 
 from sqlalchemy.orm import sessionmaker
 
-from presales import flow_projection, observability
+from presales import observability
 from presales.agents import corrections, library, viking_shelf
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
@@ -36,7 +35,7 @@ from presales.domain.evidence import CUSTOMER_TEXT
 from presales.domain.pricing import TokenPrice
 from presales.gates import sections as sections_gate
 from presales.llm import mini_bridge, openviking
-from presales.llm.gateway import serve_gateway
+from presales.llm.gateway import StreamObserver, serve_gateway
 from presales.llm.local_ark import load_local_ark
 from presales.pipeline import materials
 from presales.publish import assemble
@@ -70,11 +69,8 @@ RETRYABLE = (FAILED, BUDGET_HALTED)
 END_LABEL = "结束"
 REPLAY_CASSETTE = "replay-cassette.jsonl"
 _CHECKPOINT = "logs/checkpoint-write.json"
-_FILE_LOCKS: dict[str, threading.Lock] = {}
+_FILE_LOCKS: dict[str, threading.RLock] = {}
 _FILE_LOCKS_GUARD = threading.Lock()
-
-EventSink = Callable[[str, dict[str, Any]], None]
-"""把一条事件推给订阅者：sink(运行编号, 事件)。"""
 
 
 class StageFailedError(RuntimeError):
@@ -93,7 +89,7 @@ class RunFiles:
         self.run_dir = run_dir
         self.path = run_dir / "status.json"
         with _FILE_LOCKS_GUARD:
-            self._lock = _FILE_LOCKS.setdefault(str(run_dir), threading.Lock())
+            self._lock = _FILE_LOCKS.setdefault(str(run_dir), threading.RLock())
 
     @property
     def work(self) -> Path:
@@ -117,13 +113,24 @@ class RunFiles:
             return job
 
     def append_event(
-        self, label: str, message: str, detail: str = "", ag: dict[str, Any] | None = None
+        self,
+        label: str,
+        message: str,
+        detail: str = "",
+        ag: dict[str, Any] | None = None,
+        *,
+        writer: str | None = None,
     ) -> dict[str, Any]:
         """追加事件并返回它（带顺序号 seq，从 0 开始）。ag 是结构化事件，补上毫秒时间戳。"""
         with self._lock:
             job = self.load()
             now = _now()
-            entry: dict[str, Any] = {"label": label, "message": message, "time": now.isoformat()}
+            entry: dict[str, Any] = {
+                "label": label,
+                "message": message,
+                "time": now.isoformat(),
+                "writer": writer,
+            }
             if detail:
                 entry["detail"] = detail[:10000]
             if ag:
@@ -141,10 +148,11 @@ class StageDeps:
     settings: Settings
     config: AppConfig
     db: sessionmaker
-    sink: EventSink
     daily: DailySpend = field(default_factory=MemoryDailySpend)
-    flow_strict: bool = False
-    """容器树投影出错时是否中断运行（测试打开；线上只记日志，不影响写方案）。"""
+    preview_factory: Callable[[Path, str | None], AbstractContextManager[StreamObserver]] | None = (
+        None
+    )
+    """可选的正文流观察器，由启动入口装配。"""
 
 
 @dataclass(frozen=True)
@@ -181,37 +189,30 @@ class _Run:
     def event(
         self, label: str, message: str, detail: str = "", *, ag: dict[str, Any] | None = None
     ) -> None:
-        self.fence()  # 写 status.json 之前先确认：旧 Worker 在下一条事件处就停下
-        entry = self.files.append_event(label, message, detail, ag)
-        with self.deps.db.begin() as session:
+        self._record(label, message, detail, ag)
+
+    def _record(
+        self,
+        label: str,
+        message: str,
+        detail: str,
+        ag: dict[str, Any] | None,
+        status: str | None = None,
+    ) -> None:
+        # 同一运行按归档序号提交；接管校验和业务写入共享阶段锁。
+        with self.files._lock, self.deps.db.begin() as session:
             self.fence(session)
+            entry = self.files.append_event(label, message, detail, ag, writer=self.attempt)
             stage_store.add_event(session, self.run_id, _now(), entry)
-        # 先提交容器树，再推通知：订阅者被唤醒时新的树事件已经在库里
-        flow_projection.observe(self.deps.db, self.run_id, entry.get("ag"),
-                                strict=self.deps.flow_strict, writer=self.attempt,
-                                event_id=uuid.uuid4().hex)  # fmt: skip
-        self.deps.sink(self.run_id, entry)
+            if status is not None:
+                stage_store.set_status(session, self.run_id, status)
 
     def terminal(
         self, status: str, label: str, message: str, *, ag: dict[str, Any], **fields: Any
     ) -> None:
-        """终态（交付、失败、预算暂停）：业务状态、进度事件和容器树终态在同一个数据库事务里提交。
-
-        数据库提交之后才改 status.json；若中间进程退出，status.json 仍是旧状态，
-        续跑会把收尾重做一遍，
-        而重做的终止事件对树来说是“无变化”。
-        """
-        self.fence()
-        entry = self.files.append_event(label, message, "", ag)
-        with self.deps.db.begin() as session:
-            self.fence(session)  # 与终态同一事务：过期尝试不能改写交付、失败或暂停
-            flow_projection.observe(self.deps.db, self.run_id, entry.get("ag"),
-                                    strict=self.deps.flow_strict, writer=self.attempt,
-                                    event_id=uuid.uuid4().hex, session=session)  # fmt: skip
-            stage_store.set_status(session, self.run_id, status)
-            stage_store.add_event(session, self.run_id, _now(), entry)
+        """业务状态和结束事件一起提交，读端随后可独立补算。"""
+        self._record(label, message, "", ag, status)
         self.files.update(status=status, **fields)
-        self.deps.sink(self.run_id, entry)
 
     def set_status(self, status: str, **fields: Any) -> None:
         self.fence()
@@ -273,7 +274,13 @@ def _writer_pool(
         yield pool, None
         return
     local_ark = load_local_ark() if job["writer"] == "doubao" else None
-    with serve_gateway(local_ark=local_ark) as gateway:
+    factory = run.deps.preview_factory
+    monitor = (
+        observability.optional_observer(lambda: factory(run.files.run_dir, run.attempt))
+        if factory
+        else nullcontext()
+    )
+    with monitor as streams, serve_gateway(local_ark=local_ark, streams=streams) as gateway:
         route = opencode.ModelRoute(gateway.url, gateway.token)
         agents = materials.agents(use_library=use_library, viking=viking is not None)
         mcp = openviking.mcp_config(viking) if viking is not None else None
@@ -282,6 +289,8 @@ def _writer_pool(
         env = opencode.server_env(work, config_path, route, extra)
         with opencode.OpencodeServer(run.deps.settings.opencode_binary, work, env) as server:
             pool = sessions.ChapterSessions(server, work, ledger, cap, config.context)
+            if streams is not None:
+                pool.watch_draft = streams.bind
             pool.read_agents = readers
             generator = local_ark.generate_image if local_ark else mini_bridge.generate_image
             yield pool, _metered(generator, ledger, meter)
@@ -462,7 +471,7 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         # 新开的或续跑重新排队的一轮：在 AG-UI 里各算一次运行
         run.event("开始", "运行开始。", ag=ag.run_started(run_id))
     run.set_status(STAGE_STATUS[stage], error=None)
-    run = replace(run, attempt=flow_projection.writer_token(stage, attempt))
+    run = replace(run, attempt=f"{stage}#{attempt}")
     run.event(
         "阶段",
         f"开始{stage}阶段（第 {attempt} 次）",
@@ -551,7 +560,6 @@ def _finish(run: _Run, run_dir: Path) -> None:
         )  # fmt: skip
         raise StageFailedError(message) from error
     job = run.files.load()
-    # 交付状态、结束事件、树的终态同一事务提交：不会出现“已交付但树还在进行中”
     run.terminal(
         DELIVERED, END_LABEL, "运行完成，Word 已交付并已写入账本。",
         ag=ag.run_finished(
@@ -670,9 +678,8 @@ def create_run(
     run_dir = deps.settings.projects_dir / new.run_id
     files = RunFiles(run_dir)
     if prepare_input is not None and files.path.is_file():
-        # 输入和初始状态都已落盘，上一次可能只剩账本登记或建树未完成。
+        # 输入和初始状态都已落盘，上一次可能只剩账本登记未完成。
         _register_run(deps, run_dir)
-        flow_projection.declare_baseline(deps.db, new.run_id, strict=deps.flow_strict)
         return files.load()
     scenario = dict(new.scenario)
     if new.replay is not None:
@@ -688,6 +695,7 @@ def create_run(
         raise materials.InvalidPayloadError("资料用法须为 auto、library 或 full。")
     job: dict[str, Any] = {
         "id": new.run_id,
+        "journal_version": 1,
         "created": _now().isoformat(timespec="seconds"),
         "events": [],
         **stamp,
@@ -722,7 +730,6 @@ def create_run(
         prepare_input(run_dir)
     write_json(files.path, {k: v for k, v in job.items() if v is not None})
     _register_run(deps, run_dir)
-    flow_projection.declare_baseline(deps.db, new.run_id, strict=deps.flow_strict)
     return files.load()
 
 

@@ -107,6 +107,7 @@ def _scale(diagnosis: dict[str, Any] | None) -> tuple[int | None, int | None]:
 def _fill_run(run: Run, status: dict[str, Any], diagnosis: Any) -> None:
     chars, tables = _scale(diagnosis)
     finished = (diagnosis or {}).get("finished")
+    run.journal_version = status.get("journal_version")
     run.scenario = status.get("name") or "未命名"
     run.customer = status.get("customer")
     run.status = status.get("status") or "unknown"
@@ -330,6 +331,8 @@ def sync_run(
         Event(
             run_id=run_id,
             at=_time(e.get("time"), started),
+            run_seq=e.get("seq") if "writer" in e else None,
+            writer=e.get("writer"),
             tag=e.get("label") or "",
             message=e.get("message") or "",
             kind=(e.get("ag") or {}).get("type"),

@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
@@ -41,9 +42,13 @@ from presales.pipeline.stages import (
     estimate_cost,
     requeue_failed,
 )
+from presales.probe.archive import read_archive
+from presales.probe.journal import catch_up
 from presales.provenance import stamp
 from presales.runtime.sessions import Ledger
+from presales.service.board_replay import board_replay
 from presales.service.bus import EventBus
+from presales.service.business_flow import BusinessView, input_nodes, intake_canvas
 from presales.settings import PROJECT_ROOT
 from presales.storage import flow_store, stage_store
 from presales.storage.files import read_json
@@ -150,29 +155,27 @@ def _sse(entry: dict[str, Any]) -> str:
     return f"id: {entry.get('seq', '')}\nevent: progress\ndata: {data}\n\n"
 
 
-def _stream(services: Services, run_id: str, files: RunFiles, after: int) -> Iterator[str]:
+def _stream(run_dir: Path, after: int) -> Iterator[str]:
     """先补发 after 之后的历史事件，再接实时事件；运行结束就收尾。"""
-    with services.bus.subscribe(run_id) as next_event:
-        last = after
-        terminal_seen = False
-        while True:
-            job = files.load()
-            entries = job["events"]
-            for entry in entries[last + 1 :]:
-                last = entry.get("seq", last + 1)
-                yield _sse(entry)
-            terminal = job["status"] in TERMINAL
-            # 状态先落盘，结束事件随后追加。给正在结束的运行一次补发机会。
-            if terminal and (terminal_seen or (entries and entries[-1]["label"] == END_LABEL)):
-                yield "event: complete\ndata: {}\n\n"
-                return
-            terminal_seen = terminal
-            # 总线用于唤醒，磁盘是原始记录。心跳前也会回读，补上遗漏的通知。
-            for _ in range(1 if terminal else _KEEPALIVE_TICKS):
-                if next_event() is not None:
-                    break
-            else:
-                yield ": ping\n\n"
+    last = after
+    idle = 0
+    terminal_seen = False
+    while True:
+        job = read_archive(run_dir)
+        entries = job["events"]
+        for entry in entries[last + 1 :]:
+            last = entry.get("seq", last + 1)
+            idle = 0
+            yield _sse(entry)
+        terminal = job["status"] in TERMINAL
+        if terminal and (terminal_seen or (entries and entries[-1]["label"] == END_LABEL)):
+            yield "event: complete\ndata: {}\n\n"
+            return
+        terminal_seen = terminal
+        idle += 1
+        if idle % _KEEPALIVE_TICKS == 0:
+            yield ": ping\n\n"
+        time.sleep(1.0)
 
 
 def _flow_sse(envelope: dict[str, Any]) -> str:
@@ -180,7 +183,9 @@ def _flow_sse(envelope: dict[str, Any]) -> str:
     return f"id: {envelope['seq']}\nevent: flow\ndata: {data}\n\n"
 
 
-def _flow_stream(services: Services, flow_id: str) -> Iterator[str]:
+def _flow_stream(
+    services: Services, flow_id: str, view: BusinessView | None = None
+) -> Iterator[str]:
     """容器树事件流：每次连上先发整棵树（快照），再按 seq 发之后的事件。
 
     浏览器刷新、断线重连都从快照开始，不依赖上次收到哪里；快照几十个节点，代价很小。
@@ -193,18 +198,20 @@ def _flow_stream(services: Services, flow_id: str) -> Iterator[str]:
             wake = stack.enter_context(services.bus.subscribe(flow_id))
         except Exception:  # noqa: BLE001 - 总线不可用：只靠查库
             wake = None
+        catch_up(db, flow_id)
         first = flow_store.snapshot(db, flow_id)
         if first is None:
             yield "event: missing\ndata: {}\n\n"
             return
-        yield _flow_sse(first)
+        yield _flow_sse(view.render(first) if view else first)
         last, run = first["seq"], first["event"]["snapshot"]["status"]
         idle = 0
         while run != "done":
+            catch_up(db, flow_id)
             fresh = flow_store.events_after(db, flow_id, last)
             for envelope in fresh:
                 last = envelope["seq"]
-                yield _flow_sse(envelope)
+                yield _flow_sse(view.render(envelope) if view else envelope)
                 run = _run_status_after(envelope["event"], run)
             if fresh:
                 idle = 0
@@ -248,6 +255,8 @@ def _intake(deps: StageDeps, intake_id: str) -> dict[str, Any]:
 
 def _intake_view(state: dict[str, Any]) -> dict[str, Any]:
     """给网页看的整理单：加上还待确认的条目，以及还没变成事实的原文段落编号。"""
+    inputs = input_nodes(state)
+    state = {**state, "input_nodes": inputs, "canvas_tree": intake_canvas(inputs)}
     draft = state.get("draft")
     if not draft:
         return {**state, "open_items": [], "uncited": []}
@@ -334,7 +343,7 @@ def create_app(services: Services) -> FastAPI:
     @app.get("/api/runs/{run_id}")
     def detail(run_id: str) -> dict[str, Any]:
         run_dir = _run_dir(services, run_id)
-        job = RunFiles(run_dir).load()
+        job = read_archive(run_dir)
         job["cost"] = {
             "estimate": (job.get("estimate") or {}).get("yuan"),
             "spent": Ledger(run_dir / "workspace").spent(),
@@ -353,6 +362,81 @@ def create_app(services: Services) -> FastAPI:
             ]
         return job
 
+    @app.get("/api/runs/{run_id}/board-replay")
+    def replay_board(run_id: str) -> dict[str, Any]:
+        run_dir = _run_dir(services, run_id)
+        job = read_archive(run_dir)
+        if job["status"] not in TERMINAL:
+            raise HTTPException(409, "本轮结束后可以回放。")
+        try:
+            return board_replay(run_dir, job["events"])
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+
+    @app.get("/api/runs/{run_id}/draft-files")
+    def draft_files(run_id: str) -> dict[str, dict[int, str]]:
+        logs = _run_dir(services, run_id) / "workspace/logs"
+        files: dict[str, dict[int, str]] = {}
+        for path in logs.glob("section-*-attempt-*.md"):
+            match = re.fullmatch(r"section-([\w-]+)-attempt-(\d+)\.md", path.name)
+            if match and path.is_file():
+                files.setdefault(match[1], {})[int(match[2])] = path.name
+        return files
+
+    @app.get("/api/runs/{run_id}/node-context/{node_id}")
+    def node_context(run_id: str, node_id: str, draft: int | None = None) -> dict[str, Any]:
+        run_dir = _run_dir(services, run_id)
+        logs = run_dir / "workspace/logs"
+        key = node_id.removeprefix("sec:")
+        records: list[dict[str, str]] = []
+
+        def add(title: str, text: str | None) -> None:
+            if text:
+                records.append({"title": title, "text": text})
+
+        output = None
+        if node_id == "input":
+            archive = run_dir / "input/intake.json"
+            if archive.is_file() and (drafted := read_json(archive).get("draft")):
+                output = {
+                    "title": "资料整理稿 · intake.json",
+                    "text": json.dumps(drafted, ensure_ascii=False, indent=2),
+                }
+            original = run_dir / "input/客户原文.md"
+            if original.is_file():
+                add("归档客户原文", original.read_text())
+            else:
+                add("场景交底", RunFiles(run_dir).load().get("brief"))
+        elif node_id in ("intake", "brief", "plan"):
+            brief = RunFiles(run_dir).load().get("brief")
+            if node_id == "brief" and brief:
+                output = {"title": "汇总交底 · status.json", "text": brief}
+            else:
+                add("本轮交底", brief)
+        elif node_id == "allocation":
+            plan_file = logs / "state-board.json"
+            if plan_file.is_file():
+                plan = read_json(plan_file).get("plan", {})
+                for key, section_plan in plan.get("各节", {}).items():
+                    add(f"小节 {key}", "\n".join(section_plan.get("须展开", [])))
+        elif node_id.startswith("sec:"):
+            evidence_file = logs / "section-context.json"
+            evidence = read_json(evidence_file).get(key, {}) if evidence_file.is_file() else {}
+            add("本节主述事实", evidence.get("text"))
+            add("本章共用材料", evidence.get("shared_text"))
+            if not evidence:
+                add("本轮交底", RunFiles(run_dir).load().get("brief"))
+            plan_file = logs / "state-board.json"
+            if plan_file.is_file():
+                section = read_json(plan_file).get("plan", {}).get("各节", {}).get(key, {})
+                for field in ("须展开", "不写"):
+                    add(field, "\n".join(section.get(field, [])))
+        if draft is not None and node_id.startswith("sec:") and re.fullmatch(r"[\w-]+", key):
+            path = logs / f"section-{key}-attempt-{draft}.md"
+            if path.is_file():
+                output = {"title": path.name, "text": path.read_text()}
+        return {"records": records, "output": output}
+
     @app.post("/api/runs/{run_id}/retry", status_code=202)
     def retry(run_id: str, body: RetryIn | None = None) -> dict[str, Any]:
         budget = body.budget_yuan if body else None
@@ -369,24 +453,36 @@ def create_app(services: Services) -> FastAPI:
     ) -> StreamingResponse:
         if last_event_id and last_event_id.isdigit():
             after = max(after, int(last_event_id))
-        files = RunFiles(_run_dir(services, run_id))
+        run_dir = _run_dir(services, run_id)
         return StreamingResponse(
-            _stream(services, run_id, files, after),
+            _stream(run_dir, after),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/api/flows/{flow_id}/snapshot")
-    def flow_snapshot(flow_id: str) -> dict[str, Any]:
+    def flow_snapshot(
+        flow_id: str, view: Literal["execution", "business"] = "execution"
+    ) -> dict[str, Any]:
+        if not deps.settings.probe_enabled:
+            raise HTTPException(503, "实时运行探针已关闭。")
+        catch_up(deps.db, flow_id)
         found = flow_store.snapshot(deps.db, flow_id)
         if found is None:
             raise HTTPException(404, "没有这棵容器树。")
+        if view == "business":
+            return BusinessView(_run_dir(services, flow_id)).render(found)
         return found
 
     @app.get("/api/flows/{flow_id}/stream")
-    def flow_stream(flow_id: str) -> StreamingResponse:
+    def flow_stream(
+        flow_id: str, view: Literal["execution", "business"] = "execution"
+    ) -> StreamingResponse:
+        if not deps.settings.probe_enabled:
+            raise HTTPException(503, "实时运行探针已关闭。")
+        business = BusinessView(_run_dir(services, flow_id)) if view == "business" else None
         return StreamingResponse(
-            _flow_stream(services, flow_id),
+            _flow_stream(services, flow_id, business),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -461,7 +557,7 @@ def create_app(services: Services) -> FastAPI:
             run_id = intake_flow.confirm(deps.settings, intake_id, prepare, services.enqueue)
         except (intake_flow.IntakeStateError, IntakeError) as error:
             raise HTTPException(409, str(error)) from error
-        except (OSError, RedisError) as error:
+        except (OSError, RedisError, intake_flow.IntakeQueueError) as error:
             raise HTTPException(503, "确认暂未完成，请重试同一份整理单。") from error
         job = RunFiles(_run_dir(services, run_id)).load()
         return {"id": run_id, "status": job["status"], "estimate": job.get("estimate"),

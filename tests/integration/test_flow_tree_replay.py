@@ -19,13 +19,14 @@ import random
 
 import pytest
 from tests.integration.test_stages_replay import CASSETTE, SCENARIO
-from tests.support.runs import Sink, make_deps
+from tests.support.runs import make_deps
 
 from presales import flow_projection
 from presales.domain import run_events as ag
 from presales.domain.run_id import new_run_id
 from presales.flowtree import core
 from presales.pipeline import stages
+from presales.probe.journal import catch_up
 from presales.settings import PROJECT_ROOT
 from presales.storage import flow_store, stage_store
 from presales.storage.ledger_db import Run
@@ -44,7 +45,7 @@ def _run_id(name):
 
 
 def _create(root, name):
-    deps = make_deps(root, Sink())
+    deps = make_deps(root)
     run_id = _run_id(name)
     scenario = {**json.loads(SCENARIO.read_text()), "length": 20000}
     stages.create_run(deps, stages.NewRun(scenario, run_id, stages.ReplaySource(CASSETTE)), {})
@@ -53,16 +54,18 @@ def _create(root, name):
 
 def _attach(root, name):
     """另一个进程（或重启后的 Worker）连同一个库、同一个运行目录。"""
-    deps = make_deps(root, Sink())
+    deps = make_deps(root)
     run_id = _run_id(name)
     return deps, run_id, deps.settings.projects_dir / run_id
 
 
 def _tree(deps, run_id):
+    catch_up(deps.db, run_id)
     return flow_store.snapshot(deps.db, run_id)["event"]["snapshot"]
 
 
 def _events(deps, run_id):
+    catch_up(deps.db, run_id)
     return flow_store.events_after(deps.db, run_id, 0, limit=10_000)
 
 
@@ -170,6 +173,7 @@ def _child_kill_after_delivered_commit(root, name):
 
 def test_baseline_is_drawn_before_the_run_starts(tmp_path):
     deps, run_id, _ = _create(tmp_path, "baseline")
+    catch_up(deps.db, run_id)
     first = flow_store.snapshot(deps.db, run_id)
     tree = first["event"]["snapshot"]
     assert first["seq"] == 1 and tree["status"] == "declared"
@@ -264,7 +268,7 @@ def test_kill_before_wave_checkpoint_never_shows_the_wave_done(tmp_path):
 
 
 def test_stale_executor_events_are_rejected(tmp_path):
-    deps = make_deps(tmp_path, Sink())
+    deps = make_deps(tmp_path)
     flow_projection.declare_baseline(deps.db, "F", strict=True)
 
     def send(event, writer):
@@ -287,7 +291,7 @@ def test_crash_after_delivered_commit_before_status_file(tmp_path):
     _create(tmp_path, "delivered")
     assert _in_child(_child_kill_after_delivered_commit, tmp_path, "delivered") == 9
     deps, run_id, run_dir = _attach(tmp_path, "delivered")
-    assert _tree(deps, run_id)["status"] == "done", "交付状态与树终态同一事务提交"
+    assert _tree(deps, run_id)["status"] == "done", "状态文件更新前，读端可从已提交账本恢复终态"
     with deps.db() as session:
         assert session.get(Run, run_id).status == stages.DELIVERED
     assert stages.RunFiles(run_dir).load()["status"] != stages.DELIVERED
@@ -455,6 +459,7 @@ def test_projection_bug_marks_the_tree_behind_then_rebuilds(tmp_path, monkeypatc
     monkeypatch.setattr(flow_projection, "_work_planned", buggy)
     monkeypatch.setattr(flow_store, "record", watch)
     _to_end(deps, run_id, run_dir)
+    catch_up(deps.db, run_id)
     assert seen and seen[0]["status"] == "behind", "投影出错：树标落后而不是悄悄丢事件"
     outcomes = {s["outcome"] for s in flow_store.sources(deps.db, run_id)}
     assert not outcomes & {"failed", "pending"}, "重建后全部来源都已投影"
@@ -467,7 +472,7 @@ def test_projection_bug_marks_the_tree_behind_then_rebuilds(tmp_path, monkeypatc
 
 
 def test_historical_run_without_baseline_gets_no_half_tree(tmp_path):
-    deps = make_deps(tmp_path, Sink())
+    deps = make_deps(tmp_path)
     flow_projection.observe(deps.db, "OLD", ag.step_started("stage:publish", attempt=1),
                             strict=True, writer="publish#1")  # fmt: skip
     assert flow_store.snapshot(deps.db, "OLD") is None
@@ -475,7 +480,7 @@ def test_historical_run_without_baseline_gets_no_half_tree(tmp_path):
 
 
 def test_same_event_id_is_recorded_once(tmp_path):
-    deps = make_deps(tmp_path, Sink())
+    deps = make_deps(tmp_path)
     flow_projection.declare_baseline(deps.db, "F", strict=True)
     event = ag.step_started("material")
     for _ in range(2):

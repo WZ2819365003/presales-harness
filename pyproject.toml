@@ -142,3 +142,10 @@ name = "领域层是纯逻辑：不碰数据库、缓存、对象存储和网络
 type = "forbidden"
 source_modules = ["presales.domain"]
 forbidden_modules = ["presales.storage", "presales.settings", "sqlalchemy", "redis", "boto3", "urllib", "socket"]
+
+[[tool.importlinter.contracts]]
+id = "detached-run-probe"
+name = "Agent 执行链独立于运行探针和看板投影"
+type = "forbidden"
+source_modules = ["presales.pipeline", "presales.agents", "presales.runtime", "presales.llm"]
+forbidden_modules = ["presales.probe", "presales.flow_projection", "presales.service.business_flow"]

@@ -34,7 +34,7 @@ def service(tmp_path, monkeypatch):
 
     monkeypatch.setattr(stages, "_STAGE_FUNCS", {s: fake(s) for s in stages.STAGES})
     bus = MemoryBus()
-    deps = make_deps(tmp_path, bus.publish)
+    deps = make_deps(tmp_path)
     broker = StubBroker()
     broker.emit_after("process_boot")
     locks = MemoryLocks()
@@ -150,7 +150,7 @@ def _intake_service(tmp_path, monkeypatch):
 
     monkeypatch.setattr(stages, "_STAGE_FUNCS", {s: fake(s) for s in stages.STAGES})
     bus = MemoryBus()
-    deps = make_deps(tmp_path, bus.publish)
+    deps = make_deps(tmp_path)
     deps.settings.intakes_dir = tmp_path / "intakes"
     broker = StubBroker()
     broker.emit_after("process_boot")
@@ -221,7 +221,10 @@ def test_intake_upload_draft_edit_confirm_becomes_a_run(tmp_path, monkeypatch):
         broker.close()
 
 
-def test_auto_run_writes_a_first_draft_without_waiting_for_confirmation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("queue_outage", [False, True], ids=["normal", "retry-same-run"])
+def test_auto_run_writes_a_first_draft_without_waiting_for_confirmation(
+    tmp_path, monkeypatch, queue_outage
+):
     from tests.support.intake_reply import reply
     from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
 
@@ -234,12 +237,40 @@ def test_auto_run_writes_a_first_draft_without_waiting_for_confirmation(tmp_path
         intake = client.post("/api/intakes", data={"text": "客户：海沄冷链（虚构）。"},
                              files=files).json()  # fmt: skip
         blocks = [Block.model_validate(b) for b in intake["blocks"]]
+        if queue_outage:
+            original_enqueue = broker.enqueue
+
+            def enqueue(message, **kwargs):
+                if message.queue_name == "runs":
+                    raise RedisConnectionError("offline test")
+                return original_enqueue(message, **kwargs)
+
+            monkeypatch.setattr(broker, "enqueue", enqueue)
         body = {"simulated_reply": reply(blocks), "auto_run": True}
         started = client.post(f"/api/intakes/{intake['id']}/draft", json=body)
         assert started.status_code == 202
         broker.join("intakes")
         worker.join()
         state = client.get(f"/api/intakes/{intake['id']}").json()
+        if queue_outage:
+            assert state["status"] == "drafted" and state["run_prepared"] and state["error"]
+            pending = state["pending_run"]
+            assert not state.get("run_id")
+            monkeypatch.setattr(broker, "enqueue", original_enqueue)
+            url = f"/api/intakes/{intake['id']}/confirm"
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                responses = list(pool.map(lambda _: client.post(url, json={}), range(2)))
+            assert all(r.status_code == 202 and r.json()["id"] == pending for r in responses)
+            state = client.get(f"/api/intakes/{intake['id']}").json()
+            assert state["run_id"] == pending and not state.get("error")
+            assert list(deps.settings.projects_dir.iterdir()) == [
+                deps.settings.projects_dir / pending
+            ]
+        assert state["parameter_search"] == "offline"
+        tree = client.get(f"/api/flows/{state['run_id']}/snapshot?view=business").json()
+        nodes = tree["event"]["snapshot"]["nodes"]
+        assert nodes["web"]["message"]["text"] == "模拟或录制回放，跳过联网"
+        assert [nodes[k] for k in ("input", "web", "brief")] == state["input_nodes"]
         assert state["status"] == "confirmed" and state["auto_adopted"], "有待确认项也直接开写"
         broker.join("runs")
         worker.join()

@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
-from tests.support.runs import Sink, make_deps
+from tests.support.runs import make_deps
 
 from presales.domain.run_id import new_run_id
 from presales.pipeline import stages
@@ -21,8 +21,7 @@ RUN_ID = new_run_id(datetime.now().astimezone(), b"\x02" * 10)
 
 
 def test_replayed_run_publishes_word_through_stages(tmp_path):
-    sink = Sink()
-    deps = make_deps(tmp_path, sink)
+    deps = make_deps(tmp_path)
     scenario = {**json.loads(SCENARIO.read_text()), "length": 20000}
     new = stages.NewRun(scenario, RUN_ID, stages.ReplaySource(CASSETTE))
     stages.create_run(deps, new, {"git_commit": "test"})
@@ -48,7 +47,7 @@ def test_replayed_run_publishes_word_through_stages(tmp_path):
 
 
 def _replayed_run(tmp_path, name):
-    deps = make_deps(tmp_path / name, Sink())
+    deps = make_deps(tmp_path / name)
     run_id = new_run_id(datetime.now().astimezone(), name.encode().ljust(10, b"_")[:10])
     scenario = {**json.loads(SCENARIO.read_text()), "length": 20000}
     stages.create_run(deps, stages.NewRun(scenario, run_id, stages.ReplaySource(CASSETTE)), {})

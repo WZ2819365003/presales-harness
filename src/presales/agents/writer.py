@@ -17,6 +17,7 @@ from presales.agents.context import RunContext, SectionSpec
 from presales.domain import messages, text
 from presales.domain import run_events as ag
 from presales.domain.evidence import brief_text
+from presales.domain.section import DraftPart
 from presales.gates.sections import banned_phrases, check_section, scrub
 from presales.llm.models import MODELS
 from presales.scenario.retrieval import get_contract
@@ -53,9 +54,16 @@ def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
 
 
 def _ask(
-    ctx: RunContext, spec: SectionSpec, label: str, slots: Mapping[str, str]
+    ctx: RunContext,
+    spec: SectionSpec,
+    attempt: int,
+    slots: Mapping[str, str],
+    part: int = 0,
 ) -> tuple[str, dict]:
-    return ctx.sessions.ask(spec.chapter, label, slots)
+    label = f"材料-{spec.key}-{attempt}" + (f"-续{part}" if part else "")
+    return ctx.sessions.ask(
+        spec.chapter, label, slots, draft_part=DraftPart(spec.key, attempt, part)
+    )
 
 
 def draft(
@@ -69,18 +77,19 @@ def draft(
             "。本次先返回 ## 标题行、引子段和以下单元，到最后一个列出的单元为止：\n"
             + prompts.unit_list(spec.units, 0, batch)
         )
-    raw, receipt = _ask(ctx, spec, f"材料-{spec.key}-{attempt}", request)
+    raw, receipt = _ask(ctx, spec, attempt, request)
     body = text.clean(raw, spec.heading)
     for start in range(batch, len(spec.units), batch):
         more, _ = _ask(
             ctx,
             spec,
-            f"材料-{spec.key}-{attempt}-续{start // batch}",
+            attempt,
             {
                 messages.HEAD: f"接着写 ## {spec.heading} 的以下单元，"
                 "只返回这些 ### 单元，不重复已写内容：\n"
                 + prompts.unit_list(spec.units, start, start + batch)
             },
+            part=start // batch,
         )
         body = body.rstrip() + "\n\n" + text.clean(more, spec.heading, partial=True)
     return text.clean(body, spec.heading, spec.titles), receipt
@@ -138,7 +147,6 @@ def revise(
     """
     targets = text.locate(problems, body, spec.titles)
     feedback = messages.compact_feedback(problems, ctx.config.context.budgets["退改"])
-    label = f"材料-{spec.key}-{attempt}"
     touched = list(targets) or [WHOLE]
     # 在调用模型之前发：看板要在改稿期间显示“第 n 稿写作中”，而不是改完才显示
     ctx.event(
@@ -148,10 +156,10 @@ def revise(
     )
     if not targets:
         head = f"上一稿 ## {spec.heading} 未通过检查。只改下列句子，其余保持原样，返回完整小节。"
-        raw, receipt = _ask(ctx, spec, label, {messages.HEAD: head, "退改": feedback})
+        raw, receipt = _ask(ctx, spec, attempt, {messages.HEAD: head, "退改": feedback})
         return text.clean(raw, spec.heading, spec.titles), receipt, [WHOLE]
     request = {messages.HEAD: _revision_request(spec, targets, problems), "退改": feedback}
-    raw, receipt = _ask(ctx, spec, label, request)
+    raw, receipt = _ask(ctx, spec, attempt, request)
     merged = merge_revision(spec, body, raw, targets)
     return text.clean(merged, spec.heading, spec.titles), receipt, list(targets)
 
