@@ -11,3 +11,7 @@ it("解析页面路由", () => {
   expect(parse("#/runs")).toEqual({ page: "runs" });
   expect(parse("#/runs/RUN-1")).toEqual({ page: "run", id: "RUN-1" });
 });
+
+it("opens an archived task directly in replay mode", () => {
+  expect(parse("#/tasks/RUN-1/replay")).toEqual({ page: "workspace", id: "RUN-1", replay: true });
+});

@@ -24,6 +24,7 @@ export type FlowEdge = { id: string; source: string; target: string };
 
 export type FlowState = {
   schema: string;
+  canvas?: unknown;
   version: number;
   status: RunStatus;
   /** 有来源事件没能投影时出现：树落后于实际执行，等后端重建。 */
@@ -32,7 +33,7 @@ export type FlowState = {
   edges: Record<string, FlowEdge>;
 };
 
-type PatchOp = { op: "add" | "replace" | "remove"; path: string; value?: unknown };
+export type PatchOp = { op: "add" | "replace" | "remove"; path: string; value?: unknown };
 
 export type FlowEvent =
   | { type: "STATE_SNAPSHOT"; snapshot: FlowState }

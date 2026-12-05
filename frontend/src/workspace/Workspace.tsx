@@ -2,10 +2,10 @@ import { PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { api } from "../api";
+import { api, type Intake } from "../api";
 import { Composer } from "./Composer";
 import { groupTasks, mergeTasks, type Task, type Tone } from "./tasks";
-import { TaskView } from "./TaskView";
+import { TaskView, type IntakeLaunch } from "./TaskView";
 
 const DOT: Record<Tone, string> = {
   live: "bg-primary animate-pulse motion-reduce:animate-none",
@@ -97,7 +97,7 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
 }
 
 /** 新建任务：输入框放大放在中间。发送 → 建整理单 → 开始整理 → 打开这个任务。 */
-function NewTask({ onCreated }: { onCreated: () => void }) {
+function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const send = async (text: string, files: File[]) => {
@@ -105,9 +105,7 @@ function NewTask({ onCreated }: { onCreated: () => void }) {
     setError(null);
     try {
       const intake = await api.createIntake(text, files);
-      await api.startDraft(intake.id, "doubao", undefined, true);
-      onCreated();
-      window.location.hash = `#/tasks/${intake.id}`;
+      onCreated(intake);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -130,9 +128,10 @@ function NewTask({ onCreated }: { onCreated: () => void }) {
 }
 
 /** 任务工作台（按用户手绘原型）：左栏任务列表，右侧任务名、三个标签、底部输入区和产出行。 */
-export function Workspace({ taskId }: { taskId: string | null }) {
+export function Workspace({ taskId, replay }: { taskId: string | null; replay?: boolean }) {
+  const [launch, setLaunch] = useState<IntakeLaunch | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia("(max-width: 639px)").matches);
   const load = useCallback(() => {
     Promise.all([api.runs(), api.intakes()]).then(([runs, intakes]) => setTasks(mergeTasks(runs, intakes))).catch(() => {});
   }, []);
@@ -142,11 +141,21 @@ export function Workspace({ taskId }: { taskId: string | null }) {
     return () => window.clearInterval(timer);
   }, [load]);
 
+  function openIntake(intake: Intake) {
+    setLaunch({ intake, pending: true });
+    window.location.hash = `#/tasks/${intake.id}`;
+    load();
+    const settle = (error?: string) =>
+      setLaunch((current) => current?.intake.id === intake.id ? { intake, pending: false, error } : current);
+    api.startDraft(intake.id, "doubao", undefined, true)
+      .then(() => settle(), (e: Error) => settle(e.message));
+  }
+
   return (
     <TooltipProvider>
       <div className="dark flex h-screen bg-background font-sans text-foreground antialiased">
         <Sidebar tasks={tasks} current={taskId} collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} />
-        <main className="min-w-0 flex-1">{taskId ? <TaskView id={taskId} /> : <NewTask onCreated={load} />}</main>
+        <main className="min-w-0 flex-1">{taskId ? <TaskView id={taskId} replay={replay} launch={launch?.intake.id === taskId ? launch : null} /> : <NewTask onCreated={openIntake} />}</main>
       </div>
     </TooltipProvider>
   );

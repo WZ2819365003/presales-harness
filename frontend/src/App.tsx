@@ -36,7 +36,7 @@ export function App() {
         ) : route.page === "flowSample" ? (
           <FlowSamplePage sample={route.id} />
         ) : route.page === "workspace" ? (
-          <Workspace taskId={route.id} />
+          <Workspace taskId={route.id} replay={route.replay} />
         ) : null}
       </Suspense>
     );

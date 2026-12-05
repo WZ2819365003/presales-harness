@@ -1,3 +1,5 @@
+import type { ReplayData } from "./flowtree/boardReplay";
+import type { FlowNode, FlowState } from "./flowtree/core";
 // 与 presales serve（FastAPI）对话的薄封装和数据类型。
 
 export type Status = "ok" | "待确认" | "用户确认" | "自动采用";
@@ -35,6 +37,8 @@ export type Intake = {
   blocks: Block[];
   draft?: Draft;
   context?: { layers: Record<string, Layer>; chars: number };
+  input_nodes?: FlowNode[];
+  canvas_tree?: FlowState;
   open_items: string[];
   uncited?: string[];
   simulated?: boolean;
@@ -43,8 +47,9 @@ export type Intake = {
   run_id?: string;
   /** 整理完直接开写初稿（不等人工确认）。 */
   auto_run?: boolean;
+  run_prepared?: boolean;
 };
-export type IntakeRow = {
+export type IntakeRow = Pick<Intake, "auto_run" | "run_prepared" | "error"> & {
   id: string;
   created: string;
   status: Intake["status"];
@@ -156,12 +161,16 @@ export const api = {
       json("POST", { writer, simulated_reply: simulated || null, auto_run: autoRun }),
     ),
   saveDraft: (id: string, draft: Draft) => call<Intake>(`/api/intakes/${id}/draft`, json("PUT", draft)),
-  confirm: (id: string, o: RunOptions, replay?: string) =>
+  confirm: (id: string, o?: RunOptions, replay?: string) =>
     call<{ id: string }>(
       `/api/intakes/${id}/confirm`,
       json("POST", { ...o, replay: replay ? { source: replay, nearest: true } : null }),
     ),
   runs: () => call<RunRow[]>("/api/runs"),
+  boardReplay: (id: string) => call<ReplayData>(`/api/runs/${id}/board-replay`),
+  draftFiles: (id: string) => call<Record<string, Record<number, string>>>(`/api/runs/${id}/draft-files`),
+  nodeContext: (id: string, node: string, draft?: number) =>
+    call<{ records: { title: string; text: string }[]; output?: { title: string; text: string } | null }>(`/api/runs/${id}/node-context/${encodeURIComponent(node)}${draft ? "?draft=" + draft : ""}`),
   run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
   retry: (id: string, budget: number | null) =>
     call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget })),

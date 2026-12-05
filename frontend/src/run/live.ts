@@ -6,7 +6,7 @@ import type { SectionState, StageState, Status } from "../demo/replay";
 
 export type LiveDraft = {
   draft: number;
-  outcome: "returned" | "expand" | "passed";
+  outcome: "returned" | "expand" | "passed" | "released";
   han: number | null;
   target: number | null;
   problems: string[];
@@ -24,6 +24,7 @@ export type LiveSection = SectionState & {
   activeSince: number | null;
   startedAt: number | null;
   excerpt: string;
+  partial?: { draft: number; parts: string[] };
 };
 
 export type Span = { start: number | null; end: number | null };
@@ -122,7 +123,9 @@ function stepped(state: LiveState, ag: AgEvent, at: number, started: boolean): v
       });
     } else {
       const han = num(meta.han);
-      s.drafts.push({ draft: num(meta.draft) ?? s.draft, outcome: "passed", han, target: num(meta.target), problems: [] });
+      const draft = num(meta.draft) ?? s.draft;
+      if (!s.drafts.some(d => d.draft === draft && d.outcome === "released"))
+        s.drafts.push({ draft, outcome: "passed", han, target: num(meta.target), problems: [] });
       Object.assign(s, {
         status: "done" as Status, note: "已通过逐节检查", passedAt: at, han, problems: [],
         excerpt: str(meta.excerpt), activeSince: null,
@@ -175,6 +178,16 @@ function stepped(state: LiveState, ag: AgEvent, at: number, started: boolean): v
 function customised(state: LiveState, ag: AgEvent, at: number): void {
   const v = (ag.value ?? {}) as Record<string, unknown>;
   switch (ag.name) {
+    case "section.text": {
+      const s = section(state, str(v.section));
+      const draft = num(v.draft);
+      const part = num(v.part);
+      if (!draft || draft !== s.draft || part === null || part < 0 || !Number.isInteger(part)) break;
+      if (s.partial?.draft !== draft) s.partial = { draft, parts: [] };
+      const parts = s.partial.parts;
+      parts[part] = (v.reset ? "" : parts[part] ?? "") + str(v.text);
+      break;
+    }
     case "section.draft": {
       const s = section(state, str(v.section));
       const rewrite = Array.isArray(v.rewrite) ? v.rewrite.length : 0;
@@ -188,7 +201,9 @@ function customised(state: LiveState, ag: AgEvent, at: number): void {
       const s = section(state, str(v.section));
       const problems = strings(v.problems);
       const expand = v.outcome === "expand";
-      s.drafts.push({ draft: num(v.draft) ?? s.draft, outcome: expand ? "expand" : "returned", han: num(v.han), target: num(v.target), problems });
+      const draft = num(v.draft) ?? s.draft;
+      s.drafts = s.drafts.filter(d => d.draft !== draft);
+      s.drafts.push({ draft, outcome: v.outcome === "released" ? "released" : expand ? "expand" : "returned", han: num(v.han), target: num(v.target), problems });
       Object.assign(s, expand
         ? { status: "expanding" as Status, note: `${num(v.han)} / ${num(v.target)} 字，扩写一次`, problems }
         : { status: "returned" as Status, note: `第 ${num(v.draft)} 稿退回`, problems });
@@ -255,15 +270,20 @@ export function eventTime(event: Pick<RunEvent, "ag" | "time">): number {
 
 /** 吃进一条事件，返回新状态（不改入参）。只有文字的事件只进事件流，不改流程状态。 */
 export function reduce(previous: LiveState, event: Partial<RunEvent>): LiveState {
+  if (!event.ag && !event.message) return previous;
+  return applyRunEvent(structuredClone(previous), event);
+}
+
+function applyRunEvent(state: LiveState, event: Partial<RunEvent>): LiveState {
   const ag = event.ag;
   const at = eventTime({ ag, time: event.time ?? "" });
-  const state: LiveState = structuredClone(previous);
+
   if (event.message) state.feed = [{ at, label: event.label ?? "", message: event.message }, ...state.feed].slice(0, FEED_SIZE);
   if (at) {
     state.first ??= at;
     state.last = at;
   }
-  if (!ag) return event.message ? state : previous;
+  if (!ag) return state;
   state.structured += 1;
   // 配图只在出图那一刻算“进行中”；下一条别的事件到来时退回“等待正文插图”
   if (state.stages.figures.status === "active" && !(ag.type === "CUSTOM" && ag.name === "figure")) {
@@ -295,5 +315,5 @@ export function reduce(previous: LiveState, event: Partial<RunEvent>): LiveState
 
 /** 一串事件的最终状态。 */
 export function liveState(events: Partial<RunEvent>[]): LiveState {
-  return events.reduce(reduce, emptyState());
+  return events.reduce(applyRunEvent, emptyState());
 }

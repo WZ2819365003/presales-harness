@@ -24,6 +24,8 @@ const UNITS: Record<string, string> = {
   系统建设投资: "元",
   固定年运营费: "元",
   系统折旧年限: "年",
+  折现率: "%",
+  测算期: "年",
 };
 const SLOTS: Record<string, string> = { "11": "站区接入示意", "21": "平台总体架构", "22": "试点推进流程" };
 const DEFAULTS: RunOptions = { length: 20000, writer: "doubao", images: "cache-first", budget_yuan: null };
@@ -354,6 +356,7 @@ function Review(props: {
 
           <section>
             <h2>测算资源</h2>
+            {!draft.resources.length && <p className="hint">原文未列明测算资源。</p>}
             {draft.resources.map((row, i) => (
               <div key={i} className={entryClass(row.status)}>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
@@ -378,6 +381,11 @@ function Review(props: {
                 </div>
               </div>
             ))}
+            {!locked && draft.resources.length < 12 && (
+              <button type="button" onClick={() => change({
+                ...draft, resources: [...draft.resources, { cells: ["", "", ""], sources: [], status: "待确认" }],
+              })}>添加资源</button>
+            )}
           </section>
 
           <section>

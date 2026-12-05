@@ -50,3 +50,21 @@ describe("实时看板只靠结构化事件还原状态", () => {
     expect(reduce(before, { ag: undefined })).toBe(before);
   });
 });
+
+it("keeps the release decision when a returned draft is accepted as a preliminary version", () => {
+  let state = emptyState();
+  for (const outcome of ["returned", "released"]) {
+    state = reduce(state, { ag: { type: "CUSTOM", name: "section.checked",
+      value: { section: "41", draft: 3, outcome, problems: ["留待修订"] } } });
+  }
+  state = reduce(state, { ag: { type: "STEP_FINISHED", stepName: "section:41", metadata: { draft: 3 } } });
+  expect(state.sections["41"]?.drafts.map(d => [d.draft, d.outcome])).toEqual([[3, "released"]]);
+});
+
+it("assembles this draft's streamed batches and resets a retried model response", () => {
+  let s = reduce(emptyState(), { ag: { type: "STEP_STARTED", stepName: "section:21", metadata: { draft: 1 } } });
+  for (const [part, reset, text, draft] of [[0,true,"首",1],[0,false,"段",1],[1,true,"旧",1],[1,true,"续写",1],[1,false,"错误稿次",2]]) {
+    s = reduce(s, {ag: {type: "CUSTOM", name: "section.text", value: {section:"21", part, reset, text, draft}}});
+  }
+  expect(s.sections["21"]?.partial?.parts).toEqual(["首段", "续写"]);
+});

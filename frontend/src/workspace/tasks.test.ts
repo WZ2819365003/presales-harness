@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IntakeRow, RunRow } from "../api";
-import { groupTasks, mergeTasks, taskKind } from "./tasks";
+import { autoStartState, groupTasks, intakeTask, mergeTasks, taskKind } from "./tasks";
 
 const run = (id: string, status: string, created: string): RunRow => ({ id, legacy_id: null, scenario: `方案 ${id}`, status, created, experiment: null });
 const intake = (id: string, status: IntakeRow["status"], created: string, run_id: string | null = null): IntakeRow => ({ id, created, status, name: `资料 ${id}`, files: [], run_id });
@@ -26,4 +26,15 @@ describe("任务列表", () => {
     expect(taskKind("IN-20261202-X")).toBe("intake");
     expect(taskKind("RUN-20261202-X")).toBe("run");
   });
+});
+
+it("已准备的自动任务可以重试入队，旧版未留错误时也有恢复入口", () => {
+  const drafted = {...intake("IN-1", "drafted", ""), auto_run: true};
+  expect(autoStartState(drafted)).toBe("starting");
+  const prepared = {...drafted, run_prepared: true};
+  expect(autoStartState(prepared)).toBe("prepared");
+  const failed = {...prepared, error: "入队失败"};
+  expect(autoStartState(failed)).toBe("retry");
+  expect(intakeTask(failed).label).toBe("入队失败");
+  expect(autoStartState({...failed, status: "confirmed"})).toBeNull();
 });

@@ -8,15 +8,15 @@ export type Route =
   | { page: "run"; id: string }
   | { page: "demo" }
   | { page: "board"; id: string }
-  | { page: "workspace"; id: string | null }
+  | { page: "workspace"; id: string | null; replay?: boolean }
   | { page: "flow"; id: string }
   | { page: "flowSample"; id: string };
 
 export function parse(hash: string): Route {
-  const [, page, id] = hash.replace(/^#\/?/, "/").split("/");
+  const [, page, id, mode] = hash.replace(/^#\/?/, "/").split("/");
   // 任务工作台是默认首页；旧页面（新建、运行记录、运行详情、整理单）仍可用原地址打开
   if (!page) return { page: "workspace", id: null };
-  if (page === "tasks") return { page: "workspace", id: id || null };
+  if (page === "tasks") return { page: "workspace", id: id || null, ...(id && mode === "replay" && { replay: true }) };
   if (page === "intakes" && id) return { page: "intake", id };
   if (page === "runs" && id) return { page: "run", id };
   if (page === "runs") return { page: "runs" };

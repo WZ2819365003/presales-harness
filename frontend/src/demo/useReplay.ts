@@ -39,5 +39,6 @@ export function useReplay(duration: number, initialSpeed = 8, atEnd = false) {
     setPlaying(true);
   }, []);
 
-  return { t, playing, speed, setSpeed, seek, toggle, restart };
+  const pause = useCallback(() => setPlaying(false), []);
+  return { t, playing, speed, setSpeed, seek, toggle, restart, pause };
 }

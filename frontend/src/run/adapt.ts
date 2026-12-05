@@ -13,7 +13,7 @@ import {
 } from "../board/model";
 import type { LiveSection, LiveState } from "./live";
 
-const OUTCOME = { returned: "退回", expand: "扩写", passed: "通过" } as const;
+const OUTCOME = { returned: "退回", expand: "扩写", passed: "通过", released: "按初稿放行" } as const;
 
 function yuan(n: number): string {
   return `¥${n.toFixed(2)}`;

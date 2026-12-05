@@ -33,7 +33,7 @@ export function Playback({
           </button>
         ))}
       </div>
-      <input type="range" min={0} max={duration} step={0.5} value={t} onChange={(e) => seek(Number(e.target.value))} aria-label="回放进度" className="w-44 accent-[var(--primary)]" />
+      <input type="range" min={0} max={duration} step="any" value={t} onChange={(e) => seek(Number(e.target.value))} aria-label="回放进度" className="w-44 accent-[var(--primary)]" />
     </>
   );
 }

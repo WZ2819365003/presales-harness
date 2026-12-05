@@ -1,6 +1,6 @@
 // 任务列表：运行和还没开跑的整理单合成一张表（已确认开跑的整理单只按它的运行出现一次）。
 
-import type { IntakeRow, RunRow } from "../api";
+import type { Intake, IntakeRow, RunRow } from "../api";
 
 export type Tone = "live" | "ok" | "warn" | "error" | "idle";
 
@@ -39,8 +39,18 @@ export function runTask(r: RunRow): Task {
   return { id: r.id, kind: "run", name: r.scenario || r.id, status: r.status, label, tone, created: r.created, tag: r.experiment || r.id.slice(-4) };
 }
 
+/** 已准备的旧任务也能用原编号重试，即使旧版本没有保存队列错误。 */
+export function autoStartState(i: Pick<Intake, "status" | "auto_run" | "run_prepared" | "error">) {
+  if (i.status !== "drafted" || !i.auto_run) return null;
+  if (i.run_prepared) return i.error ? "retry" : "prepared";
+  return i.error ? null : "starting";
+}
+
 export function intakeTask(i: IntakeRow): Task {
-  const [label, tone] = INTAKE_STATUS[i.status] ?? [i.status, "idle"];
+  const phase = autoStartState(i);
+  const [label, tone]: [string, Tone] = phase === "retry" ? ["入队失败", "warn"] :
+    phase === "prepared" ? ["等待入队", "live"] : phase === "starting" ? ["开写中", "live"] :
+    INTAKE_STATUS[i.status] ?? [i.status, "idle"];
   return { id: i.id, kind: "intake", name: i.name || i.files[0] || "文本资料", status: i.status, label, tone, created: i.created, tag: i.id.slice(-4) };
 }
 

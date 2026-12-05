@@ -44,7 +44,7 @@ export type BoardModel = {
 
 export type PanelDraft = {
   draft: number;
-  outcome: "returned" | "expand" | "passed";
+  outcome: "returned" | "expand" | "passed" | "released";
   han: number | null;
   target: number | null;
   problems: string[];
