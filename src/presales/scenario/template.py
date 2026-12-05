@@ -9,6 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from presales.domain.scenario import MODEL_DEFAULTS
 from presales.domain.text import HAN
 from presales.runtime import harness
 from presales.storage.files import write_json
@@ -86,8 +87,8 @@ CHAPTERS = (
 )
 MODEL = {
     "预设引用": "脱敏园区试算",
-    "测算期": 10,
-    "折现率": 0.08,
+    "测算期": MODEL_DEFAULTS["测算期"],
+    "折现率": MODEL_DEFAULTS["折现率"] / 100,
     "期次": [
         {"id": "试点", "投资发生年": 1, "capex占比": 1, "收益起始年": 1, "收益爬坡": [0.5, 0.85, 1]}
     ],
@@ -259,9 +260,14 @@ def prepare(work: Path, job: Mapping[str, Any], engine: Path) -> tuple[dict, dic
             {"预设名": "脱敏园区试算", "说明": "项目自有示意参数，不继承历史案例取值。"},
         )
     model = deepcopy(MODEL)
+    inputs = job.get("financial", {})
+    if "折现率" in inputs:
+        model["折现率"] = inputs["折现率"] / 100
+    if "测算期" in inputs:
+        model["测算期"] = inputs["测算期"]
     for row in model["参数"]:
-        if row["参数ID"] in job.get("financial", {}):
-            row["取值"] = job["financial"][row["参数ID"]]
+        if row["参数ID"] in inputs:
+            row["取值"] = inputs[row["参数ID"]]
     write_json(conf / "测算模型.json", model)
     facts = json.loads((conf / "数据来源.json").read_text())
     facts["登记"] = [

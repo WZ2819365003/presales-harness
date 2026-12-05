@@ -35,13 +35,12 @@ def compose(
     """把写作代理的测算口径正文与引擎数值拼成完整的测算章节。"""
     c = locked["结论"]
     p = locked["参数"]
-    flow = locked["现金流"]
     e = p["年迁移电量"]["取值"]
     spread = p["综合价差"]["取值"]
     opex = p["固定年运营费"]["取值"]
     rev = c["年收益合计"]
     capex = c["总投资"]
-    net = flow["净现金流"][2]
+    net = rev - opex
     block = body.replace(param + "\n\n", "").strip()
     title, prose = block.split("\n", 1)
     resources = resources or [
@@ -76,7 +75,7 @@ def compose(
         (
             ("收益达成率", "首年 50%，次年 85%，第三年起 100%", "按试点投产爬坡的示意设定"),
             ("投资发生", "首年一次支付", "按单期建设的示意口径"),
-            ("系统折旧年限", "10 年", "按本轮固定测算期末无残值设定"),
+            ("系统折旧年限", f"{p['系统折旧年限']['取值']:g} 年", "用于计算建设投资年化成本"),
         ),
         "两站试点的实际进入时间由验收条件决定。试算时序用来观察投资先付与收益后续释放叠加后形成的资金压力。",
     )
@@ -157,10 +156,10 @@ def register_locked(work: Path) -> None:
     cf = locked["现金流"]
     scope = ["03_成本与收益测算.md"]
     entries = [
-        ("折现率", f"{c['折现率']:.0%}", "结论.折现率"),
+        ("折现率", f"{c['折现率'] * 100:g}%", "结论.折现率"),
         ("净现值", f"{c['NPV'] / 10000:.2f} 万元", "结论.NPV"),
-        ("现金支出", f"{cf['运营成本'][2] / 10000:.2f} 万元", "现金流.运营成本"),
-        ("年度净额", f"{cf['净现金流'][2] / 10000:.2f} 万元", "现金流.净现金流"),
+        ("现金支出", f"{cf['运营成本'][-1] / 10000:.2f} 万元", "现金流.运营成本"),
+        ("年度净额", f"{cf['净现金流'][-1] / 10000:.2f} 万元", "现金流.净现金流"),
     ]
     d["登记"] = [e for e in d["登记"] if not str(e["id"]).startswith("LOCK-")]
     for i, (_name, literal, key) in enumerate(entries, 1):
@@ -182,7 +181,7 @@ def numeric_material(payload: Mapping[str, Any], fragments: Mapping[str, str]) -
     """参数表与现金流说明（含结论句），全部取自锁定载荷与引擎片段。"""
     c = payload["结论"]
     cf = payload["现金流"]
-    stable = cf["收益"][2] - cf["运营成本"][2]
+    stable = c["年收益合计"] - cf["运营成本"][-1]
     p = payload["参数"]
     rows = "\n".join(
         f"| {item} | {value} | {basis} |"
@@ -193,7 +192,7 @@ def numeric_material(payload: Mapping[str, Any], fragments: Mapping[str, str]) -
             ("建设投资", f"{wan(c['总投资'])} 万元", "设备、软件、施工及调试的一次性投入"),
             ("固定年运营费用", f"{wan(p['固定年运营费']['取值'])} 万元",
              "平台维护、运维及人工等年度固定支出"),
-            ("折现率", f"{c['折现率']:.0%}", "净现值计算采用的年折现率"),
+            ("折现率", f"{c['折现率'] * 100:g}%", "净现值计算采用的年折现率"),
             ("测算期", f"{cf['测算期']} 年", "现金流测算年限"),
         )
     )  # fmt: skip
@@ -204,11 +203,13 @@ def numeric_material(payload: Mapping[str, Any], fragments: Mapping[str, str]) -
         + "\n\n年迁移电量指具备错峰条件的用电量，综合价差以迁移前后的有效电费差为准。"
     )
     output = fragments["8"].replace("默认口径逐年现金流测算", "自用时段迁移逐年现金流测算")
+    pay = c["静态回收期"]
+    payback = f"静态投资回收期为 {pay:.2f} 年" if pay is not None else "测算期内未收回投资"
     conclusion = (
         f"稳定运营年收益为 {wan(c['年收益合计'])} 万元，固定运营现金支出为 "
-        f"{wan(cf['运营成本'][2])} 万元，年度净现金流为 {wan(stable)} 万元。"
+        f"{wan(cf['运营成本'][-1])} 万元，年度净现金流为 {wan(stable)} 万元。"
         "年化折旧口径与现金流支出口径分列，初始投资已在发生年一次扣除。"
-        f"试算静态投资回收期为 {c['静态回收期']:.2f} 年，净现值为 {wan(c['NPV'])} 万元。"
+        f"{payback}，净现值为 {wan(c['NPV'])} 万元。"
     )
     cash_table = (
         "投资、收益爬坡、运营支出和累计净现金流的关系如下表所示。\n" + output + "\n\n" + conclusion

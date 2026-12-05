@@ -24,12 +24,17 @@ def _number(cell: str) -> float:
     return 0.0 if cell.strip() in _EMPTY else float(cell.replace("−", "-").replace(",", ""))
 
 
-def verify(table_rows: Sequence[Sequence[str]], locked: Mapping[str, Any]) -> tuple[int, float]:
+def verify(
+    table_rows: Sequence[Sequence[str]],
+    locked: Mapping[str, Any],
+    financial: Mapping[str, float] | None = None,
+) -> tuple[int, float]:
     """逐年核对现金流表（万元），并复算净现值。
 
     Args:
         table_rows: Word 现金流表去掉表头后的各行（首列为“第 n 年”）。
         locked: 锁定载荷的默认口径（参数、现金流、结论）。
+        financial: 运行输入中的客户参数，用来独立核对测算期与折现率。
 
     Returns:
         (核对过的单元格数, 净现值万元)
@@ -46,14 +51,24 @@ def verify(table_rows: Sequence[Sequence[str]], locked: Mapping[str, Any]) -> tu
     opex = value("固定年运营费")
     investment = value("系统建设投资")
     discount = locked["结论"]["折现率"]
+    horizon = locked["现金流"]["测算期"]
+    if financial is not None:
+        if "折现率" in financial and not math.isclose(financial["折现率"] / 100, discount):
+            raise CashflowMismatchError("锁定折现率与项目输入不一致。")
+        if "测算期" in financial and financial["测算期"] != horizon:
+            raise CashflowMismatchError("锁定测算期与项目输入不一致。")
     rows = [r for r in table_rows if _YEAR.search(r[0])]
-    if len(rows) != locked["现金流"]["测算期"]:
+    if len(rows) != horizon:
         raise CashflowMismatchError("Word 现金流日期行数与测算期不符。")
     net: list[float] = []
     for year, row in enumerate(rows):
         realized = revenue * RAMP[min(year, len(RAMP) - 1)]
         capex = investment if year == 0 else 0
-        net.append(realized - opex - capex)
+        salvage = 0.0
+        if year + 1 == horizon:
+            life = value("系统折旧年限")
+            salvage = investment * max(0.0, 1 - horizon / life)
+        net.append(realized - opex - capex + salvage)
         expected = [realized, opex, capex, net[-1], sum(net)]
         observed = [_number(cell) for cell in row[1:]]
         matches = len(observed) == COLUMNS and all(

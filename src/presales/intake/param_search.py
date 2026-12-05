@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
-from presales.domain.scenario import FINANCIAL_FIELDS, FINANCIAL_UNITS
+from presales.domain.scenario import FINANCIAL_FIELDS, FINANCIAL_UNITS, MODEL_DEFAULTS
 from presales.intake.models import SECTIONS, Draft, Param
 
 WebAsk = Callable[[str], Mapping[str, Any]]
@@ -37,7 +37,11 @@ _JSON = re.compile(r"\{.*\}", re.S)
 
 def missing(draft: Draft) -> list[str]:
     """资料里没找到数值的测算参数（数值为空）。"""
-    return [name for name, p in draft.financial.items() if p.value is None]
+    return [
+        name
+        for name, p in draft.financial.items()
+        if p.value is None and name not in MODEL_DEFAULTS
+    ]
 
 
 def prompt(draft: Draft, names: Sequence[str]) -> str:

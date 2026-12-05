@@ -71,9 +71,8 @@ def create(work: Path, payload: dict, names: dict[str, str]) -> list[dict]:
     dest = work / "project/素材库/AI生图"
     cf = payload["现金流"]
     fig, ax = plt.subplots(figsize=(7.3, 3.3))
-    stable = len(cf["年份"]) - 2
-    rev = cf["收益"][stable] / 10000
-    cost = cf["运营成本"][stable] / 10000
+    rev = payload["结论"]["年收益合计"] / 10000
+    cost = cf["运营成本"][-1] / 10000
     amounts = [rev, cost, rev - cost]
     bars = ax.bar(
         ["稳定年收益", "固定现金支出", "稳定年净现金流"],
@@ -92,14 +91,15 @@ def create(work: Path, payload: dict, names: dict[str, str]) -> list[dict]:
     ax.axhline(0, color="#7d8e99", linewidth=1)
     ax.plot(years, cumulative, marker="o", markersize=4.5, linewidth=2.3, color=BLUE)
     pay = payload["结论"]["静态回收期"]
-    ax.scatter([pay], [0], s=46, color=ORANGE, zorder=3)
-    ax.annotate(
-        f"静态回收期 {pay:.2f} 年",
-        xy=(pay, 0),
-        xytext=(5.65, -53),
-        color=INK,
-        arrowprops={"color": ORANGE, "arrowstyle": "->"},
-    )
+    if pay is not None:
+        ax.scatter([pay], [0], s=46, color=ORANGE, zorder=3)
+        ax.annotate(
+            f"静态回收期 {pay:.2f} 年",
+            xy=(pay, 0),
+            xytext=(5.65, -53),
+            color=INK,
+            arrowprops={"color": ORANGE, "arrowstyle": "->"},
+        )
     ax.set_xlabel("测算年度（年）")
     ax.set_xticks(years)
     _style_axes(ax, "累计净现金流（万元）")

@@ -17,7 +17,7 @@ from presales.domain import length as length_rules
 from presales.domain import plan as plan_rules
 from presales.domain import run_events as ag
 from presales.domain.evidence import SectionEvidence, compile_sections
-from presales.domain.scenario import FINANCIAL_FIELDS
+from presales.domain.scenario import FINANCIAL_FIELDS, MODEL_DEFAULTS, stated_values
 from presales.figures import images, placement
 from presales.finance import report
 from presales.llm import openviking
@@ -60,15 +60,17 @@ def paths_from(settings: Settings) -> Paths:
     )
 
 
-def _check_financial(financial: Any) -> None:
-    if not isinstance(financial, dict) or set(financial) != set(FIELDS):
+def _check_financial(financial: dict) -> None:
+    if set(financial) - FIELDS.keys() or FIELDS.keys() - financial.keys() - MODEL_DEFAULTS.keys():
         raise InvalidPayloadError("请填写完整的试算参数。")
-    for key, (low, high) in FIELDS.items():
-        value = financial[key]
+    for key, value in financial.items():
+        low, high = FIELDS[key]
         if type(value) not in (int, float) or not low <= value <= high:
             raise InvalidPayloadError(f"{key}超出试算范围。")
     if not isinstance(financial["系统折旧年限"], int):
         raise InvalidPayloadError("折旧期须为整年。")
+    if "测算期" in financial and type(financial["测算期"]) is not int:
+        raise InvalidPayloadError("测算期须为整年。")
 
 
 def _check_images(found: Any, slots: set[str]) -> None:
@@ -117,11 +119,24 @@ def validate_payload(payload: Mapping[str, Any], config: AppConfig) -> dict[str,
     Raises:
         InvalidPayloadError: 不完整或超出范围（篇幅越界时是 InvalidTargetError）。
     """
-    _check_financial(payload.get("financial"))
+    financial = payload.get("financial")
+    if not isinstance(financial, dict):
+        raise InvalidPayloadError("请填写完整的试算参数。")
+    financial = dict(financial)
+    for name in MODEL_DEFAULTS.keys() - financial.keys():
+        candidates = stated_values(name, str(payload.get("brief", "")))
+        if len(candidates) > 1:
+            raise InvalidPayloadError(f"交底中的{name}有多个取值，请在测算参数中指定。")
+        if candidates:
+            value = candidates.pop()
+            financial[name] = int(value) if value.is_integer() else value
+    _check_financial(financial)
     _check_images(payload.get("images"), set(config.figures.technical_slots))
     _check_resources(payload.get("resources"))
     return {
-        **{key: payload[key] for key in ("financial", "images", "resources")},
+        "financial": financial,
+        "images": payload["images"],
+        "resources": payload["resources"],
         "length": length_rules.validate_target(payload.get("length"), config.length),
         "figure_mode": figure_mode(payload.get("figure_mode")),
     }

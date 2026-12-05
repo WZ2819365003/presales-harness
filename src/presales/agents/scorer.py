@@ -192,7 +192,7 @@ def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> E
     output = work / "project/输出" / job["filename"]
     locked = json.loads((work / "project/配置/锁定载荷.json").read_text())["默认"]
     content = read_word(output)
-    checked, npv = cashflow.verify(content.cash_rows, locked)
+    checked, npv = cashflow.verify(content.cash_rows, locked, job.get("financial"))
     figures = json.loads((work / "logs/figures.json").read_text())
     hashes = _check_figures(work, figures, content.images)
     doubao = sum(bool(i.get("request_id")) and not i.get("placeholder") for i in figures.values())

@@ -123,6 +123,8 @@ def _cashflow(payload: dict) -> str:
         out.append(f"| 第 {y} 年 | {_wan(cf['收益'][i])} | {_wan(cf['运营成本'][i])} | {inv} "
                    f"| {neg(cf['净现金流'][i])} | {neg(cf['累计净现金流'][i])} |")
     c = payload[scope_name]["结论"]
-    out += ["", f"注：第 10 年净现金流含测算期末残值 {_wan(cf['残值'])} 万元。"
-                f"静态投资回收期 {c['静态回收期']:.2f} 年，净现值 {_wan(c['NPV'])} 万元。"]
+    pay = c["静态回收期"]
+    payback = f"静态投资回收期 {pay:.2f} 年" if pay is not None else "测算期内未收回投资"
+    out += ["", f"注：第 {cf['测算期']} 年净现金流含测算期末残值 {_wan(cf['残值'])} 万元。"
+                f"{payback}，净现值 {_wan(c['NPV'])} 万元。"]
     return "\n".join(out)
