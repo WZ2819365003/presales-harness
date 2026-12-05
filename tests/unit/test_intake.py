@@ -313,3 +313,24 @@ def test_topic_only_draft_runs_without_customer_name(blocks):
         assert job["customer"] == subject
     with pytest.raises(IntakeError, match="项目名称"):
         to_scenario(draft.model_copy(update={"name": " ", "customer": ""}))
+
+
+def test_empty_model_name_falls_back_to_user_sentence(blocks):
+    """模型没给项目名（拿不准错别字时常见）：从用户那句话取名，不让自动开写卡住。"""
+    from presales.intake.models import Block
+    from presales.intake.normalize import _topic_name
+
+    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    one = [
+        Block(
+            id="S001",
+            file="文本栏",
+            locator="第1段",
+            kind="text",
+            text="我想写一份哈尔冰数据中心的售前解决方案？",
+        )
+    ]
+    assert _topic_name(one, draft) == "哈尔冰数据中心售前解决方案"
+    long = [Block(id="S001", file="a.docx", locator="第1段", kind="text", text="很长" * 40)]
+    goal = draft.sections["目标"][0].text.rstrip("。")
+    assert _topic_name(long, draft) == goal

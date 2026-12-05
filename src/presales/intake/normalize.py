@@ -330,7 +330,10 @@ def normalize(
         reply = ask(f"整理-{attempt}", message)
         try:
             factual_blocks = [b for b in blocks if (roles or {}).get(b.file) != "历史案例"]
-            return verify(_model_draft(parse_reply(reply)), factual_blocks), compiled
+            draft = verify(_model_draft(parse_reply(reply)), factual_blocks)
+            if not draft.name.strip():
+                draft = draft.model_copy(update={"name": _topic_name(factual_blocks, draft)})
+            return draft, compiled
         except IntakeError as failure:
             error = failure
     raise IntakeError(f"整理两次都没有得到可用结果：{error}")
@@ -341,6 +344,28 @@ def _sentence(items: Sequence[Item]) -> str:
 
 
 _PROPOSAL_SUFFIX = re.compile(r"(的)?(售前)?(解决|建设|实施|技术)?(方案|建议书|项目)+$")
+
+
+_ASK_PREFIX = re.compile(
+    r"^(我|我们)?(想|要|需要|准备)?(请你?|帮我|麻烦)?(写|做|出|编写|撰写|生成)?(一份|一个|一套|份|个)?"
+)
+_TOPIC_MAX = 60
+
+
+def _topic_name(blocks: Sequence[Block], draft: Draft) -> str:
+    """模型没给项目名时，从用户那句话里取名。
+
+    "我想写一份哈尔滨数据中心的售前解决方案？" → "哈尔滨数据中心售前解决方案"；
+    原文太长或取不出时用目标的第一条。名称可在整理单里改。
+    """
+    text = " ".join(b.text.strip() for b in blocks if b.text.strip())
+    if 0 < len(text) <= _TOPIC_MAX and "\n" not in text:
+        name = _ASK_PREFIX.sub("", text.strip()).strip(" ？?。！!，,；;")
+        name = re.sub(r"的(?=(售前)?(解决|建设|实施|技术)?(方案|建议书))", "", name)
+        if name:
+            return name
+    goals = draft.sections.get("目标") or []
+    return goals[0].text.strip().rstrip("。") if goals else ""
 
 
 def _subject(name: str) -> str:
