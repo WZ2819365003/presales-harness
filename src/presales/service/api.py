@@ -43,12 +43,12 @@ from presales.pipeline.stages import (
     requeue_failed,
 )
 from presales.probe.archive import read_archive
+from presales.probe.business import BusinessView, input_nodes, intake_canvas
 from presales.probe.journal import catch_up
+from presales.probe.replay import board_replay
 from presales.provenance import stamp
 from presales.runtime.sessions import Ledger
-from presales.service.board_replay import board_replay
 from presales.service.bus import EventBus
-from presales.service.business_flow import BusinessView, input_nodes, intake_canvas
 from presales.settings import PROJECT_ROOT
 from presales.storage import flow_store, stage_store
 from presales.storage.files import read_json
@@ -402,7 +402,7 @@ def create_app(services: Services) -> FastAPI:
         return {
             "nodes": [
                 {"node": r.node, "parent": r.parent, "title": r.title,
-                 "text": r.text, "source": r.source}
+                 "text": r.text, "source": r.source, "card": r.card}
                 for r in rows
             ]
         }  # fmt: skip

@@ -351,6 +351,9 @@ def test_gate_block_releases_the_chapter_as_draft(tmp_path, monkeypatch):
     final = _assert_complete_and_consistent(deps, run_id, run_dir)
     assert final["nodes"]["gate:01"]["status"] == "done"
     assert final["nodes"]["gate:02"]["status"] == "done"
+    assert final["nodes"]["gate:02"]["meta"]["statusLabel"] == "按初稿放行"
+    assert "不一致" in final["nodes"]["gate:02"]["message"]["text"]
+    assert final["nodes"]["gate:01"]["meta"]["check"] == "检查通过"
     work = run_dir / "workspace"
     receipt = json.loads((work / "logs/chapter-02-hooks.json").read_text())
     assert "不一致" in receipt["released_with"]

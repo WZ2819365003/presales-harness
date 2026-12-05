@@ -1,26 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type NodeOutput } from "../api";
 
-/** 看板卡片的节点 ID → Tab 2 编号树里对应的节点（按原文来源文件对上）。 */
+/** 看板卡片的节点 ID → Tab 2 编号树里对应的节点（后端按卡片 id 登记在每一行上）。 */
 export function outputFor(nodes: NodeOutput[], focus?: string): string | undefined {
   if (!focus) return undefined;
-  const bySource = (part: string) => nodes.find((n) => n.source?.includes(part))?.node;
-  const fixed: Record<string, string> = {
-    input: "1.1",
-    web: "1.2",
-    intake: "1.3",
-    brief: "1.3",
-    plan: "2.1",
-    allocation: "2.2",
-    word: "5.1",
-    publish: "5.1",
-  };
-  if (fixed[focus]) return fixed[focus];
-  if (focus.startsWith("sec:")) return bySource(`section-${focus.slice(4)}.json`);
-  if (focus.startsWith("gate:")) return bySource(`chapter-${focus.slice(5)}-hooks.json`);
-  if (focus.startsWith("img:")) return bySource(`figure-jobs.json#${focus.slice(4)}`);
-  if (focus.startsWith("step:")) return "5.1";
-  return undefined;
+  const direct = nodes.find((n) => n.card === focus)?.node;
+  if (direct) return direct;
+  // 阶段容器没有单独一行：落到对应分组；出件步骤落到 Word
+  const stages: Record<string, string> = { quality: "4", publish: "5.1", release: "5.1" };
+  return stages[focus] ?? (focus.startsWith("step:") ? "5.1" : undefined);
 }
 
 /**

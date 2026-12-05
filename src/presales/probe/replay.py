@@ -8,7 +8,7 @@ from typing import Any
 
 from presales import flow_projection
 from presales.flowtree import core
-from presales.service.business_flow import business_tree, input_nodes, intake_canvas
+from presales.probe.business import business_tree, input_nodes, intake_canvas, intake_moments
 from presales.storage import flow_store
 from presales.storage.files import read_json
 
@@ -34,20 +34,32 @@ def board_replay(run_dir: Path, events: list[dict[str, Any]]) -> dict[str, Any]:
         )
         previous = tree
 
-    # This first card describes loading the archive for playback, not an agent call.
-    opening_id = "input" if archive.is_file() else "brief"
-    opening_label = "载入归档资料" if archive.is_file() else "载入场景交底"
-    opening = [dict(n) for n in initial]
-    for node in opening:
-        if node["id"] == opening_id:
-            node.update(
-                label=opening_label,
-                status="running",
-                message=core.message("replay.loading", "回放开场 · 读取本轮已有交底"),
-            )
-    frame(1.5, intake_canvas(opening), -1, opening_label)
+    intake = read_json(archive) if archive.is_file() else {}
+    moments = intake_moments(intake)
+    at = 0.0
+    last: float | None = None
+    for when, label, state in moments:
+        # 整理阶段按记下的真实时间依次出现（间隔压缩到便于观看）
+        stamp = datetime.fromisoformat(when).timestamp()
+        at += 1.5 if last is None else min(2.5, max(0.6, stamp - last))
+        last = stamp
+        frame(at, intake_canvas(input_nodes(state)), -1, label)
+    if not moments:
+        # 老任务没有整理步骤时间：开场说明是载入归档，不冒充 Agent 调用
+        opening_id = "input" if archive.is_file() else "brief"
+        opening_label = "载入归档资料" if archive.is_file() else "载入场景交底"
+        opening = [dict(n) for n in initial]
+        for node in opening:
+            if node["id"] == opening_id:
+                node.update(
+                    label=opening_label,
+                    status="running",
+                    message=core.message("replay.loading", "回放开场 · 读取本轮已有交底"),
+                )
+        frame(1.5, intake_canvas(opening), -1, opening_label)
+        at = 1.5
     raw, _ = core.apply(core.empty(), flow_projection.baseline())
-    at = 3.0
+    at += 1.5
     frame(at, business_tree(raw, inputs), -1, "交底就绪")
     last_time = None
     through = -1
@@ -57,7 +69,8 @@ def board_replay(run_dir: Path, events: list[dict[str, Any]]) -> dict[str, Any]:
         if not ag:
             continue
         try:
-            ops = flow_projection.project(raw, ag, entry.get("writer"))
+            stamped = {**ag, "timestamp": entry["time"]} if entry.get("time") else ag
+            ops = flow_projection.project(raw, stamped, entry.get("writer"))
         except flow_store.Rejected:
             continue
         changed = None

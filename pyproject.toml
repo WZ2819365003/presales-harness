@@ -148,4 +148,4 @@ id = "detached-run-probe"
 name = "Agent 执行链独立于运行探针和看板投影"
 type = "forbidden"
 source_modules = ["presales.pipeline", "presales.agents", "presales.runtime", "presales.llm"]
-forbidden_modules = ["presales.probe", "presales.flow_projection", "presales.service.business_flow"]
+forbidden_modules = ["presales.probe", "presales.flow_projection"]

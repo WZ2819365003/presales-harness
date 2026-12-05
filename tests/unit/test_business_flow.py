@@ -9,9 +9,9 @@ from tests.support.runs import make_deps, scenario
 from presales import flow_projection
 from presales.domain import run_events as ag
 from presales.flowtree import core
+from presales.probe.business import BusinessView, input_nodes
 from presales.service.api import Services, create_app
 from presales.service.bus import MemoryBus
-from presales.service.business_flow import BusinessView, input_nodes
 
 
 def test_business_view_replays_old_sources_through_gates_and_delivery(tmp_path):
@@ -143,7 +143,7 @@ def test_api_business_snapshot_matches_stream_and_keeps_execution_view(tmp_path)
 
 
 def test_canvas_shell_and_archived_node_context(tmp_path):
-    from presales.service.business_flow import intake_canvas
+    from presales.probe.business import intake_canvas
 
     shell = intake_canvas(input_nodes({"status": "extracted", "files": [], "blocks": []}))
     assert len(shell["canvas"]["stages"]) == 5
@@ -171,7 +171,7 @@ def test_canvas_shell_and_archived_node_context(tmp_path):
 
 
 def test_board_replay_reveals_written_plan_in_order(tmp_path):
-    from presales.service.board_replay import board_replay
+    from presales.probe.replay import board_replay
 
     events = [
         ag.step_started("material"),
@@ -206,7 +206,7 @@ def test_board_replay_reveals_written_plan_in_order(tmp_path):
 
 
 def test_board_replay_without_structured_history(tmp_path):
-    from presales.service.board_replay import board_replay
+    from presales.probe.replay import board_replay
 
     with pytest.raises(ValueError, match="缺少"):
         board_replay(tmp_path, [{"message": "只有旧版日志"}])

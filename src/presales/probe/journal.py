@@ -21,13 +21,15 @@ def catch_up(db: sessionmaker, run_id: str) -> None:
             return  # 原来的无树任务依然可从归档回放
         after = int(last_key[6:]) if last_key and last_key.startswith("entry:") else -1
         rows = session.execute(
-            select(Event.run_seq, Event.writer, Event.data)
+            select(Event.run_seq, Event.writer, Event.data, Event.at)
             .where(Event.run_id == run_id, Event.run_seq > after, Event.kind.is_not(None))
             .order_by(Event.run_seq)
         ).all()
     if last_key is None:
         flow_projection.declare_baseline(db, run_id, strict=True)
-    for seq, writer, data in rows:
+    for seq, writer, data, at in rows:
+        # 记录时间随来源一起存下：卡片用时只按已读到的记录算，重建时结果不变
+        stamped = {**data, "timestamp": at.isoformat()} if at else data
         flow_projection.observe(
-            db, run_id, data, strict=True, event_id=f"entry:{seq}", writer=writer
+            db, run_id, stamped, strict=True, event_id=f"entry:{seq}", writer=writer
         )

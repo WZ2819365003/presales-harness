@@ -81,6 +81,15 @@ def _now() -> datetime:
     return datetime.now().astimezone()
 
 
+def _step(state: dict[str, Any], node: str, phase: str) -> None:
+    """记一个整理步骤的时间（input 整理、web 检索、brief 交底），探针用它还原卡片出现的时刻。"""
+    steps = state.setdefault("steps", {})
+    record = steps.setdefault(node, {})
+    if phase == "started":
+        record.pop("finished", None)
+    record[phase] = _now().isoformat()
+
+
 def intake_dir(settings: Settings, intake_id: str) -> Path:
     """整理单目录。
 
@@ -191,6 +200,8 @@ def begin_drafting(
         if state["status"] in (CONFIRMED, DRAFTING) or state.get("pending_run"):
             raise IntakeStateError("正在整理或已进入确认的整理单不能重新整理。")
         state.update(status=DRAFTING, error=None, auto_run=auto_run, searching=False)
+        state.pop("steps", None)
+        _step(state, "input", "started")
         _save(settings, state)
         try:
             enqueue()
@@ -263,11 +274,18 @@ def _draft(
         if model.cassette is None and model.simulated_reply is None:
             if param_search.missing(result):
                 state["searching"] = True
+                _step(state, "input", "finished")
+                _step(state, "web", "started")
                 _save(settings, state)
             result, search_outcome = _search_missing(result, work)
+            if state.get("searching"):
+                _step(state, "web", "finished")
             missing = {k for k, p in result.financial.items() if p.value is None}
             if missing:
                 references = financial_references(missing)
+        if "finished" not in state.get("steps", {}).get("input", {}):
+            _step(state, "input", "finished")
+        _step(state, "brief", "started")
         state.update(
             status=DRAFTED,
             error=None,
@@ -385,6 +403,7 @@ def confirm(
         run_id = state.get("pending_run") or new_run_id(_now(), os.urandom(10))
         if not state.get("run_prepared"):
             state["pending_run"] = run_id
+            _step(state, "brief", "finished")
             _save(settings, state)
             confirmed = {k: v for k, v in state.items() if k not in ("pending_run", "run_prepared")}
             confirmed.update(status=CONFIRMED, run_id=run_id)

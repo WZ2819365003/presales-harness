@@ -141,6 +141,11 @@ def note(node_id: str, message: Mapping[str, Any], meta: Mapping[str, Any] | Non
     return op
 
 
+def meta(node_id: str, values: Mapping[str, Any]) -> Op:
+    """只合并展示数据（耗时、花费、检查结论等），不动状态和消息。"""
+    return {"op": "meta", "id": node_id, "meta": dict(values)}
+
+
 def replace_children(
     parent: str, nodes: Iterable[Op], edges: Iterable[Op] = (), *, force: bool = False
 ) -> Op:
@@ -244,6 +249,10 @@ def _apply_one(state: State, op: Op) -> bool:  # noqa: PLR0911 - 每种操作一
         node["message"] = _safe_dict(op["message"])
         if op.get("meta") is not None:
             node["meta"] = {**node.get("meta", {}), **_safe_dict(op["meta"])}
+        return False
+    if kind == "meta":
+        node = _node(nodes, op["id"])
+        node["meta"] = {**node.get("meta", {}), **_safe_dict(op["meta"])}
         return False
     if kind == "replace_children":
         return _replace_children(state, op)

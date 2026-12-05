@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -117,9 +118,53 @@ def input_nodes(intake: Mapping[str, Any] | None) -> list[core.Node]:
             nodes[2].setdefault("meta", {})["outputLabel"] = "汇总交底"
     if nodes[1]["status"] == "done":
         nodes[1]["meta"]["outputLabel"] = "检索结果"
+    steps = (intake or {}).get("steps") or {}
     for order, node in enumerate(nodes):
         node["order"] = order
+        times = steps.get(node["id"]) or {}
+        if times.get("started"):
+            node.setdefault("meta", {}).update(_timing(times))
     return nodes
+
+
+def _timing(times: Mapping[str, str]) -> dict[str, Any]:
+    """整理步骤的开始、结束时间 → 卡片悬停的用时。"""
+    started, finished = times.get("started", ""), times.get("finished", "")
+    elapsed = None
+    if started and finished:
+        delta = datetime.fromisoformat(finished) - datetime.fromisoformat(started)
+        elapsed = max(0, round(delta.total_seconds()))
+    return {"started": started, "finished": finished, "elapsed_s": elapsed}
+
+
+def intake_moments(intake: Mapping[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+    """按整理单记下的步骤时间，还原整理阶段的几个时刻：(时间, 说明, 当时的整理单)。
+
+    回放用它代替"载入归档资料"开场：用户资料整理、联网检索、汇总交底按真实时间依次出现。
+    老整理单没有步骤时间，返回空列表。
+    """
+    steps = intake.get("steps") or {}
+    first = (steps.get("input") or {}).get("started")
+    if not first:
+        return []
+    base = {k: v for k, v in intake.items() if k != "steps"}
+    moments: list[tuple[str, str, dict[str, Any]]] = []
+
+    def at(when: str, label: str, **state: Any) -> None:
+        done = {n: t for n, t in steps.items() if any(v and v <= when for v in t.values())}
+        clipped = {n: {k: v for k, v in t.items() if v and v <= when} for n, t in done.items()}
+        moments.append((when, label, {**base, **state, "steps": clipped}))
+
+    at(first, "整理客户资料", status="drafting", searching=False, draft=None)
+    web = steps.get("web") or {}
+    if web.get("started"):
+        at(web["started"], "联网检索缺失参数", status="drafting", searching=True, draft=None)
+    brief = steps.get("brief") or {}
+    if brief.get("started"):
+        at(brief["started"], "合并成交底", status="drafted", run_prepared=False, auto_adopted=False)
+    if brief.get("finished"):
+        at(brief["finished"], "交底已归档", status="confirmed")
+    return moments
 
 
 def _progress(nodes: list[core.Node]) -> str:
@@ -151,6 +196,12 @@ def _canvas_plan(nodes: Mapping[str, core.Node]) -> dict[str, Any]:
             },
             "quality": {"mode": "summary", "items": ["gates" if "gates" in nodes else "quality"]},
             "word": {"mode": "summary", "items": ["word"]},
+        },
+        # 卡片怎么显示也由探针给出：正面放状态、当前稿、摘要、产出；悬停只放执行摘要
+        "card": {
+            "face": ["status", "attempt", "excerpt", "output"],
+            "hover": ["status", "elapsed", "drafts", "check", "cost"],
+            "history": "cycle-left",
         },
     }
 

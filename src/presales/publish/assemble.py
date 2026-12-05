@@ -213,9 +213,12 @@ def _commit_chapters(work: Path, approved: Mapping[str, Mapping[str, str]], even
           ag=run_events.custom("gates.declared", {"chapters": list(approved)}))  # fmt: skip
     for key in approved:
         if harness_hooks.chapter_checked(work, key):
-            event("Hook", f"第 {key} 章上次已通过写后检查，复用",
-                  ag=run_events.custom("gate.chapter", {"chapter": key, "passed": True,
-                                                        "reused": True}))  # fmt: skip
+            released = harness_hooks.release_reason(work, key)
+            value = {"chapter": key, "passed": True, "reused": True}
+            if released is not None:
+                value.update(outcome="released", reason=released[-200:])
+            reused = run_events.custom("gate.chapter", value)
+            event("Hook", f"第 {key} 章上次已过写后检查，复用", ag=reused)
             continue
         event(
             "Hook",

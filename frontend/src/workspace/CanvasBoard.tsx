@@ -1,16 +1,10 @@
-import { useState } from "react";
 import {
   Check,
-  ChevronRight,
   CornerDownLeft,
   Download,
   Image as ImageIcon,
 } from "lucide-react";
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card";
+import { SummaryHover, hoverFields } from "./CardSummary";
 import { childrenOf, type FlowNode, type FlowState } from "../flowtree/core";
 import { visibleStageBoxes } from "../flowtree/canvasPlan";
 import { SectionCard } from "./SectionCard";
@@ -53,70 +47,56 @@ function NodeCard({
   compact,
   caption,
   figure,
+  hover,
 }: {
   node: FlowNode;
   detail: Pick;
   compact?: boolean;
   caption?: string;
   figure?: boolean;
+  hover?: string[];
 }) {
-  const [open, setOpen] = useState(false);
   const msg = node.message?.text;
-  const artifact = typeof node.meta?.outputLabel === "string" ? node.meta.outputLabel : undefined;
+  const artifact =
+    typeof node.meta?.outputLabel === "string"
+      ? node.meta.outputLabel
+      : undefined;
   const status =
     typeof node.meta?.statusLabel === "string"
       ? node.meta.statusLabel
       : stateText[node.status];
   return (
-    <HoverCard
-      open={open}
-      onOpenChange={setOpen}
-      openDelay={160}
-      closeDelay={200}
-    >
-      <HoverCardTrigger asChild>
-        <button
-          type="button"
-          data-node={node.id}
-          data-status={node.status}
-          className={"canvas-card" + (compact ? " compact" : "")}
-          onClick={() => detail(node)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              detail(node);
-            }
-          }}
-        >
-          <span className="canvas-label">
-            {figure && <ImageIcon size={14} />}
-            <span>{caption || node.label}</span>
-            <Mark node={node} />
-          </span>
-          <span className="canvas-status">{status}{node.attempt > 0 && ` · 第 ${node.attempt} 次`}</span>
-          {msg && <small title={msg}>{msg}</small>}
-          {artifact && <span className="canvas-output"><span>产出 · {artifact}</span>详情 ›</span>}
-        </button>
-      </HoverCardTrigger>
-      <HoverCardContent
-        side="top"
-        collisionPadding={12}
-        className="dark space-y-2 border border-border p-4 text-sm"
+    <SummaryHover node={node} fields={hover} onDetail={() => detail(node)}>
+      <button
+        type="button"
+        data-node={node.id}
+        data-status={node.status}
+        className={"canvas-card" + (compact ? " compact" : "")}
+        onClick={() => detail(node)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            detail(node);
+          }
+        }}
       >
-        <strong>{node.label}</strong>
-        <div className="text-xs text-muted-foreground">
-          {stateText[node.status]}
-          {node.attempt > 1 && " · 第 " + node.attempt + " 次尝试"}
-        </div>
-        {msg && <p>{msg}</p>}
-        <button
-          className="inline-flex items-center gap-1 text-primary"
-          onClick={() => detail(node)}
-        >
-          查看详情 <ChevronRight size={14} />
-        </button>
-      </HoverCardContent>
-    </HoverCard>
+        <span className="canvas-label">
+          {figure && <ImageIcon size={14} />}
+          <span>{caption || node.label}</span>
+          <Mark node={node} />
+        </span>
+        <span className="canvas-status">
+          {status}
+          {node.attempt > 0 && ` · 第 ${node.attempt} 次`}
+        </span>
+        {msg && <small title={msg}>{msg}</small>}
+        {artifact && (
+          <span className="canvas-output">
+            <span>产出 · {artifact}</span>详情 ›
+          </span>
+        )}
+      </button>
+    </SummaryHover>
   );
 }
 
@@ -134,6 +114,7 @@ export function CanvasBoard({
   detail: Pick;
 }) {
   const stages = visibleStageBoxes(state);
+  const hover = hoverFields(state.canvas);
   const edges = Object.values(state.edges);
   const tracks = stages
     .map(
@@ -193,6 +174,7 @@ export function CanvasBoard({
                                   section={sections?.[n.id.slice(4)]}
                                   files={files?.[n.id.slice(4)]}
                                   status={stateText[n.status]}
+                                  hover={hover}
                                   detail={detail}
                                 />
                               ) : (
@@ -200,6 +182,7 @@ export function CanvasBoard({
                                   compact
                                   key={n.id}
                                   node={n}
+                                  hover={hover}
                                   detail={detail}
                                 />
                               ),
@@ -209,7 +192,12 @@ export function CanvasBoard({
                       </div>
                     )}
                     {footer && (
-                      <NodeCard node={footer} figure detail={detail} />
+                      <NodeCard
+                        node={footer}
+                        figure
+                        hover={hover}
+                        detail={detail}
+                      />
                     )}
                   </>
                 ) : (
@@ -224,13 +212,15 @@ export function CanvasBoard({
                       <div
                         key={n.id}
                         className="canvas-slot"
-                        style={rows ? { gridRow: rows.indexOf(n.id) + 1 } : undefined}
+                        style={
+                          rows ? { gridRow: rows.indexOf(n.id) + 1 } : undefined
+                        }
                         data-next={edges.some(
                           (e) =>
                             e.source === n.id && e.target === items[j + 1]?.id,
                         )}
                       >
-                        <NodeCard node={n} detail={detail} />
+                        <NodeCard node={n} hover={hover} detail={detail} />
                         {mode === "merge" && arrow && (
                           <span className="canvas-arrow" aria-hidden>
                             {arrow.source === n.id ? "↓" : "↑"}

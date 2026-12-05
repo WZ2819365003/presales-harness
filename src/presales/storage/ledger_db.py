@@ -238,6 +238,8 @@ class NodeOutput(Base):
     source: Mapped[str | None] = mapped_column(String(300))
     """原文取自运行目录的哪个文件。"""
     sha256: Mapped[str | None] = mapped_column(String(64))
+    card: Mapped[str | None] = mapped_column(String(40))
+    """看板上对应的卡片 id（sec:11、gate:02 …），卡片"详情"按它跳过来。"""
 
 
 class Score(Base):

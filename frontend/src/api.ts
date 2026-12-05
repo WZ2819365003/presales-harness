@@ -147,6 +147,8 @@ export type NodeOutput = {
   title: string;
   text: string | null;
   source: string | null;
+  /** 看板上对应的卡片 id，卡片“详情”按它定位。 */
+  card: string | null;
 };
 
 export const api = {

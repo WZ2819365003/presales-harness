@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from presales.probe.archive import read_archive
-from presales.service.board_replay import board_replay
+from presales.probe.replay import board_replay
 
 
 def main() -> None:

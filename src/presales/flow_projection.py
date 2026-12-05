@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -165,7 +166,50 @@ def project(state: core.State, event: Mapping[str, Any], writer: str | None) -> 
         ops += _finished(state, str(event.get("stepName") or ""), meta)
     elif kind == "CUSTOM":
         ops += _custom(nodes, str(event.get("name") or ""), event.get("value") or {})
+    if event.get("timestamp"):
+        ops += _stamps(nodes, ops, str(event["timestamp"]))
     return ops
+
+
+def _stamps(nodes: Mapping[str, Any], ops: list[core.Op], at: str) -> list[core.Op]:
+    """卡片悬停要的用时：探针读记录时带上记录时间，节点进入进行中记开始，收尾记结束。
+
+    只用当时已读到的记录，回放到哪一帧就显示到哪一帧的用时。
+    """
+    stamped: list[core.Op] = []
+    seen: set[str] = set()
+    for op in ops:
+        target = op.get("id")
+        if op.get("op") != "status" or target not in nodes or target in seen:
+            continue
+        seen.add(target)
+        node, value = nodes[target], op["status"]
+        # 退回后重写仍算同一张卡片的用时，不重新计时
+        if value == "running" and node["status"] not in ("running", "returned"):
+            stamped.append(core.meta(target, {"started": at, "finished": "", "elapsed_s": 0}))
+        elif value in core.FINISHED and node["status"] not in core.FINISHED:
+            started = (node.get("meta") or {}).get("started")
+            elapsed = _seconds(started, at) if started else None
+            stamped.append(core.meta(target, {"finished": at, "elapsed_s": elapsed}))
+    return stamped
+
+
+def _seconds(start: str, end: str) -> int | None:
+    try:
+        delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+    except ValueError:
+        return None
+    return max(0, round(delta.total_seconds()))
+
+
+def _model_call(nodes: Mapping[str, Any], value: Mapping[str, Any]) -> list[core.Op]:
+    """按写作身份（节、稿次）把每次模型调用的花费累加到小节卡片上。"""
+    target = section_id(str(value.get("section"))) if value.get("section") else None
+    if target is None or target not in nodes:
+        return []
+    old = (nodes[target].get("meta") or {}).get("cost_yuan") or 0.0
+    cost = float(value.get("cost") or 0.0)
+    return [core.meta(target, {"cost_yuan": round(old + cost, 6)})]
 
 
 def _claim(state: core.State, event: Mapping[str, Any], writer: str | None) -> list[core.Op]:
@@ -231,6 +275,10 @@ def _finished(state: core.State, name: str, meta: Mapping[str, Any]) -> list[cor
     if target is None or target not in nodes:
         return []
     ops = [status(target, "done", _finished_message(target, meta))]
+    if target.startswith("sec:"):
+        released = (nodes[target].get("meta") or {}).get("check") == "按初稿放行"
+        card = {"draft": meta.get("draft")} if meta.get("draft") else {}
+        ops.append(core.meta(target, card if released else {**card, "check": "检查通过"}))
     if name.startswith(ag.STAGE):
         ops = _settle(state, target) + ops
     return ops
@@ -312,6 +360,8 @@ def _custom(  # noqa: PLR0911, PLR0912 - 每种业务事件一个分支，平铺
 ) -> list[core.Op]:
     if name == "work.planned":
         return _work_planned(value)
+    if name == "model.call":
+        return _model_call(nodes, value)
     if name == "plan.reused":
         return [] if nodes[PLAN]["status"] in core.FINISHED else [
             status(PLAN, "reused", message("plan.reused", "复用检查点里的规划"))]  # fmt: skip
@@ -387,19 +437,30 @@ def _section(nodes: Mapping[str, Any], name: str, value: Mapping[str, Any]) -> l
         if nodes[target]["status"] == "returned":
             return [status(target, "running", message("section.draft", text, draft=draft))]
         return [note(target, message("section.draft", text, draft=draft))]
-    if value.get("outcome") == "returned":
+    outcome = value.get("outcome")
+    check = {"passed": "检查通过", "released": "按初稿放行", "returned": "退回修改",
+             "expand": "篇幅不足，扩写"}.get(str(outcome), "")  # fmt: skip
+    card = core.meta(target, {"check": check, "draft": draft})
+    if outcome == "returned":
         return [
             status(
                 target,
                 "returned",
                 message("section.returned", f"第 {draft} 稿退回修改", draft=draft),
-            )
+            ),
+            card,
         ]
-    if value.get("outcome") == "released":
+    if outcome == "released":
         return [
-            note(target, message("section.released", f"第 {draft} 稿后按初稿放行", draft=draft))
+            note(target, message("section.released", f"第 {draft} 稿后按初稿放行", draft=draft)),
+            card,
         ]
-    return [note(target, message("section.expand", f"第 {draft} 稿篇幅不足，扩写", draft=draft))]
+    if outcome == "passed":
+        return [card]
+    return [
+        note(target, message("section.expand", f"第 {draft} 稿篇幅不足，扩写", draft=draft)),
+        card,
+    ]
 
 
 def _figures_declared(value: Mapping[str, Any]) -> list[core.Op]:
@@ -444,11 +505,23 @@ def _gate(nodes: Mapping[str, Any], value: Mapping[str, Any]) -> list[core.Op]:
     if value.get("phase") == "started":
         return [status(target, "running", message("gate.started", "写后检查中")),
                 *_running_chain(nodes, target)]  # fmt: skip
-    if value.get("reused"):
-        return [status(target, "reused", message("gate.reused", "上次已通过"))]
-    if value.get("passed"):
-        return [status(target, "done", message("gate.passed", "五个写后钩子通过"))]
-    return [status(target, "failed", message("gate.blocked", str(value.get("reason"))[:120]))]
+    reason = str(value.get("reason") or "")[:120]
+    meta: dict[str, Any] = {}
+    if value.get("outcome") in ("cleaned", "released"):
+        # 先判 outcome：按初稿放行也带 passed=True，不能当普通通过
+        removed = value.get("removed") or 0
+        text = "按初稿放行" + (f"，删去 {removed} 处" if removed else "")
+        text += f"：{reason}" if reason else ""
+        state, code, check = "reused" if value.get("reused") else "done", "gate.released", text
+        meta["statusLabel"] = check = "按初稿放行"
+    elif value.get("reused"):
+        state, code, text, check = "reused", "gate.reused", "上次已通过", "检查通过"
+    elif value.get("passed"):
+        state, code, text, check = "done", "gate.passed", "五个写后钩子通过", "检查通过"
+    else:
+        state, code, text, check = "failed", "gate.blocked", reason, "仍被阻断"
+    meta["check"] = check
+    return [status(target, state, message(code, text)), note(target, message(code, text), meta)]
 
 
 # ---- 入口 --------------------------------------------------------------------

@@ -174,6 +174,15 @@ def release_chapter(work: Path, chapter: str, reason: str) -> None:
                   "status": 0, "detail": reason[-500:]})  # fmt: skip
 
 
+def release_reason(work: Path, chapter: str) -> str | None:
+    """本章回执若是按初稿放行，返回当时未通过的原因；正常通过或没有回执返回 None。"""
+    try:
+        receipt = json.loads(_receipt_path(work, chapter).read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+    return receipt.get("released_with")
+
+
 def closeout(work: Path) -> str:
     """跑收尾钩子（出件预检），返回预检说明文字。"""
     output = run_hook(work, "hook_stop_dryrun", "Stop")

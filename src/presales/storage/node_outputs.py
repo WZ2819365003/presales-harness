@@ -42,6 +42,28 @@ class Output:
     source: str | None = None
 
 
+_FIXED_CARDS = {"1": "intake", "1.1": "input", "1.2": "web", "1.3": "brief", "2.1": "plan",
+                "2.2": "allocation", "3": "writing", "4": "gates", "5.1": "word"}  # fmt: skip
+
+
+def card_of(row: Output) -> str | None:
+    """这个节点对应看板上哪张卡片（卡片"详情"按它跳到 Tab 2）。"""
+    if row.node in _FIXED_CARDS:
+        return _FIXED_CARDS[row.node]
+    source = row.source or ""
+    if match := re.search(r"section-(\d+)\.json$", source):
+        return f"sec:{match[1]}"
+    if match := re.search(r"chapter-(\d+)-hooks\.json$", source):
+        return f"gate:{match[1]}"
+    if "#" in source and source.startswith("workspace/figure-jobs.json"):
+        return f"img:{source.split('#', 1)[1]}"
+    if row.parent == "3" and row.title == "配图":
+        return "figures"
+    if row.parent == "3" and (match := re.fullmatch(r"3\.(\d+)", row.node)):
+        return f"wave:{match[1]}"
+    return None
+
+
 def _read(path: Path) -> str | None:
     return path.read_text() if path.is_file() else None
 
@@ -309,6 +331,7 @@ def sync_outputs(session: Session, run_id: str, run_dir: Path) -> int:
             parent=o.parent,
             position=i,
             title=o.title,
+            card=card_of(o),
             text=o.text,
             source=o.source,
             sha256=hashlib.sha256(o.text.encode()).hexdigest() if o.text else None,
