@@ -77,3 +77,24 @@ def test_doubled_field_name_is_repaired_before_parsing():
     assert plan.load_json(two)["要点"][0]["内容"] == "采购须三方比价"
     normal = '{"要点":[{"id":"K1","content":"正常的英文字段名","主述":"11"}]}'
     assert plan.load_json(normal)["要点"][0]["content"] == "正常的英文字段名", "正常写法不动"
+
+
+def test_long_cover_and_extra_units_are_trimmed_not_returned():
+    """覆盖超长、单元超数由代码规整，不退回模型（哈尔滨一句话任务三次卡在这里）。"""
+    from presales.config import load_config
+
+    rules = load_config().length
+    budget = plan.UnitBudget(20000, dict.fromkeys(KEYS, 1500), rules)
+    long_cover = "把点号、控制权、基线偏差、价差波动、平台失败、证据缺失及验收争议落到责任方，" * 2
+    value = {
+        "单元": {
+            k: [{"标题": f"单元{i}", "覆盖": long_cover} for i in range(rules.max_units + 2)]
+            for k in KEYS
+        }
+    }
+    errors = plan._check_units(value, budget)
+    assert not [e for e in errors if "格式无效" in e or "单元须为" in e]
+    rows = value["单元"]["42"]
+    assert len(rows) == rules.max_units
+    assert all(len(r["覆盖"]) <= plan.COVER_MAX_CHARS for r in rows)
+    assert rows[0]["覆盖"].endswith(("任方", "争议", "证据缺失"))

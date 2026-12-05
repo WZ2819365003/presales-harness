@@ -152,6 +152,21 @@ def _is_valid_unit(row: Any) -> bool:
     )
 
 
+def _trim_cover(row: Any) -> Any:
+    """覆盖范围超长时截到上限，尽量停在标点处（只是写作提示，不必退回重规划）。"""
+    if not isinstance(row, dict) or not isinstance(row.get("覆盖"), str):
+        return row
+    cover = row["覆盖"].strip()
+    if len(cover) <= COVER_MAX_CHARS:
+        return row
+    head = cover[:COVER_MAX_CHARS]
+    for mark in "。；，、":  # 先找句读，没有再退到顿号
+        cut = head.rfind(mark)
+        if cut >= COVER_MAX_CHARS // 2:
+            return {**row, "覆盖": head[:cut]}
+    return {**row, "覆盖": head}
+
+
 def _check_units(plan: Plan, budget: UnitBudget) -> list[str]:
     errors: list[str] = []
     table = plan.get("单元")
@@ -161,6 +176,9 @@ def _check_units(plan: Plan, budget: UnitBudget) -> list[str]:
     alloc = {}
     for key in budget.sizes:
         rows = table.get(key)
+        if isinstance(rows, list):
+            # 代码能规整的不退回模型：单元超数取前几项，覆盖超长截到上限
+            rows = table[key] = [_trim_cover(r) for r in rows[: budget.rules.max_units]]
         if not isinstance(rows, list) or not 1 <= len(rows) <= budget.rules.max_units:
             errors.append(f"{key} 的单元须为 1 至 {budget.rules.max_units} 项。")
             continue
