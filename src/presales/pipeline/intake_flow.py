@@ -64,6 +64,10 @@ class IntakeStateError(ValueError):
     """整理单不在能做这一步的状态。"""
 
 
+class IntakeQueueError(RuntimeError):
+    """运行输入已准备好，但写作任务没有成功入队。"""
+
+
 @dataclass(frozen=True)
 class IntakeModel:
     """整理用哪个模型：writer 是真实模型；cassette 是录制；simulated_reply 是模拟回复文本。"""
@@ -186,7 +190,7 @@ def begin_drafting(
         state = load(settings, intake_id)
         if state["status"] in (CONFIRMED, DRAFTING) or state.get("pending_run"):
             raise IntakeStateError("正在整理或已进入确认的整理单不能重新整理。")
-        state.update(status=DRAFTING, error=None, auto_run=auto_run)
+        state.update(status=DRAFTING, error=None, auto_run=auto_run, searching=False)
         _save(settings, state)
         try:
             enqueue()
@@ -255,8 +259,12 @@ def _draft(
         # 整理模型读到的原文原样留档：确认时随运行带走，评分以它为准而不是整理后的交底
         (settings.intakes_dir / state["id"] / CUSTOMER_TEXT).write_text(compiled.text)
         references = []
+        search_outcome = "offline"
         if model.cassette is None and model.simulated_reply is None:
-            result = _search_missing(result, work)
+            if param_search.missing(result):
+                state["searching"] = True
+                _save(settings, state)
+            result, search_outcome = _search_missing(result, work)
             missing = {k for k, p in result.financial.items() if p.value is None}
             if missing:
                 references = financial_references(missing)
@@ -267,6 +275,8 @@ def _draft(
             context={"layers": compiled.manifest, "chars": compiled.chars},
             simulated=model.simulated_reply is not None,
             financial_references=references,
+            parameter_search=search_outcome,
+            searching=False,
         )
         return _save(settings, state)
     except Exception as error:  # noqa: BLE001 - 后台异常也必须恢复整理入口
@@ -287,20 +297,22 @@ def _draft(
         return _save(settings, state)
 
 
-def _search_missing(result: Draft, work: Path) -> Draft:
+def _search_missing(result: Draft, work: Path) -> tuple[Draft, str]:
     """资料里没有的测算参数：联网检索给建议值（仍待用户认可）。搜索失败不影响整理。"""
+    if not param_search.missing(result):
+        return result, "unneeded"
     ark = load_local_ark()
-    if ark is None or not param_search.missing(result):
-        return result
+    if ark is None:
+        return result, "unconfigured"
     try:
         filled, log = param_search.fill(result, ark.web_answer)
     except MiniBridgeError as error:
         observability.log.warning("param_search_failed", error=str(error)[:200])
         write_json(work / "logs/param-search.json", {"错误": str(error)[:500]})
-        return result
+        return result, "failed"
     if log is not None:
         write_json(work / "logs/param-search.json", log)
-    return filled
+    return filled, "searched"
 
 
 def update_draft(settings: Settings, intake_id: str, edited: Draft) -> dict[str, Any]:
@@ -316,7 +328,8 @@ def update_draft(settings: Settings, intake_id: str, edited: Draft) -> dict[str,
         if state["status"] != DRAFTED or prepared:
             raise IntakeStateError("先整理出草稿，并在确认执行前修改。")
         blocks = [Block.model_validate(b) for b in state["blocks"]]
-        state["draft"] = verify(edited, blocks).model_dump()
+        factual = [b for b in blocks if state["roles"].get(b.file) != "历史案例"]
+        state["draft"] = verify(edited, factual).model_dump()
         return _save(settings, state)
 
 
@@ -341,10 +354,15 @@ def adopt_and_confirm(
         _save(settings, state)
     try:
         return confirm(settings, intake_id, prepare, enqueue)
-    except (IntakeError, IntakeStateError) as error:
+    except IntakeQueueError:
+        return None  # confirm 已在锁内写入可重试状态
+    except (ValueError, OSError) as error:
         with _lock(settings, intake_id):
             state = load(settings, intake_id)
-            state["error"] = f"没能直接开写：{error}。可在整理单里补上后开跑。"
+            if state["status"] == CONFIRMED:
+                return state["run_id"]
+            reason = str(error) if isinstance(error, ValueError) else "准备运行文件失败"
+            state["error"] = f"没能直接开写：{reason}。可在整理单里检查后重试。"
             _save(settings, state)
         return None
 
@@ -386,10 +404,15 @@ def confirm(
             prepare(scenario, run_id, attach)
             state["run_prepared"] = True
             _save(settings, state)
-        enqueue(run_id)
+        try:
+            enqueue(run_id)
+        except Exception as error:  # noqa: BLE001 - 队列适配器异常统一转为可重试状态
+            state["error"] = "写作任务暂未成功入队，资料已保留，可以重试开写。"
+            _save(settings, state)
+            raise IntakeQueueError(state["error"]) from error
         state.pop("pending_run", None)
         state.pop("run_prepared", None)
-        state.update(status=CONFIRMED, run_id=run_id)
+        state.update(status=CONFIRMED, run_id=run_id, error=None)
         _save(settings, state)
         return run_id
 
@@ -411,6 +434,9 @@ def recent(settings: Settings, limit: int = 30) -> list[dict[str, Any]]:
                     "name": name,
                     "files": [f["name"] for f in state.get("files", [])],
                     "run_id": state.get("run_id"),
+                    "auto_run": state.get("auto_run", False),
+                    "run_prepared": state.get("run_prepared", False),
+                    "error": state.get("error"),
                 }
             )
         if len(rows) >= limit:

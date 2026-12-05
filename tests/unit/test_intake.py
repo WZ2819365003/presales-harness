@@ -1,5 +1,7 @@
 """附件输入：五种来源的提取与出处、分层编译、代码核对数字、确认后转成情景。全部不花钱。"""
 
+import json
+
 import pytest
 from tests.support.intake_reply import reply
 from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
@@ -205,3 +207,95 @@ def test_blank_resource_rows_are_dropped_and_partial_ones_flagged(blocks):
     checked = verify(padded, blocks)
     assert len(checked.resources) == len(draft.resources) + 1, "全空行被丢掉"
     assert checked.resources[-1].status == "待确认", "缺栏目的行要人工确认"
+
+
+@pytest.mark.parametrize("years, rate", [(7, 6.25), (1, 0)])
+def test_customer_assumptions_reach_cashflow_and_report(tmp_path, blocks, years, rate):
+    from presales.domain import cashflow
+    from presales.finance import report
+    from presales.pipeline import materials
+    from presales.scenario import template
+    from presales.settings import PROJECT_ROOT
+
+    source = Block(
+        id="S901",
+        file="财务说明.md",
+        locator="正文",
+        kind="text",
+        text=f"折现率取{rate}%，测算期为{years}年。",
+    )
+    draft, _ = normalize([*blocks, source], lambda *_: reply(blocks, correct=True), 40000)
+    assert draft.financial["折现率"].sources == ["S901"] and not draft.open_items()
+    job = to_scenario(draft)
+    inputs = validate_payload(job, load_config())["financial"]
+    assert (inputs["折现率"], inputs["测算期"], inputs["系统折旧年限"]) == (rate, years, 10)
+    _, locked = materials.setup_project(tmp_path, job, PROJECT_ROOT / "vendor/harness")
+    assert locked["结论"]["折现率"] == rate / 100 and locked["现金流"]["测算期"] == years
+    table, cash = report.numeric_material(locked, template.cost_fragments(tmp_path))
+    assert f"| 折现率 | {rate:g}% |" in table and f"| 测算期 | {years} 年 |" in table
+    assert f"第 {years} 年净现金流含测算期末残值" in cash
+    rows = [line.strip("|").split("|") for line in cash.splitlines() if line.startswith("| 第")]
+    rows = [[c.strip() for c in row] for row in rows]
+    checked, npv = cashflow.verify(rows, locked, inputs)
+    assert checked == 5 * years and npv == pytest.approx(locked["结论"]["NPV"] / 10000)
+    with pytest.raises(cashflow.CashflowMismatchError, match="折现率"):
+        cashflow.verify(rows, locked, {**inputs, "折现率": 8})
+    with pytest.raises(cashflow.CashflowMismatchError, match="测算期"):
+        cashflow.verify(rows, locked, {**inputs, "测算期": years + 1})
+
+
+def test_old_financial_inputs_keep_defaults_and_invalid_overrides_are_rejected(blocks):
+    from presales.pipeline.materials import InvalidPayloadError
+
+    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    scenario = to_scenario(draft)
+    original = scenario["financial"]
+    assert "折现率" not in original and "测算期" not in original
+    assert validate_payload(scenario, load_config())["financial"] == original
+    for invalid in ({"测算期": 1.5}, {"测算期": 0}, {"折现率": -1}, {"折现率": True}):
+        with pytest.raises(InvalidPayloadError):
+            validate_payload({**scenario, "financial": {**original, **invalid}}, load_config())
+
+
+def test_legacy_brief_can_set_model_assumptions_without_changing_input(blocks):
+    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    job = {**to_scenario(draft), "brief": "折现率取 6%，测算期为 7 年。"}
+    values = validate_payload(job, load_config())["financial"]
+    assert values == {**job["financial"], "折现率": 6, "测算期": 7}
+    assert "折现率" not in job["financial"]
+
+
+def test_model_rate_in_wrong_unit_is_corrected_from_customer_source(blocks):
+    from presales.intake.models import Param
+
+    source = Block(id="S901", file="财务说明.md", locator="参数", kind="text", text="折现率为6%。")
+    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    draft.financial["折现率"] = Param(value=0.06, sources=[source.id])
+    verified, _ = normalize([*blocks, source], lambda *_: draft.model_dump_json(), 40000)
+    assert verified.financial["折现率"].value == 6
+    assert to_scenario(verified)["financial"]["折现率"] == 6
+
+
+def test_topic_only_reply_can_have_null_customer_and_unknown_resource_sizes():
+    source = extract_all("我想写一份哈尔滨数据中心的售前解决方案。", [], LIMITS)
+    payload = {
+        "name": "哈尔滨数据中心售前解决方案",
+        "customer": None,
+        "resources": [
+            {"cells": [f"资源{i}", None, "待补充资料或方法"], "sources": [source[0].id]}
+            for i in range(1, 13)
+        ],
+    }
+    calls = []
+
+    def ask(label, message):
+        calls.append(label)
+        return json.dumps(payload)
+
+    draft, _ = normalize(source, ask, 40000)
+    assert calls == ["整理-1"]
+    assert draft.resources == [] and draft.customer == ""
+    payload["resources"] = [{"cells": ["哈尔滨数据中心", None, ""], "sources": [source[0].id]}]
+    draft, _ = normalize(source, ask, 40000)
+    assert draft.resources[0].cells == ["哈尔滨数据中心", "", ""]
+    assert draft.resources[0].status == "待确认"

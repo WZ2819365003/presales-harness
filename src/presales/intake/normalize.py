@@ -26,7 +26,13 @@ from presales.domain.numbers import (
     untraceable_numbers,
 )
 from presales.domain.plan import balance
-from presales.domain.scenario import FIGURE_SLOT_MEANINGS, FINANCIAL_FIELDS, FINANCIAL_UNITS
+from presales.domain.scenario import (
+    FIGURE_SLOT_MEANINGS,
+    FINANCIAL_FIELDS,
+    FINANCIAL_UNITS,
+    MODEL_DEFAULTS,
+    stated_values,
+)
 from presales.domain.scoring import loads_lenient
 from presales.intake.layers import (
     Compiled,
@@ -44,6 +50,8 @@ _FINANCE_LABELS = {
     "系统建设投资": ("系统建设投资", "系统总投资", "建设投资", "初始投资"),
     "固定年运营费": ("固定年运营费", "年运营费", "固定年运维费", "年运维费"),
     "系统折旧年限": ("系统折旧年限", "折旧年限", "折旧期"),
+    "测算期": ("测算期", "测算年限"),
+    "折现率": ("折现率",),
 }
 INTAKE_SYSTEM = (
     "你是售前交底整理员。只把用户提供的原文整理成固定栏目，不新增事实、数字、日期或标准。"
@@ -72,10 +80,13 @@ def _schema() -> str:
         ' "images": {图位: {"caption": 图题, "prompt": 生图提示词}}}\n'
         '条目格式：{"text": 一句话, "sources": [出处编号]}。\n'
         f"financial 的键名严格使用引号里的字段名，不能附单位：{params}。"
-        "value 换算为基本单位（如“48 万 kWh”填 480000），"
+        "value 换算为基本单位（如“48 万 kWh”填 480000，“折现率 6.5%”填 6.5）。"
+        "测算期与折旧期分别提取，"
         "原文里找不到就填 null，不要估算。quote 照抄原文里含这个数的那半句。\n"
         f"图位固定三个：{slots}。图题不超过 30 字，提示词描述画面、不写任何数字。\n"
-        "resources 列 1 到 12 行。每个条目、参数、资源行都要写出处编号（如 S003）。"
+        "resources 只列原文提到的具体资源，最多 12 行；没有就返回 []，不要生成编号占位行。"
+        "每个条目、参数、资源行都要写出处编号（如 S003）。"
+        "客户名称和资源行缺少的文字用空字符串表示。未知测算值仍用 null。 "
         "资源行会原样进入方案的表格：确认依据只写依据的资料或方法（如“能源审计报告”"
         "“现场临时监测 14 天”），不写修正、复核、初估等整理过程。"
     )
@@ -102,9 +113,21 @@ def parse_reply(reply: str) -> Draft:
     """
     try:
         data = loads_lenient(balance(reply))
+    except ValueError as error:
+        raise IntakeError("整理回复不是可读取的 JSON 对象。") from error
+    if isinstance(data, dict):
+        if data.get("customer") is None:
+            data["customer"] = ""
+        rows = data.get("resources")
+        if isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, dict) and isinstance(row.get("cells"), list):
+                    row["cells"] = ["" if cell is None else cell for cell in row["cells"]]
+    try:
         draft = Draft.model_validate(data)
-    except (ValueError, ValidationError) as error:
-        raise IntakeError(f"整理结果不是有效 JSON：{str(error)[:200]}") from error
+    except ValidationError as error:
+        fields = [".".join(map(str, item["loc"])) for item in error.errors()[:3]]
+        raise IntakeError("整理回复的字段格式不符：" + "、".join(fields)) from error
     return draft.model_copy(update={"financial": _canonical_financial(draft.financial)})
 
 
@@ -113,7 +136,7 @@ def _field_key(name: str) -> str:
 
 
 def _canonical_financial(financial: Mapping[str, Param]) -> dict[str, Param]:
-    """接受五个固定字段的基本单位后缀，数值、单位口径与出处保持原样。"""
+    """接受测算字段的基本单位后缀，数值、单位口径与出处保持原样。"""
     aliases = {
         _field_key(alias): name
         for name, unit in FINANCIAL_UNITS.items()
@@ -146,7 +169,9 @@ def _check_param(name: str, param: Param, blocks: Mapping[str, Block]) -> Param:
         note = "原文里没找到，请填写"
     elif not sources:
         note = "没有写出处"
-    elif not traceable(param.value, texts):
+    elif not traceable(param.value, texts) and not quantity_traceable(
+        param.value, FINANCIAL_UNITS[name], texts
+    ):
         note = f"数值 {param.value:g} 与引用的原文对不上"
     elif all(blocks[s].kind == "note" for s in sources):
         note = "只出自幻灯片备注，请核对"
@@ -186,6 +211,20 @@ def _parameter_evidence(name: str, value: float, blocks: Sequence[Block]) -> lis
     return matches
 
 
+def _explicit_assumption(name: str, blocks: Sequence[Block]) -> Param | None:
+    found: dict[float, list[str]] = {}
+    for block in blocks:
+        if block.kind != "note":
+            for value in stated_values(name, block.text):
+                found.setdefault(value, []).append(block.id)
+    if len(found) == 1:
+        value, ids = next(iter(found.items()))
+        return Param(value=value, sources=ids)
+    if found:
+        return Param(note="原文有多个取值，请确认")
+    return None
+
+
 def _check_item(item: Item, blocks: Mapping[str, Block]) -> Item:
     sources = _known(item.sources, blocks)
     if not sources:
@@ -212,7 +251,17 @@ def verify(draft: Draft, blocks: Sequence[Block]) -> Draft:
     financial = {}
     for name in FINANCIAL_FIELDS:
         param = draft.financial.get(name, Param())
-        financial[name] = param if param.status == "用户确认" else _check_param(name, param, by_id)
+        checked = param if param.status == "用户确认" else _check_param(name, param, by_id)
+        if name in MODEL_DEFAULTS and checked.status == "待确认":
+            # 兼容旧格式回复，也纠正把 6% 填成 0.06 的候选值。仅采用可溯源的明确口径。
+            explicit = _explicit_assumption(name, blocks)
+            if explicit is not None:
+                checked = (
+                    _check_param(name, explicit, by_id) if explicit.value is not None else explicit
+                )
+            elif param.value is None:
+                continue
+        financial[name] = checked
     sections = {
         section: [
             i if i.status == "用户确认" else _check_item(i, by_id)
@@ -226,6 +275,14 @@ def verify(draft: Draft, blocks: Sequence[Block]) -> Draft:
         if not any(cells):
             continue  # 模型为凑满行数返回的空行，没有任何信息（2026-12-01 实跑发现）
         sources = _known(row.sources, by_id)
+        if (
+            re.fullmatch(r"资源\s*[0-9]+", cells[0])
+            and len(cells) >= 2
+            and not cells[1]
+            and not any(cells[0] in by_id[s].text for s in sources)
+            and all(c in ("", "待确认", "待补充", "待补充资料或方法") for c in cells[2:])
+        ):
+            continue  # 旧模型回复中的编号占位行，保留原文实际命名的资源。
         checked = _check_item(Item(text="｜".join(cells), sources=sources), by_id)
         status = row.status if row.status == "用户确认" else checked.status
         if len(cells) != 3 or not all(cells):  # noqa: PLR2004 - 资源行固定三栏
@@ -297,6 +354,12 @@ def to_scenario(draft: Draft) -> dict[str, Any]:
     if not draft.name.strip() or not draft.customer.strip():
         raise IntakeError("请填写项目名称和客户名称。")
     parts = [f"{s}：{_sentence(draft.sections[s])}" for s in SECTIONS if draft.sections.get(s)]
+    if missing := [
+        name
+        for name, param in draft.financial.items()
+        if param.value is None and (name in MODEL_DEFAULTS or not param.quote)
+    ]:
+        raise IntakeError("请填写测算参数：" + "、".join(missing))
     quotes = "；".join(
         f"{k}：{p.quote or format(p.value, 'g') + FINANCIAL_UNITS[k]}"
         for k, p in draft.financial.items()
