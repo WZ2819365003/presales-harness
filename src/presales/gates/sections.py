@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from presales.config import WritingConfig
@@ -62,15 +63,21 @@ INTERNAL_TERMS = (
 """
 
 
+def _hit_lines(body: str, matches: Callable[[str], object]) -> str:
+    return "、".join(f"第 {n} 行" for n, line in enumerate(body.splitlines(), 1) if matches(line))
+
+
 def _trace_problems(body: str) -> list[str]:
     """成品是交给客户的正式方案：内部的出处、修正过程和核对用语不能出现在正文里。"""
     found = [t for t in INTERNAL_TERMS if t in body]
     found += sorted(set(_BLOCK_ID.findall(body)))[:3]
     if not found:
         return []
+    lines = _hit_lines(body, lambda line: any(t in line for t in found) or _BLOCK_ID.search(line))
     return [
         f"正文出现了只该留在内部的用语或标记「{'、'.join(found)}」。成品是交给客户的正式方案："
         "只写最终采用的数字和结论，删掉出处、块号、修正和核对过程，改成正式的商务表述。"
+        f"命中位置：{lines}。"
     ]
 
 
@@ -100,7 +107,7 @@ def _superseded_problems(work: Path, body: str) -> list[str]:
             problems.append(
                 f"正文写了已被修正的旧数字「{row['旧值']}」（{row.get('对象', '')}最终采用"
                 f"「{row.get('新值', '')}」）。成品只写最终采用的数字：删掉旧数字以及新旧对比，"
-                "不要改写成“差异待核对”之类。"
+                f"不要改写成“差异待核对”之类。命中位置：{_hit_lines(body, old.search)}。"
             )
     return problems
 
@@ -112,9 +119,11 @@ def _other_customer_problems(work: Path, body: str) -> list[str]:
     named = [n for n in json.loads(path.read_text()) if n in body]
     if not named:
         return []
+    lines = _hit_lines(body, lambda line: any(n in line for n in named))
     return [
         f"正文出现了历史案例里其他客户的名称「{'、'.join(named)}」。历史案例只作写法参考："
         "删掉这句；确需表达这条经验时，直接写成本方案自己的判断和做法，不提出处。"
+        f"命中位置：{lines}。"
     ]
 
 

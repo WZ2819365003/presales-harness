@@ -81,3 +81,28 @@ def test_scrub_removes_only_sentences_that_must_not_reach_the_customer(tmp_path)
     assert "群控与检漏结合可以形成稳定节电效果。" in cleaned and "后续按月复核。" in cleaned
     assert "| 压差低于 10Pa | 暂停 |" in cleaned and "| 条件 | 处理 |" in cleaned
     assert len(removed) == 3
+
+
+def test_mixed_feedback_rewrites_every_affected_unit(tmp_path, monkeypatch):
+    from presales.config import default_config
+    from presales.domain import text
+    from presales.domain.section import SectionSpec
+
+    names = ["设备", "收益", "决策", "其他"]
+    spec = SectionSpec("41", "建议", 1, "", units=[{"标题": n} for n in names], target=600)
+    (tmp_path / "logs").mkdir()
+    (tmp_path / sections.OTHER_CUSTOMERS).write_text(json.dumps(["澜川"]))
+    (tmp_path / sections.SUPERSEDED).write_text(
+        json.dumps({"rows": [{"旧值": "520万kWh", "新值": "438万kWh"}]})
+    )
+    body = (
+        "## 建议\n客户交底给出边界。\n### 设备\n澜川的案例。\n\n\n"
+        "### 收益\n原为 520 万 kWh [S012]。\n### 决策\n"
+        + "说明实施安排。" * 25
+        + "\n### 其他\n正常内容。"
+    )
+    monkeypatch.setattr(sections, "_harness_problems", lambda *_: [])
+    problems = sections.check_section(tmp_path, spec, body, default_config().writing)
+    assert len(problems) == 4  # 仍退回缺表、别家名称、内部标记和旧数字
+    assert set(text.locate(problems, body, names)) == {text.LEAD, "设备", "收益", "决策"}
+    assert text.locate([*problems, "缺少位置信息的问题"], body, names) == []

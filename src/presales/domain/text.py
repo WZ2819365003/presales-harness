@@ -166,10 +166,13 @@ def length_advice(
     )
 
 
-def _line_owners(parts: Sequence[tuple[str, str]]) -> list[str]:
+def _line_owners(body: str) -> list[str]:
     owners: list[str] = []
-    for name, text in parts:
-        owners.extend([name] * (text.count("\n") + 2))
+    name = LEAD
+    for line in body.splitlines():
+        if line.startswith("### "):
+            name = line[4:].strip()
+        owners.append(name)
     return owners
 
 
@@ -230,11 +233,17 @@ def locate(problems: Sequence[str], body: str, titles: Sequence[str]) -> list[st
         return []
     names = [name for name, _ in parts]
     if names[1:] != list(titles):
-        return [t for t in titles if t not in names]
-    owners = _line_owners(parts)
+        # 多类问题并存时，补缺失标题不能覆盖其余意见，交给整节修订。
+        if len(problems) == 1 and problems[0].startswith("开篇必须"):
+            return [t for t in titles if t not in names]
+        return []
+    owners = _line_owners(body)
     wanted: list[str] = []
     for problem in problems:
-        for name in _units_for_problem(problem, parts[1:], owners):
+        targets = _units_for_problem(problem, parts[1:], owners)
+        if not targets:
+            return []  # 任何一条意见无法定位，都不能只改其余命中的单元
+        for name in targets:
             if name not in wanted:
                 wanted.append(name)
     return wanted
