@@ -309,8 +309,9 @@ def test_topic_only_draft_runs_without_customer_name(blocks):
         ("园区储能建设方案", "园区储能"),
         ("数据中心", "数据中心"),
     ):
-        job = to_scenario(draft.model_copy(update={"name": name, "customer": ""}))
+        job = to_scenario(draft.model_copy(update={"name": name, "customer": "", "resources": []}))
         assert job["customer"] == subject
+        assert job["resources"] == [[subject, "按测算参数估算", "待客户确认"]]
     with pytest.raises(IntakeError, match="项目名称"):
         to_scenario(draft.model_copy(update={"name": " ", "customer": ""}))
 

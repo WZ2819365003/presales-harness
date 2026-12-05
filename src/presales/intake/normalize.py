@@ -411,7 +411,9 @@ def to_scenario(draft: Draft) -> dict[str, Any]:
         "customer": customer,
         "brief": "\n".join(parts),
         "financial": financial,
-        "resources": [row.cells for row in draft.resources],
+        # 一句话需求没有资源清单：放一行按测算参数估算的占位，初稿照常出，修改轮再补
+        "resources": [row.cells for row in draft.resources]
+        or [[_subject(draft.name), "按测算参数估算", "待客户确认"]],
         "images": {k: {"caption": f.caption, "prompt": f.prompt} for k, f in draft.images.items()},
     }
 
