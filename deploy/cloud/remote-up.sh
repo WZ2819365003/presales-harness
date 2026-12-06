@@ -7,7 +7,7 @@ cd ~/presales || exit 1
 echo running > deploy.status
 {
   set -e
-  cd ~/presales/releases/$TAG/src
+  cd ~/presales/src
   mkdir -p .deploy && cp ~/presales/bin/opencode .deploy/opencode
   docker build --progress=plain -f deploy/cloud/Dockerfile -t presales-app:$TAG .
   cp deploy/cloud/compose.yml ~/presales/compose.yml
