@@ -13,9 +13,10 @@ FROM python:3.12-slim-bookworm
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple/ \
+    UV_HTTP_TIMEOUT=300 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
-    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     PRESALES_OPENCODE_BINARY=/opt/opencode/opencode
 RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources \
@@ -25,10 +26,14 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debia
  && rm -rf /var/lib/apt/lists/* \
  && pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ uv
 WORKDIR /app
+# uv.lock 里记的是官方 PyPI 地址，国内服务器下载会超时：
+# 先按锁定版本导出清单，再从阿里云镜像装（版本不变）；项目本身以可编辑方式装（配置按源码目录找）。
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv venv /opt/venv \
+ && uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requirements.txt \
+ && uv pip install -r /tmp/requirements.txt
 COPY . .
-RUN uv sync --frozen --no-dev \
+RUN uv pip install --no-deps -e . \
  && npm --prefix vendor/harness ci --registry=https://registry.npmmirror.com --no-audit --no-fund \
  && install -D -m 755 .deploy/opencode /opt/opencode/opencode && rm -rf .deploy \
  && useradd --create-home --uid 1000 app && mkdir -p .runtime && chown -R app:app /app

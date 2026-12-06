@@ -8,7 +8,7 @@ set -euo pipefail
 REF=${1:?用法：deploy.sh <git 引用> [opencode tar.gz]}
 OPENCODE_TGZ=${2:-}
 REPO='~/Developer/projects/presales-harness/repo'
-cloud() { ssh -o BatchMode=yes -J mac-mini-dev tianyi "$@"; }
+cloud() { ssh -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -J mac-mini-dev tianyi "$@"; }
 
 TAG=$(ssh mac-mini-dev "cd $REPO && git rev-parse --short=12 '$REF^{commit}'")
 SRC="presales/releases/$TAG/src"
@@ -22,11 +22,15 @@ cloud "test -x ~/presales/bin/opencode" || { echo "云上还没有 OpenCode，�
 
 cloud "rm -rf ~/$SRC && mkdir -p ~/$SRC"
 ssh mac-mini-dev "cd $REPO && git archive '$REF'" | cloud "tar -x -C ~/$SRC"
-cloud "set -e
-  cd ~/$SRC && mkdir -p .deploy && cp ~/presales/bin/opencode .deploy/opencode
-  docker build -q -f deploy/cloud/Dockerfile -t presales-app:$TAG .
-  cp deploy/cloud/compose.yml ~/presales/compose.yml
-  cd ~/presales && sed -i '/^PRESALES_TAG=/d' .env && echo PRESALES_TAG=$TAG >> .env
-  docker compose up -d --remove-orphans
-  docker compose ps --format '{{.Service}}\t{{.Status}}'"
-echo "完成：http://203.176.93.249:18085"
+# 构建和重启在云上后台跑（连接断了也继续），本地只轮询结果
+cloud "rm -f ~/presales/deploy.status"
+cloud "nohup bash ~/$SRC/deploy/cloud/remote-up.sh $TAG >/dev/null 2>&1 &"
+while :; do
+  sleep 30
+  state=$(cloud "cat ~/presales/deploy.status" 2>/dev/null || echo unreachable)
+  case $state in
+    ok) cloud "tail -8 ~/presales/deploy.log"; echo "完成：http://203.176.93.249:18085"; exit 0 ;;
+    failed) cloud "grep -n 'ERROR\|error:' ~/presales/deploy.log | tail -15"; echo "失败，完整日志在云上 ~/presales/deploy.log" >&2; exit 1 ;;
+    *) echo "$(date +%H:%M:%S) $state：$(cloud "grep -E '^#[0-9]+ \\[' ~/presales/deploy.log | tail -1 | cut -c1-90" 2>/dev/null)" ;;
+  esac
+done
