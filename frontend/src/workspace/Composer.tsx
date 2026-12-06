@@ -1,6 +1,7 @@
-import { ArrowUp, FileText, Plus, Upload, X } from "lucide-react";
+import { ArrowUp, FileText, LockKeyhole, Plus, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
+import { authStore } from "../auth";
 
 const TYPES = [".docx", ".pptx", ".xlsx", ".doc", ".ppt", ".xls", ".md", ".txt"];
 const MAX_LINES_PX = 240;
@@ -23,11 +24,14 @@ export function Composer({
   large,
   disabledNote,
   busy,
+  locked,
   onSend,
 }: {
   large?: boolean;
   disabledNote?: string;
   busy?: boolean;
+  /** 没登录：输入框锁住，点一下弹登录框。 */
+  locked?: boolean;
   onSend?: (text: string, files: File[]) => void;
 }) {
   const [text, setText] = useState("");
@@ -37,6 +41,7 @@ export function Composer({
   const depth = useRef(0);
   const picker = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  disabledNote = locked ? "登录后才能提交方案，点这里登录" : disabledNote;
   const disabled = Boolean(disabledNote) || busy;
   const canSend = !disabled && (text.trim().length > 0 || files.length > 0);
 
@@ -100,6 +105,16 @@ export function Composer({
         dragging ? "border-primary/70" : "border-white/[0.08] focus-within:border-white/[0.16]",
       )}
     >
+      {locked && (
+        <button
+          type="button"
+          onClick={authStore.askLogin}
+          aria-label="登录后才能输入，点这里登录"
+          className="absolute inset-0 z-20 flex cursor-pointer items-start justify-end rounded-[20px] p-3 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <LockKeyhole className="size-4" />
+        </button>
+      )}
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[20px] bg-background/70 text-sm text-primary">
           <span className="flex items-center gap-2"><Upload className="size-4" /> 松开即可加入附件</span>

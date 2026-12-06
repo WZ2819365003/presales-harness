@@ -1,0 +1,52 @@
+import { useSyncExternalStore } from "react";
+
+// 登录状态：令牌放在浏览器 localStorage，所有接口请求自动带上。
+// 不登录也能看回放；提交、确认、重试要登录；配 API Key、加账号只给管理员。
+
+export type Role = "admin" | "user";
+export type User = { username: string; role: Role };
+type Session = { token: string | null; user: User | null; ready: boolean; loginOpen: boolean };
+
+const KEY = "presales:token";
+let session: Session = { token: readToken(), user: null, ready: false, loginOpen: false };
+const listeners = new Set<() => void>();
+
+function readToken(): string | null {
+  try {
+    return localStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+}
+
+function set(next: Partial<Session>) {
+  session = { ...session, ...next };
+  try {
+    if (session.token) localStorage.setItem(KEY, session.token);
+    else localStorage.removeItem(KEY);
+  } catch {
+    /* 隐私模式存不了：本页有效 */
+  }
+  listeners.forEach((l) => l());
+}
+
+export const authStore = {
+  get: () => session,
+  signedIn: (token: string, user: User) => set({ token, user, ready: true, loginOpen: false }),
+  restored: (user: User | null) => set({ user, token: user ? session.token : null, ready: true }),
+  signedOut: () => set({ token: null, user: null, ready: true }),
+  /** 被锁住的输入框、按钮点一下就弹登录框。 */
+  askLogin: () => set({ loginOpen: true }),
+  closeLogin: () => set({ loginOpen: false }),
+  header: (): Record<string, string> => (session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+};
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** 当前登录的人（null = 没登录）和是否已向服务器核实过。 */
+export function useAuth(): Session {
+  return useSyncExternalStore(subscribe, authStore.get);
+}

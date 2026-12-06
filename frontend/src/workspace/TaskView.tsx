@@ -16,6 +16,7 @@ import type { FlowNode } from "../flowtree/core";
 import { useFlowTree } from "../flowtree/useFlowTree";
 import { RunBoardView } from "../run/RunBoardView";
 import { useRunBoard } from "../run/useRunBoard";
+import { authStore } from "../auth";
 import { Composer } from "./Composer";
 import { autoStartState, taskKind } from "./tasks";
 
@@ -313,7 +314,7 @@ function IntakeTask({ id, launch }: { id: string; launch: IntakeLaunch | null })
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 已读入 {intake.files.length} 个附件{intake.blocks.length ? `、${intake.blocks.length} 段原文` : ""}。整理会调用模型提炼事实并核对数字，约 0.2 元。
               </p>
-              <button type="button" onClick={startDraft} className="mt-4 inline-flex rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
+              <button type="button" onClick={() => (authStore.get().user ? startDraft() : authStore.askLogin())} className="mt-4 inline-flex rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
                 开始整理
               </button>
             </div>
@@ -324,7 +325,7 @@ function IntakeTask({ id, launch }: { id: string; launch: IntakeLaunch | null })
           ) : prepared ? (
             <div className="max-w-xl space-y-3">
               <p role="status" className="text-sm">{retryError || intake.error || "写作任务已准备好，正在等待入队。"}</p>
-              <button type="button" disabled={retrying} onClick={retryStart}
+              <button type="button" disabled={retrying} onClick={() => (authStore.get().user ? retryStart() : authStore.askLogin())}
                 className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
                 {retrying ? "正在重试……" : "重试开写"}
               </button>

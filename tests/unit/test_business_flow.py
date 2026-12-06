@@ -4,6 +4,7 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.support.auth import sign_in
 from tests.support.runs import make_deps, scenario
 
 from presales import flow_projection
@@ -125,7 +126,7 @@ def test_archived_sources_before_and_after_confirmation(tmp_path):
 
 def test_api_business_snapshot_matches_stream_and_keeps_execution_view(tmp_path):
     deps = make_deps(tmp_path)
-    client = TestClient(create_app(Services(deps, MemoryBus(), lambda _: None)))
+    client = sign_in(TestClient(create_app(Services(deps, MemoryBus(), lambda _: None))), deps)
     run_id = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
     from presales.pipeline.stages import RunFiles, _Run
 
@@ -151,7 +152,7 @@ def test_canvas_shell_and_archived_node_context(tmp_path):
     assert writing == {"mode": "lanes", "items": [], "reserve": 2, "footer": "figures"}
     assert {"input->brief", "web->brief", "plan->allocation"} <= shell["edges"].keys()
     deps = make_deps(tmp_path)
-    client = TestClient(create_app(Services(deps, MemoryBus(), lambda _: None)))
+    client = sign_in(TestClient(create_app(Services(deps, MemoryBus(), lambda _: None))), deps)
     run_id = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
     logs = deps.settings.projects_dir / run_id / "workspace/logs"
     logs.mkdir(parents=True, exist_ok=True)

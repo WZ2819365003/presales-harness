@@ -158,11 +158,44 @@ def read_web_answer(data: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def load_local_ark() -> LocalArk | None:
-    """读取本机 .env 或环境变量中的豆包配置。"""
+KeySource = Callable[[str], str | None]
+_key_source: KeySource | None = None
+
+
+def use_key_source(source: KeySource | None) -> None:
+    """登记“网页配置的密钥”从哪读（服务启动时由 service 层登记，读数据库）。"""
+    global _key_source  # noqa: PLW0603 - 进程级登记一次
+    _key_source = source
+
+
+def resolve_key(purpose: str = "writer", source: KeySource | None = None) -> tuple[str, str]:
+    """返回（密钥, 来源）。来源：网页配置 / .env / 沿用写作 key / 空串（没配）。
+
+    写作：网页配置 → .env 的 ARK_API_KEY。画图：网页配置 → 沿用写作那把。
+    source 不传就用服务启动时登记的那个。
+    """
+    source = source or _key_source
+    stored = (source(purpose) or "").strip() if source else ""
+    if stored:
+        return stored, "网页配置"
+    if purpose == "image":
+        key, _ = resolve_key("writer", source)
+        return key, "沿用写作 key" if key else ""
     config = dotenv_values(PROJECT_ROOT / ".env")
     key = (os.getenv("ARK_API_KEY") or config.get("ARK_API_KEY") or "").strip()
+    return key, ".env" if key else ""
+
+
+def known_keys() -> list[str]:
+    """当前在用的全部密钥明文，供报错信息打码。"""
+    return [k for k in {resolve_key("writer")[0], resolve_key("image")[0]} if k]
+
+
+def load_local_ark(purpose: str = "writer") -> LocalArk | None:
+    """读取豆包配置；purpose 是 writer（写作）或 image（画图），各用各的 key。"""
+    key, _ = resolve_key(purpose)
     if not key:
         return None
+    config = dotenv_values(PROJECT_ROOT / ".env")
     url = os.getenv("PRESALES_DOUBAO_BASE_URL") or config.get("PRESALES_DOUBAO_BASE_URL")
     return LocalArk((url or PLATFORM_URL).rstrip("/"), key)

@@ -1,3 +1,4 @@
+import { authStore, type Role, type User } from "./auth";
 import type { ReplayData } from "./flowtree/boardReplay";
 import type { FlowNode, FlowState } from "./flowtree/core";
 // 与 presales serve（FastAPI）对话的薄封装和数据类型。
@@ -125,8 +126,11 @@ export type RunOptions = {
 export class ApiError extends Error {}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { cache: "no-store", ...init });
+  const headers = { ...authStore.header(), ...(init?.headers as Record<string, string> | undefined) };
+  const response = await fetch(path, { cache: "no-store", ...init, headers });
   const body = await response.json().catch(() => ({}));
+  // 令牌过期或被吊销：回到未登录（只能看）
+  if (response.status === 401 && authStore.get().token && !path.startsWith("/api/auth/login")) authStore.signedOut();
   if (!response.ok) {
     const detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
     throw new ApiError(detail || `请求失败（${response.status}）`);
@@ -149,6 +153,33 @@ export type NodeOutput = {
   source: string | null;
   /** 看板上对应的卡片 id，卡片“详情”按它定位。 */
   card: string | null;
+};
+
+/** 一把密钥的状态：来源（网页配置 / .env / 沿用写作 key / 未配置）和末 4 位。 */
+export type KeyStatus = { origin: string; tail: string };
+export type Keys = { writer: KeyStatus; image: KeyStatus };
+export type AccountRow = { username: string; role: Role; created: string };
+
+export const auth = {
+  /** 打开页面时核实浏览器里存的令牌还有没有效。 */
+  restore: () =>
+    authStore.get().token
+      ? call<{ user: User | null }>("/api/auth/me").then((r) => authStore.restored(r.user), () => authStore.restored(null))
+      : Promise.resolve(authStore.restored(null)),
+  login: (username: string, password: string) =>
+    call<{ token: string; user: User }>("/api/auth/login", json("POST", { username, password })).then((r) => {
+      authStore.signedIn(r.token, r.user);
+      return r.user;
+    }),
+  logout: () => call("/api/auth/logout", json("POST", {})).catch(() => null).finally(() => authStore.signedOut()),
+  cliToken: (label: string) => call<{ token: string }>("/api/auth/cli-token", json("POST", { label })),
+  keys: () => call<Keys>("/api/admin/keys"),
+  /** 不传 = 不改；空串 = 删掉网页配置（退回 .env）。 */
+  saveKeys: (keys: { writer?: string; image?: string }) => call<Keys>("/api/admin/keys", json("PUT", keys)),
+  accounts: () => call<AccountRow[]>("/api/admin/accounts"),
+  addAccount: (username: string, password: string, role: Role) =>
+    call<User>("/api/admin/accounts", json("POST", { username, password, role })),
+  removeAccount: (username: string) => call(`/api/admin/accounts/${encodeURIComponent(username)}`, { method: "DELETE" }),
 };
 
 export const api = {

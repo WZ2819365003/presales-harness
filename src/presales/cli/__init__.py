@@ -16,6 +16,10 @@
 | serve / worker | 启动队列版 API / 后台 Worker（需要 Redis、PostgreSQL） | 不花 |
 | run | 经队列跑一轮；--replay 用录制回放 | 回放不花，真实运行花 |
 | intake preview | 本地预览附件提取与分层 | 不花 |
+| login / logout / whoami | 命令行登录（令牌在网页左下角生成） | 不花 |
+| user add / passwd / list | 在服务器上管账号（直连数据库） | 不花 |
+
+除 doctor、login 系列、user、db、serve、worker 外，其他命令都要先 presales login。
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ import sys
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from presales.cli import commands, ledger, queue
+from presales.cli import account, commands, credentials, ledger, queue
 from presales.cli.app_client import AppError
 from presales.cli.doctor import run_doctor
 from presales.config import load_config
@@ -72,7 +76,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ledger.add_parsers(sub)
     queue.add_parsers(sub)
+    account.add_parsers(sub)
     return parser
+
+
+# 不用登录：自检、登录本身、在服务器上建账号/建表/起服务；run 在提交时自己校验令牌
+NO_LOGIN = frozenset(
+    {"doctor", "login", "logout", "whoami", "user", "db", "serve", "worker", "run"}
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -90,6 +101,10 @@ def main(argv: list[str] | None = None) -> int:
         "replay": commands.replay_run,
     }
     try:
+        if args.command in ("login", "logout", "whoami", "user"):
+            return account.run(args, settings)
+        if args.command not in NO_LOGIN:
+            credentials.require(settings.api_url)
         if args.command in ("db", "compare", "store", "fetch", "context"):
             return ledger.run(args, settings, config)
         if args.command in ("serve", "worker", "run", "intake"):

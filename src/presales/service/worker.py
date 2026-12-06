@@ -256,10 +256,14 @@ def default_deps(settings: Settings, client: redis.Redis) -> StageDeps:
 
         preview_factory = capture_drafts
     engine = make_engine(settings.database_url)
+    db = make_sessions(engine)
+    from presales.service.auth import install_key_source  # noqa: PLC0415
+
+    install_key_source(db)
     return StageDeps(
         settings,
         load_config(),
-        make_sessions(engine),
+        db,
         daily=RedisDailySpend(client),
         preview_factory=preview_factory,
     )

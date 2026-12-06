@@ -9,6 +9,7 @@ from dramatiq.brokers.stub import StubBroker
 from dramatiq.middleware import TimeLimitExceeded
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisConnectionError
+from tests.support.auth import sign_in
 from tests.support.runs import make_deps, scenario
 
 from presales.llm.mini_bridge import MiniBridgeError
@@ -41,7 +42,10 @@ def service(tmp_path, monkeypatch):
     actor = make_actor(broker, deps, locks)
     worker = Worker(broker, worker_timeout=50)
     worker.start()
-    client = TestClient(create_app(Services(deps, bus, lambda run_id: actor.send(run_id) and None)))
+    client = sign_in(
+        TestClient(create_app(Services(deps, bus, lambda run_id: actor.send(run_id) and None))),
+        deps,
+    )
     yield client, broker, worker, locks
     worker.stop()
     broker.close()
@@ -161,7 +165,7 @@ def _intake_service(tmp_path, monkeypatch):
     services = Services(
         deps, bus, lambda r: runs.send(r) and None, lambda i, m: intakes.send(i, m) and None
     )
-    return TestClient(create_app(services)), broker, worker, deps
+    return sign_in(TestClient(create_app(services)), deps), broker, worker, deps
 
 
 def test_intake_upload_draft_edit_confirm_becomes_a_run(tmp_path, monkeypatch):
@@ -326,6 +330,7 @@ def test_confirm_reuses_run_id_and_queues_only_after_attachments(tmp_path, monke
 
     url = f"/api/intakes/{intake_id}/confirm"
     with TestClient(create_app(Services(deps, MemoryBus(), enqueue))) as client:
+        sign_in(client, deps)
         with monkeypatch.context() as patch:
             patch.setattr(intake_flow.shutil, "copytree", copy_failure)
             assert client.post(url, json={}).status_code == 503
@@ -408,7 +413,7 @@ def test_built_web_is_served_with_fresh_index(tmp_path, monkeypatch):
     (dist / "assets/app-abc123.js").write_text("console.log(1)")
     deps = make_deps(tmp_path)
     deps.settings.web_dist = dist
-    client = TestClient(create_app(Services(deps, MemoryBus(), lambda r: None)))
+    client = sign_in(TestClient(create_app(Services(deps, MemoryBus(), lambda r: None))), deps)
 
     page = client.get("/")
     assert page.status_code == 200 and "工作台" in page.text

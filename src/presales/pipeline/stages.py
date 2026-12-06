@@ -36,7 +36,7 @@ from presales.domain.pricing import TokenPrice
 from presales.gates import sections as sections_gate
 from presales.llm import mini_bridge, openviking
 from presales.llm.gateway import StreamObserver, serve_gateway
-from presales.llm.local_ark import load_local_ark
+from presales.llm.local_ark import known_keys, load_local_ark
 from presales.pipeline import materials
 from presales.publish import assemble
 from presales.report import diagnose
@@ -293,7 +293,8 @@ def _writer_pool(
             if streams is not None:
                 pool.watch_draft = streams.bind
             pool.read_agents = readers
-            generator = local_ark.generate_image if local_ark else mini_bridge.generate_image
+            image_ark = load_local_ark("image") if local_ark else None
+            generator = image_ark.generate_image if image_ark else mini_bridge.generate_image
             yield pool, _metered(generator, ledger, meter)
 
 
@@ -432,8 +433,9 @@ _STAGE_FUNCS: dict[str, Callable[[_Run], dict[str, Any]]] = {
 
 
 def _redact(message: str) -> str:
-    ark = load_local_ark()
-    return message.replace(ark.key, "[密钥已隐藏]") if ark and ark.key else message
+    for key in known_keys():
+        message = message.replace(key, "[密钥已隐藏]")
+    return message
 
 
 def pending_stages(deps: StageDeps, run_id: str) -> list[str]:

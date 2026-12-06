@@ -48,6 +48,8 @@ from presales.probe.journal import catch_up
 from presales.probe.replay import board_replay
 from presales.provenance import stamp
 from presales.runtime.sessions import Ledger
+from presales.service.auth import Accounts
+from presales.service.auth_routes import mount_auth
 from presales.service.bus import EventBus
 from presales.settings import PROJECT_ROOT
 from presales.storage import flow_store, stage_store
@@ -69,6 +71,8 @@ class Services:
     bus: EventBus
     enqueue: Callable[[str], None]
     enqueue_intake: Callable[[str, dict[str, Any]], None] = lambda intake_id, model: None
+    accounts: Accounts | None = None
+    """账号服务；不传就用 deps.db 建一个。登录拦截始终开着。"""
 
 
 class ReplayIn(BaseModel):
@@ -271,6 +275,7 @@ def create_app(services: Services) -> FastAPI:
     """组装 API。测试时传入内存版事件总线和中间人。"""
     app = FastAPI(title="售前方案平台 API", version="0.1.0")
     deps = services.deps
+    mount_auth(app, services.accounts or Accounts(deps.db))
 
     @app.middleware("http")
     async def no_stale_pages(

@@ -15,6 +15,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from presales.cli import credentials
 from presales.config import AppConfig
 from presales.intake import extract, layers
 from presales.settings import Settings
@@ -96,11 +97,11 @@ def _local_url(url: str) -> str:
     return url
 
 
-def _post(url: str, body: dict[str, Any]) -> dict[str, Any]:
+def _post(url: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     request = Request(  # noqa: S310 - 地址已由 _local_url 限定为 http(s)
         _local_url(url),
         data=json.dumps(body, ensure_ascii=False).encode(),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **headers},
     )
     try:
         with _LOCAL.open(request, timeout=60) as response:
@@ -138,15 +139,16 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         body["replay"] = {"source": args.replay, "nearest": not args.strict}
     if args.budget:
         body["budget_yuan"] = args.budget
-    created = _post(settings.api_url + "/api/runs", body)
+    login = credentials.require(settings.api_url)
+    created = _post(login.api + "/api/runs", body, login.header())
     print(created["id"], flush=True)
     guess = created.get("estimate") or {}
     if guess:
         print(f"预估约 {guess['yuan']:.2f} 元（{guess['basis']}）", flush=True)
     if not args.watch:
         return 0
-    watch(settings.api_url, created["id"])
-    detail_url = _local_url(f"{settings.api_url}/api/runs/{created['id']}")
+    watch(login.api, created["id"])
+    detail_url = _local_url(f"{login.api}/api/runs/{created['id']}")
     with _LOCAL.open(detail_url, timeout=30) as response:
         state = json.load(response)
     print(f"状态：{state['status']}", flush=True)

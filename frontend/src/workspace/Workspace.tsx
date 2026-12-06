@@ -1,8 +1,13 @@
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
+import { BorderBeam } from "@/components/ui/border-beam";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { api, type Intake } from "../api";
+import { useAuth } from "../auth";
+import { AccountCorner } from "./AccountCorner";
+import "./effects.css";
 import { Composer } from "./Composer";
 import { groupTasks, mergeTasks, type Task, type Tone } from "./tasks";
 import { TaskView, type IntakeLaunch } from "./TaskView";
@@ -34,6 +39,7 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
         <a href="#/" aria-label="新建任务" title="新建任务" className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
           <Plus className="size-4" />
         </a>
+        <div className="mt-auto w-full"><AccountCorner collapsed /></div>
       </aside>
     );
   }
@@ -92,12 +98,14 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
         ))}
         {tasks.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">还没有任务。</p>}
       </nav>
+      <AccountCorner collapsed={false} />
     </aside>
   );
 }
 
 /** 新建任务：输入框放大放在中间。发送 → 建整理单 → 开始整理 → 打开这个任务。 */
 function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
+  const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const send = async (text: string, files: File[]) => {
@@ -112,14 +120,19 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
     }
   };
   return (
-    <div className="flex h-full items-center justify-center px-8">
+    <div className="fx-stage flex h-full items-center justify-center px-8">
+      <AnimatedGridPattern aria-hidden className="fx-grid" width={44} height={44} numSquares={24} maxOpacity={0.22} duration={5} />
+      <div aria-hidden className="fx-glow" />
       <div className="w-full max-w-2xl">
-        <h1 className="font-serif text-3xl font-semibold">要写一份什么方案？</h1>
+        <h1 className="fx-title font-serif text-3xl font-semibold">要写一份什么方案？</h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
           粘贴客户交底，或者把 Word、PPT、Excel、Markdown 资料作为附件发过来。整理完资料直接写出初稿，先把逻辑理清楚；数字和细节在后续修改中再校准。
         </p>
         <div className="mt-6">
-          <Composer large busy={busy} onSend={send} />
+          <div className="relative rounded-[20px]">
+            <Composer large busy={busy} onSend={send} locked={!user} />
+            {user && !busy && <BorderBeam size={90} duration={9} borderWidth={1.2} colorFrom="#5bc0eb" colorTo="#e8f7ff" className="motion-reduce:hidden" />}
+          </div>
         </div>
         {error && <p className="mt-3 text-sm text-destructive">没有发出去：{error}</p>}
       </div>

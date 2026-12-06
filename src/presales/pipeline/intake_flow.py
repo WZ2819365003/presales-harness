@@ -39,7 +39,7 @@ from presales.intake.normalize import (
     verify,
 )
 from presales.llm.gateway import serve_gateway
-from presales.llm.local_ark import load_local_ark
+from presales.llm.local_ark import known_keys, load_local_ark
 from presales.llm.mini_bridge import MiniBridgeError
 from presales.llm.public_references import financial_references
 from presales.runtime import opencode, replay, sessions
@@ -308,9 +308,8 @@ def _draft(
         message = (
             str(error) if isinstance(error, expected) else f"整理失败（{type(error).__name__}）"
         )
-        ark = load_local_ark()
-        if ark and ark.key:
-            message = message.replace(ark.key, "[密钥已隐藏]")
+        for key in known_keys():
+            message = message.replace(key, "[密钥已隐藏]")
         state.update(status=FAILED, error=message[:2000])
         return _save(settings, state)
 
