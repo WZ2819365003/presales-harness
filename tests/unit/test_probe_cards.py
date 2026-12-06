@@ -118,3 +118,41 @@ def test_tab2_rows_name_their_board_card():
     assert {k: card_of(v) for k, v in rows.items()} == {
         "1.2": "web", "3.1": "wave:1", "3.1.1": "sec:11", "3.3": "figures",
         "3.3.2": "img:11a", "4.2": "gate:02", "5.1": "word"}  # fmt: skip
+
+
+def test_hover_draft_number_follows_the_draft_being_written():
+    """开写第 2 稿时悬停就显示第 2 稿（实跑见过：正文“第 2 稿（改写）”，悬停还是第 1 稿）。"""
+    planned = ag.custom("work.planned", {"waves": {"1": ["11"]}, "headings": {"11": "边界"}})
+    events = [
+        ("2026-01-01T12:00:00+08:00", planned),
+        ("2026-01-01T12:00:10+08:00", ag.step_started("section:11", draft=1)),
+        ("2026-01-01T12:00:40+08:00", ag.custom("section.checked", {
+            "section": "11", "draft": 1, "outcome": "expand"})),
+        ("2026-01-01T12:00:41+08:00", ag.custom("section.draft", {
+            "section": "11", "draft": 2, "rewrite": True})),
+    ]  # fmt: skip
+    node = _run(events)["sec:11"]
+    assert node["message"]["text"] == "第 2 稿（改写）"
+    assert node["meta"]["draft"] == 2 and node["meta"]["check"] == "篇幅不足，扩写"
+
+
+def test_figure_container_finishes_with_its_images_not_the_whole_stage():
+    """3 张技术图出完，技术图卡就完成，用时 = 第一张开始到最后一张结束。"""
+    from presales.probe.business import _settle_by_children
+
+    def img(start, end):
+        return {"parent": "fig:technical", "status": "done",
+                "meta": {"started": start, "finished": end}}  # fmt: skip
+
+    nodes = {
+        "fig:technical": {"parent": "figures", "status": "running", "meta": {}},
+        "img:11": img("2026-01-01T12:00:00+08:00", "2026-01-01T12:00:44+08:00"),
+        "img:21": img("2026-01-01T12:00:01+08:00", "2026-01-01T12:00:49+08:00"),
+    }
+    _settle_by_children(nodes, "fig:technical")
+    assert nodes["fig:technical"]["status"] == "done"
+    assert nodes["fig:technical"]["meta"]["elapsed_s"] == 49
+    nodes["img:21"]["status"] = "running"
+    nodes["fig:technical"]["status"] = "running"
+    _settle_by_children(nodes, "fig:technical")
+    assert nodes["fig:technical"]["status"] == "running", "还有图在出就不算完成"

@@ -393,7 +393,11 @@ def _custom(  # noqa: PLR0911, PLR0912 - 每种业务事件一个分支，平铺
         if value.get("phase") == "started":
             return [status(target, "running", message("step.started", "进行中")),
                     *_running_chain(nodes, target)]  # fmt: skip
-        return [status(target, "done", message("step.done", f"退出码 {value.get('exit')}"))]
+        # 退出码 0/1 都是放行（1 只是提示），不把“退出码 1”这种字样露给看板
+        note = {0: "完成", 1: "完成（有提示）"}.get(
+            value.get("exit"), f"异常结束（{value.get('exit')}）"
+        )
+        return [status(target, "done", message("step.done", note))]
     if name == "publish.check":
         if value.get("phase") == "started":
             return [status(CHECKS, "running", message("checks.started", "登记配图留痕、收尾预检"))]
@@ -434,9 +438,11 @@ def _section(nodes: Mapping[str, Any], name: str, value: Mapping[str, Any]) -> l
                 *_running_chain(nodes, target)]  # fmt: skip
     if name == "section.draft":
         text = f"第 {draft} 稿" + ("（改写）" if value.get("rewrite") else "")
+        # 悬停的稿次跟着卡片正文走：开写第 N 稿时就记 N（检查结论仍是上一稿的，说明为何改写）
+        stamp = [core.meta(target, {"draft": draft})] if isinstance(draft, int) else []
         if nodes[target]["status"] == "returned":
-            return [status(target, "running", message("section.draft", text, draft=draft))]
-        return [note(target, message("section.draft", text, draft=draft))]
+            return [status(target, "running", message("section.draft", text, draft=draft)), *stamp]
+        return [note(target, message("section.draft", text, draft=draft)), *stamp]
     outcome = value.get("outcome")
     check = {"passed": "检查通过", "released": "按初稿放行", "returned": "退回修改",
              "expand": "篇幅不足，扩写"}.get(str(outcome), "")  # fmt: skip

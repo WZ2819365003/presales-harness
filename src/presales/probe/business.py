@@ -51,6 +51,10 @@ def _web_input(intake: Mapping[str, Any], *, ready: bool) -> core.Node:
         if estimated:
             parts.append(f"经验估算 {len(estimated)} 项")
         text = " · ".join(parts)
+    rows = (intake.get("draft") or {}).get("resources") or []
+    if found := [r for r in rows if r.get("origin") in ("联网检索", "估算")]:
+        status = "done"
+        text = (text + " · " if cited or estimated else "") + f"补资源 {len(found)} 项"
     if references:
         text += f" · 附公开参考 {len(references)} 条"
         if status == "skipped":
@@ -258,6 +262,16 @@ def business_tree(state: core.State, inputs: list[core.Node]) -> core.State:
         nodes["quality"]["status"] = "failed"
     if checked:
         nodes["quality"]["status"] = "done"
+    for key in ("fig:technical", "fig:inline", "figures"):
+        if key in nodes:
+            _settle_by_children(nodes, key)
+    # 出件的内部步骤（p3、stage-only…）不上看板，只把进度折进“出件记录”一句话
+    steps = [nodes.pop(k) for k in list(nodes) if k.startswith("step:")]
+    if steps and "release" in nodes:
+        finished = sum(1 for n in steps if n["status"] in core.FINISHED)
+        nodes["release"]["message"] = core.message(
+            "release.steps", f"出件步骤 {finished}/{len(steps)}"
+        )
     if raw["word"]["status"] != "done":
         release = raw.get("release", {}).get("status", "declared")
         if release != "declared":
@@ -302,6 +316,26 @@ def business_tree(state: core.State, inputs: list[core.Node]) -> core.State:
         "edges": {e["id"]: e for e in edges},
         "canvas": _canvas_plan(nodes),
     }
+
+
+def _settle_by_children(nodes: dict[str, Any], key: str) -> None:
+    """配图这类容器：图都出完就算完成，用时取第一张开始到最后一张结束。
+
+    原始树要等整个写作阶段收尾才把容器收为完成，看板上会一直“进行中”，用时也被拉长到
+    整个阶段（实跑：3 张技术图 45 秒出完，配图卡却显示 521 秒）。
+    """
+    kids = [n for n in nodes.values() if n.get("parent") == key]
+    if not kids or any(n["status"] not in core.FINISHED for n in kids):
+        return
+    starts = [m["started"] for n in kids if (m := n.get("meta") or {}).get("started")]
+    ends = [m["finished"] for n in kids if (m := n.get("meta") or {}).get("finished")]
+    node = nodes[key] = {**nodes[key], "meta": dict(nodes[key].get("meta") or {})}
+    if node["status"] not in core.FINISHED and node["status"] != "failed":
+        node["status"] = "done"
+    if starts and ends:
+        start, end = min(starts), max(ends)
+        elapsed = flow_projection._seconds(start, end)
+        node["meta"].update(started=start, finished=end, elapsed_s=elapsed)
 
 
 def intake_canvas(inputs: list[core.Node]) -> core.State:

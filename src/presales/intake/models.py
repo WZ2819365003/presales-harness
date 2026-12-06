@@ -53,6 +53,10 @@ class ResourceRow(BaseModel):
     cells: list[str]
     sources: list[str] = Field(default_factory=list)
     status: ItemStatus = "ok"
+    note: str = ""
+    origin: ParamOrigin = "资料"
+    """资料原文；资料里没有资源清单时联网检索或按经验估算（只在确认页和机制层显示）。"""
+    references: list[dict[str, str]] = Field(default_factory=list)
 
 
 class Figure(BaseModel):

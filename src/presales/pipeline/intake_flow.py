@@ -272,7 +272,7 @@ def _draft(
         references = []
         search_outcome = "offline"
         if model.cassette is None and model.simulated_reply is None:
-            if param_search.missing(result):
+            if param_search.wanted(result):
                 state["searching"] = True
                 _step(state, "input", "finished")
                 _step(state, "web", "started")
@@ -316,8 +316,8 @@ def _draft(
 
 
 def _search_missing(result: Draft, work: Path) -> tuple[Draft, str]:
-    """资料里没有的测算参数：联网检索给建议值（仍待用户认可）。搜索失败不影响整理。"""
-    if not param_search.missing(result):
+    """资料里没有的测算参数和资源清单：联网检索给建议值（仍待用户认可）。搜索失败不影响整理。"""
+    if not param_search.wanted(result):
         return result, "unneeded"
     ark = load_local_ark()
     if ark is None:
