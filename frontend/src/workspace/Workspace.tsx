@@ -1,6 +1,5 @@
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { AnimatedGridPattern } from "@/components/ui/animated-grid-pattern";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -8,6 +7,9 @@ import { api, type Intake } from "../api";
 import { useAuth } from "../auth";
 import { AccountCorner } from "./AccountCorner";
 import "./effects.css";
+import { ParticleField } from "./fx/ParticleField";
+import { Typewriter } from "./fx/Typewriter";
+import { useSpotlight } from "./fx/useSpotlight";
 import { Composer } from "./Composer";
 import { groupTasks, mergeTasks, type Task, type Tone } from "./tasks";
 import { TaskView, type IntakeLaunch } from "./TaskView";
@@ -78,7 +80,8 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
                     href={`#/tasks/${t.id}`}
                     title={t.name}
                     aria-current={current === t.id ? "page" : undefined}
-                    className={cn("block rounded-lg px-3 py-2 transition-colors hover:bg-white/[0.04]", current === t.id && "bg-white/[0.07]")}
+                    className={cn("fx-spot fx-task block rounded-lg px-3 py-2 transition-colors hover:bg-white/[0.04]", current === t.id && "bg-white/[0.07]")}
+                    data-tone={t.tone}
                   >
                     <span className="flex items-center gap-2">
                       <span className={cn("size-1.5 shrink-0 rounded-full", DOT[t.tone])} aria-hidden />
@@ -121,17 +124,26 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
   };
   return (
     <div className="fx-stage flex h-full items-center justify-center px-8">
-      <AnimatedGridPattern aria-hidden className="fx-grid" width={44} height={44} numSquares={24} maxOpacity={0.22} duration={5} />
-      <div aria-hidden className="fx-glow" />
-      <div className="w-full max-w-2xl">
-        <h1 className="fx-title font-serif text-3xl font-semibold">要写一份什么方案？</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
+      <div aria-hidden className="fx-aurora fx-aurora-a" />
+      <div aria-hidden className="fx-aurora fx-aurora-b" />
+      <div aria-hidden className="fx-floor" />
+      <ParticleField className="fx-particles" />
+      <div className="relative w-full max-w-2xl">
+        <h1 className="fx-title-glow font-serif text-3xl font-semibold">
+          <Typewriter text="要写一份什么方案？" />
+        </h1>
+        <p className="fx-reveal mt-2 text-sm leading-6 text-muted-foreground">
           粘贴客户交底，或者把 Word、PPT、Excel、Markdown 资料作为附件发过来。整理完资料直接写出初稿，先把逻辑理清楚；数字和细节在后续修改中再校准。
         </p>
         <div className="mt-6">
-          <div className="relative rounded-[20px]">
+          <div className={cn("fx-composer fx-reveal relative rounded-[20px]", user && "fx-composer-on")}>
             <Composer large busy={busy} onSend={send} locked={!user} />
-            {user && !busy && <BorderBeam size={90} duration={9} borderWidth={1.2} colorFrom="#5bc0eb" colorTo="#e8f7ff" className="motion-reduce:hidden" />}
+            {user && !busy && (
+              <>
+                <BorderBeam size={120} duration={7} borderWidth={1.5} colorFrom="#5bc0eb" colorTo="#e8f7ff" className="motion-reduce:hidden" />
+                <BorderBeam size={120} duration={7} delay={3.5} borderWidth={1.5} colorFrom="#4fb286" colorTo="#5bc0eb" className="motion-reduce:hidden" />
+              </>
+            )}
           </div>
         </div>
         {error && <p className="mt-3 text-sm text-destructive">没有发出去：{error}</p>}
@@ -142,6 +154,7 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
 
 /** 任务工作台（按用户手绘原型）：左栏任务列表，右侧任务名、三个标签、底部输入区和产出行。 */
 export function Workspace({ taskId, replay }: { taskId: string | null; replay?: boolean }) {
+  useSpotlight();
   const [launch, setLaunch] = useState<IntakeLaunch | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [collapsed, setCollapsed] = useState(() => window.matchMedia("(max-width: 639px)").matches);

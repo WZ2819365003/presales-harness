@@ -1,8 +1,10 @@
-/* 科技感特效（克制版）：只在“正在发生”的地方动，见 frontend/DESIGN.md「动效」。
-   - 运行中的卡片：一圈谷蓝光沿边框绕行；运行中的阶段：顶边一道扫描光，阶段之间的连线有光点流过。
-   - 新建页：细网格 + 标题背后一团冷光，输入框边缘一道流光；标题入场时扫过一次高光（唯一的编排动效）。
-   - 弹窗：四角定位角标，打开时扫描线自上而下扫过一次。
-   全部尊重 prefers-reduced-motion：关掉循环，只留静态描边。 */
+/* 科技感特效（全开版）。布局不动，只加光、动、粒子。见 frontend/DESIGN.md「动效」。
+   新建页：粒子网络（跟鼠标互动）+ 两团极光 + 透视网格地面 + 打字机标题 + 输入框双流光。
+   看板：网格底缓慢漂移；运行中阶段描边发光、顶边扫描、内部扫描带、连线上数据流；
+        运行中卡片双段光绕边框、呼吸外发光、顶边进度流光；完成时闪一下绿光；鼠标聚光跟随。
+   侧栏：运行中任务的圆点外扩波纹，当前任务左侧发光条。
+   弹窗：边框光绕行、四角角标、打开时扫描线。
+   全部尊重 prefers-reduced-motion：关掉动画，只留静态描边和发光。 */
 
 @property --fx-angle {
   syntax: "<angle>";
@@ -10,29 +12,292 @@
   inherits: false;
 }
 
-/* ── 看板：运行中的卡片，边框上一段光绕行 ───────────────────────── */
+/* ═══ 新建页 ═══════════════════════════════════════════════════ */
+.fx-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.fx-particles {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+}
+.fx-aurora {
+  position: absolute;
+  z-index: -2;
+  pointer-events: none;
+  border-radius: 50%;
+  filter: blur(70px);
+  mix-blend-mode: screen;
+}
+.fx-aurora-a {
+  width: 46%;
+  aspect-ratio: 1.6;
+  left: 18%;
+  top: 14%;
+  background: radial-gradient(closest-side, rgb(91 192 235 / 0.45), transparent);
+  animation: fx-drift-a 16s ease-in-out infinite alternate;
+}
+.fx-aurora-b {
+  width: 40%;
+  aspect-ratio: 1.4;
+  right: 14%;
+  top: 34%;
+  background: radial-gradient(closest-side, rgb(79 178 134 / 0.34), transparent);
+  animation: fx-drift-b 19s ease-in-out infinite alternate;
+}
+@keyframes fx-drift-a {
+  to {
+    translate: 12% 10%;
+    scale: 1.15;
+  }
+}
+@keyframes fx-drift-b {
+  to {
+    translate: -14% -8%;
+    scale: 0.9;
+  }
+}
+/* 透视网格地面：往远处收拢、慢慢往前滚 */
+.fx-floor {
+  position: absolute;
+  z-index: -2;
+  left: -50%;
+  right: -50%;
+  bottom: 0;
+  height: 78%;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgb(91 192 235 / 0.26) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(91 192 235 / 0.26) 1px, transparent 1px);
+  background-size: 56px 56px;
+  transform: perspective(520px) rotateX(64deg);
+  transform-origin: 50% 100%;
+  -webkit-mask-image: linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.6) 30%, transparent 75%);
+  mask-image: linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.6) 30%, transparent 75%);
+  animation: fx-floor 3.2s linear infinite;
+}
+@keyframes fx-floor {
+  to {
+    background-position: 0 56px, 0 0;
+  }
+}
+.fx-title-glow {
+  text-shadow:
+    0 0 18px rgb(91 192 235 / 0.35),
+    0 0 42px rgb(91 192 235 / 0.18);
+}
+.fx-caret {
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 0.12em;
+  vertical-align: -0.12em;
+  background: var(--primary);
+  box-shadow: 0 0 12px var(--primary);
+  animation: fx-blink 1s steps(1) infinite;
+}
+@keyframes fx-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.fx-reveal {
+  animation: fx-reveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) 1.1s both;
+}
+@keyframes fx-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+  }
+}
+.fx-composer-on {
+  box-shadow:
+    0 0 0 1px rgb(91 192 235 / 0.16),
+    0 0 40px -8px rgb(91 192 235 / 0.4),
+    0 0 90px -30px rgb(79 178 134 / 0.35);
+  transition: box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.fx-composer-on:focus-within {
+  box-shadow:
+    0 0 0 1px rgb(91 192 235 / 0.4),
+    0 0 52px -6px rgb(91 192 235 / 0.55),
+    0 0 110px -26px rgb(79 178 134 / 0.45);
+}
+
+/* ═══ 看板 ═════════════════════════════════════════════════════ */
+.canvas-viewport {
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 0%, rgb(91 192 235 / 0.07), transparent 70%),
+    radial-gradient(circle, rgb(237 234 227 / 0.07) 1px, transparent 1.2px) 0 0 / 22px 22px;
+  animation: fx-dots 40s linear infinite;
+}
+@keyframes fx-dots {
+  to {
+    background-position: 0 0, 22px 44px;
+  }
+}
+.canvas-stages .canvas-stage {
+  background: color-mix(in srgb, var(--background) 88%, transparent);
+  backdrop-filter: blur(2px);
+  transition:
+    border-color 300ms,
+    box-shadow 300ms;
+}
+
+/* 运行中的阶段：描边发光、标题发光、顶边扫描光、内部上下扫描带 */
+.canvas-stage[data-status="running"] {
+  border-color: rgb(91 192 235 / 0.55);
+  box-shadow:
+    0 0 0 1px rgb(91 192 235 / 0.12),
+    0 0 36px -10px rgb(91 192 235 / 0.5),
+    inset 0 0 40px -24px rgb(91 192 235 / 0.6);
+  overflow: visible;
+}
+.canvas-stage[data-status="running"] h2 {
+  text-shadow: 0 0 14px rgb(91 192 235 / 0.6);
+}
+.canvas-stage[data-status="running"]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--primary) 40%, #fff 50%, var(--primary) 60%, transparent) 0 0 / 45% 100% no-repeat;
+  filter: drop-shadow(0 0 6px var(--primary));
+  animation: fx-sweep 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes fx-sweep {
+  from {
+    background-position: -70% 0;
+  }
+  to {
+    background-position: 170% 0;
+  }
+}
+.canvas-stage[data-status="running"] .canvas-body {
+  position: relative;
+  isolation: isolate;
+}
+.canvas-stage[data-status="running"] .canvas-body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgb(91 192 235 / 0.1) 45%, rgb(91 192 235 / 0.22) 50%, rgb(91 192 235 / 0.1) 55%, transparent) 0 0 / 100% 40% no-repeat;
+  animation: fx-scanband 3.6s ease-in-out infinite;
+}
+@keyframes fx-scanband {
+  from {
+    background-position: 0 -60%;
+  }
+  to {
+    background-position: 0 160%;
+  }
+}
+/* 阶段之间的连线：运行中有一串光点流过；完成后连线变成通过色 */
+.canvas-stage[data-linked="true"][data-status="running"]::after {
+  background:
+    radial-gradient(circle, #fff 0 1.6px, transparent 2.2px) 0 50% / 7px 7px no-repeat,
+    radial-gradient(circle, var(--primary) 0 1.3px, transparent 2px) 0 50% / 7px 7px no-repeat,
+    radial-gradient(circle, var(--primary) 0 1px, transparent 1.8px) 0 50% / 7px 7px no-repeat,
+    linear-gradient(rgb(91 192 235 / 0.6), rgb(91 192 235 / 0.6)) center / 100% 1px no-repeat;
+  animation: fx-stream 0.9s linear infinite;
+  color: #fff;
+  text-shadow: 0 0 8px var(--primary), 0 0 16px var(--primary);
+}
+@keyframes fx-stream {
+  0% {
+    background-position: -7px 50%, -14px 50%, -21px 50%, center;
+  }
+  100% {
+    background-position: calc(100% + 21px) 50%, calc(100% + 14px) 50%, calc(100% + 7px) 50%, center;
+  }
+}
+.canvas-stage[data-linked="true"]:is([data-status="done"], [data-status="reused"])::after {
+  color: var(--success);
+  background: linear-gradient(rgb(79 178 134 / 0.5), rgb(79 178 134 / 0.5)) center / 100% 1px no-repeat;
+}
+.canvas-stage:is([data-status="done"], [data-status="reused"]) .canvas-stage-light {
+  box-shadow: 0 0 8px rgb(79 178 134 / 0.7);
+}
+.canvas-stage[data-status="running"] .canvas-stage-light {
+  animation: fx-beacon 1.2s ease-out infinite;
+}
+@keyframes fx-beacon {
+  from {
+    box-shadow: 0 0 0 0 rgb(91 192 235 / 0.7);
+  }
+  to {
+    box-shadow: 0 0 0 9px rgb(91 192 235 / 0);
+  }
+}
+
+/* 运行中的卡片：两段光绕边框、呼吸外发光、顶边进度流光 */
 .canvas-card {
   position: relative;
+  isolation: isolate;
+  transition:
+    border-color 200ms,
+    box-shadow 300ms,
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.canvas-card:hover {
+  transform: translateY(-1px);
 }
 .canvas-card[data-status="running"] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--primary) 18%, transparent),
-    0 0 24px -6px color-mix(in srgb, var(--primary) 45%, transparent),
-    inset 0 0 18px -10px color-mix(in srgb, var(--primary) 60%, transparent);
+  border-color: rgb(91 192 235 / 0.7);
+  background:
+    linear-gradient(90deg, transparent, var(--primary), #fff, var(--primary), transparent) 0 0 / 35% 1px no-repeat,
+    linear-gradient(180deg, rgb(91 192 235 / 0.1), transparent 60%),
+    var(--card);
+  animation:
+    fx-progress 1.6s linear infinite,
+    fx-breath 2.4s ease-in-out infinite;
+}
+@keyframes fx-progress {
+  from {
+    background-position: -40% 0, 0 0, 0 0;
+  }
+  to {
+    background-position: 140% 0, 0 0, 0 0;
+  }
+}
+@keyframes fx-breath {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgb(91 192 235 / 0.2),
+      0 0 18px -4px rgb(91 192 235 / 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgb(91 192 235 / 0.35),
+      0 0 34px -2px rgb(91 192 235 / 0.7);
+  }
 }
 .canvas-card[data-status="running"]::before {
   content: "";
   position: absolute;
   inset: -1px;
   border-radius: inherit;
-  padding: 1px;
+  padding: 1.5px;
   pointer-events: none;
   background: conic-gradient(
     from var(--fx-angle),
-    transparent 0deg,
-    transparent 250deg,
-    color-mix(in srgb, var(--primary) 40%, transparent) 300deg,
-    #e8f7ff 350deg,
+    transparent 0deg 120deg,
+    rgb(91 192 235 / 0.5) 150deg,
+    #fff 178deg,
+    transparent 180deg 300deg,
+    rgb(79 178 134 / 0.6) 330deg,
+    #e8fff4 358deg,
     transparent 360deg
   );
   -webkit-mask:
@@ -40,196 +305,184 @@
     linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: fx-orbit 2.6s linear infinite;
+  filter: drop-shadow(0 0 4px var(--primary));
+  animation: fx-orbit 2.2s linear infinite;
 }
 @keyframes fx-orbit {
   to {
     --fx-angle: 360deg;
   }
 }
-
-/* ── 看板：运行中的阶段，顶边扫描光 + 阶段间连线上的光点 ─────────── */
-.canvas-stage[data-status="running"] {
-  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
-  overflow: visible;
+.canvas-card[data-status="running"] .canvas-status {
+  text-shadow: 0 0 10px rgb(91 192 235 / 0.7);
 }
-.canvas-stage[data-status="running"]::before {
+
+/* 刚完成：闪一下通过色（状态切到完成时 CSS 动画会重新触发） */
+.canvas-card:is([data-status="done"], [data-status="reused"]) {
+  animation: fx-done 1.1s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes fx-done {
+  0% {
+    border-color: var(--success);
+    box-shadow:
+      0 0 0 1px rgb(79 178 134 / 0.6),
+      0 0 30px 0 rgb(79 178 134 / 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.canvas-mark:is([data-status="done"], [data-status="reused"]) {
+  text-shadow: 0 0 8px rgb(79 178 134 / 0.8);
+}
+.canvas-card:is([data-status="failed"], [data-status="returned"]) {
+  box-shadow: 0 0 22px -8px rgb(224 160 58 / 0.6);
+}
+
+/* 鼠标聚光：卡片和侧栏任务上一团跟随光标的光 */
+.canvas-card::after,
+.fx-spot::after {
   content: "";
-  position: absolute;
-  top: -1px;
-  left: 8px;
-  right: 8px;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--primary) 45%, #e8f7ff 50%, var(--primary) 55%, transparent)
-    0 0 / 40% 100% no-repeat;
-  animation: fx-sweep 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-@keyframes fx-sweep {
-  from {
-    background-position: -60% 0;
-  }
-  to {
-    background-position: 160% 0;
-  }
-}
-.canvas-stage[data-linked="true"][data-status="running"]::after {
-  background:
-    radial-gradient(circle, #e8f7ff 0 1.5px, transparent 2px) 0 50% / 6px 6px no-repeat,
-    linear-gradient(color-mix(in srgb, var(--primary) 55%, transparent), color-mix(in srgb, var(--primary) 55%, transparent)) center / 100% 1px no-repeat;
-  animation: fx-flow 1.1s linear infinite;
-  text-shadow: 0 0 8px var(--primary);
-}
-@keyframes fx-flow {
-  from {
-    background-position:
-      -6px 50%,
-      center;
-  }
-  to {
-    background-position:
-      calc(100% + 6px) 50%,
-      center;
-  }
-}
-
-/* 完成的阶段指示灯：亮起时有一圈淡淡的余光 */
-.canvas-stage:is([data-status="done"], [data-status="reused"]) .canvas-stage-light {
-  box-shadow: 0 0 6px color-mix(in srgb, var(--success) 50%, transparent);
-}
-
-/* ── 新建页：网格、冷光、标题高光、输入框流光 ──────────────────── */
-.fx-stage {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-}
-.fx-grid {
   position: absolute;
   inset: 0;
   z-index: -1;
+  border-radius: inherit;
   pointer-events: none;
-  stroke: color-mix(in srgb, var(--foreground) 7%, transparent);
-  -webkit-mask-image: radial-gradient(ellipse 60% 55% at 50% 45%, #000 20%, transparent 75%);
-  mask-image: radial-gradient(ellipse 60% 55% at 50% 45%, #000 20%, transparent 75%);
+  opacity: 0;
+  background: radial-gradient(180px circle at var(--mx, 50%) var(--my, 50%), rgb(91 192 235 / 0.14), transparent 65%);
+  transition: opacity 200ms;
 }
-/* 只给随机亮起的小方格上色；铺满的底层 rect 用的是网格图案，不能覆盖 */
-.fx-grid svg rect {
-  fill: color-mix(in srgb, var(--primary) 50%, transparent);
-}
-.fx-glow {
-  position: absolute;
-  z-index: -1;
-  left: 50%;
-  top: 38%;
-  width: min(760px, 100%);
-  aspect-ratio: 5 / 2;
-  translate: -50% -50%;
-  pointer-events: none;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--primary) 9%, transparent), transparent);
-  filter: blur(24px);
-  animation: fx-breathe 7s ease-in-out infinite alternate;
-}
-@keyframes fx-breathe {
-  from {
-    opacity: 0.6;
-    scale: 0.97;
-  }
-  to {
-    opacity: 1;
-    scale: 1.04;
-  }
-}
-.fx-title {
-  background: linear-gradient(
-      100deg,
-      var(--foreground) 0%,
-      var(--foreground) 40%,
-      #e8f7ff 48%,
-      var(--primary) 50%,
-      #e8f7ff 52%,
-      var(--foreground) 60%,
-      var(--foreground) 100%
-    )
-    0 0 / 260% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: fx-sheen 1.8s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
-}
-@keyframes fx-sheen {
-  from {
-    background-position: 100% 0;
-  }
-  to {
-    background-position: 0 0;
-  }
+.canvas-card:hover::after,
+.fx-spot:hover::after {
+  opacity: 1;
 }
 
-/* ── 左下角头像：管理员一圈慢转的渐变环，成员一圈细线 ───────────── */
+/* 看板里的滚动条：细、半透明蓝，不抢眼 */
+.canvas-viewport,
+.canvas-viewport * {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(91 192 235 / 0.35) transparent;
+}
+
+/* 标签页：当前页的字发光 */
+.dark [role="tab"][data-state="active"] {
+  text-shadow: 0 0 12px rgb(91 192 235 / 0.55);
+}
+
+/* ═══ 侧栏 ═════════════════════════════════════════════════════ */
+.fx-spot {
+  position: relative;
+  isolation: isolate;
+}
+.fx-task[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 10px var(--primary);
+}
+.fx-task[data-tone="live"] > span:first-child > span:first-child {
+  box-shadow: 0 0 6px var(--primary);
+  animation: fx-beacon 1.4s ease-out infinite;
+}
+
+/* ═══ 左下角头像 ═════════════════════════════════════════════════ */
 .avatar-ring {
   background: var(--border);
 }
 .avatar-ring-admin {
-  background: conic-gradient(from var(--fx-angle), var(--primary), var(--success), var(--primary));
-  animation: fx-orbit 6s linear infinite;
+  background: conic-gradient(from var(--fx-angle), var(--primary), var(--success), #e8f7ff, var(--primary));
+  box-shadow: 0 0 12px rgb(91 192 235 / 0.45);
+  animation: fx-orbit 4s linear infinite;
 }
 
-/* ── 弹窗：四角角标 + 打开时扫一次 ─────────────────────────────── */
+/* ═══ 弹窗 ═════════════════════════════════════════════════════ */
+.fx-dialog::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(from var(--fx-angle), transparent 0deg 200deg, rgb(91 192 235 / 0.7) 300deg, #fff 355deg, transparent 360deg);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: fx-orbit 3.5s linear infinite;
+}
+.fx-dialog {
+  box-shadow:
+    0 24px 80px -24px rgb(0 0 0 / 0.9),
+    0 0 60px -20px rgb(91 192 235 / 0.45) !important;
+}
 .hud-corner {
   position: absolute;
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   pointer-events: none;
-  border-color: color-mix(in srgb, var(--primary) 70%, transparent);
+  border-color: var(--primary);
   border-style: solid;
   border-width: 0;
+  filter: drop-shadow(0 0 4px var(--primary));
 }
-.hud-corner-tl { top: 6px; left: 6px; border-top-width: 1px; border-left-width: 1px; }
-.hud-corner-tr { top: 6px; right: 6px; border-top-width: 1px; border-right-width: 1px; }
-.hud-corner-bl { bottom: 6px; left: 6px; border-bottom-width: 1px; border-left-width: 1px; }
-.hud-corner-br { bottom: 6px; right: 6px; border-bottom-width: 1px; border-right-width: 1px; }
+.hud-corner-tl { top: 6px; left: 6px; border-top-width: 1.5px; border-left-width: 1.5px; }
+.hud-corner-tr { top: 6px; right: 6px; border-top-width: 1.5px; border-right-width: 1.5px; }
+.hud-corner-bl { bottom: 6px; left: 6px; border-bottom-width: 1.5px; border-left-width: 1.5px; }
+.hud-corner-br { bottom: 6px; right: 6px; border-bottom-width: 1.5px; border-right-width: 1.5px; }
 .hud-scan {
   position: absolute;
   inset: 0 0 auto;
-  height: 64px;
+  height: 80px;
   pointer-events: none;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--primary) 10%, transparent) 70%, color-mix(in srgb, var(--primary) 55%, transparent) 100%);
-  border-bottom: 1px solid color-mix(in srgb, var(--primary) 60%, transparent);
+  background: linear-gradient(transparent, rgb(91 192 235 / 0.12) 70%, rgb(91 192 235 / 0.6) 100%);
+  border-bottom: 1px solid rgb(232 247 255 / 0.8);
   opacity: 0;
-  animation: fx-scan 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.05s;
+  animation: fx-scan 1s cubic-bezier(0.22, 1, 0.36, 1) 0.05s;
 }
 @keyframes fx-scan {
   from {
-    transform: translateY(-64px);
+    transform: translateY(-80px);
     opacity: 1;
   }
   80% {
     opacity: 0.8;
   }
   to {
-    transform: translateY(460px);
+    transform: translateY(520px);
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .canvas-card[data-status="running"]::before,
-  .canvas-stage[data-status="running"]::before,
-  .canvas-stage[data-linked="true"][data-status="running"]::after,
-  .fx-glow,
-  .fx-title,
+  .fx-aurora,
+  .fx-floor,
+  .fx-caret,
+  .fx-reveal,
+  .canvas-viewport,
+  .canvas-stage::before,
+  .canvas-stage::after,
+  .canvas-stage .canvas-body::before,
+  .canvas-stage-light,
+  .canvas-card,
+  .canvas-card::before,
+  .fx-task span,
   .avatar-ring-admin,
+  .fx-dialog::before,
   .hud-scan {
     animation: none !important;
   }
-  .canvas-card[data-status="running"]::before,
   .canvas-stage[data-status="running"]::before,
+  .canvas-stage[data-status="running"] .canvas-body::before,
   .hud-scan {
     display: none;
   }
-  .fx-title {
-    background: none;
-    color: var(--foreground);
+  .canvas-card:hover {
+    transform: none;
   }
 }

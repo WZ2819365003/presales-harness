@@ -45,12 +45,24 @@ export function Composer({
   const disabled = Boolean(disabledNote) || busy;
   const canSend = !disabled && (text.trim().length > 0 || files.length > 0);
 
-  // 随内容长高，超过上限再滚动
+  // 随内容长高，超过上限再滚动；宽度变了（首屏布局、侧栏收起）也重新量
   useEffect(() => {
     const el = area.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_LINES_PX)}px`;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, MAX_LINES_PX)}px`;
+    };
+    fit();
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth !== width) {
+        width = el.clientWidth;
+        fit();
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [text]);
 
   const add = (incoming: File[]) => {

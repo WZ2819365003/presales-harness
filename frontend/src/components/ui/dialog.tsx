@@ -19,7 +19,7 @@ function DialogContent({
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
       <DialogPrimitive.Content
         className={cn(
-          "dark fixed top-1/2 left-1/2 z-50 w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-white/[0.09] bg-card p-6 text-foreground shadow-[0_24px_80px_-24px_rgb(0_0_0/0.9)] outline-none",
+          "dark fx-dialog fixed top-1/2 left-1/2 z-50 w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-lg border border-white/[0.09] bg-card p-6 text-foreground shadow-[0_24px_80px_-24px_rgb(0_0_0/0.9)] outline-none",
           "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
           className,
         )}
