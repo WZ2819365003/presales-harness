@@ -21,6 +21,7 @@ from presales.storage.ledger_db import Account, AppSecret, AuthToken
 ROLES = ("admin", "user")
 TOKEN_KINDS = ("web", "cli")
 SECRET_NAMES = ("writer", "image")
+SECRET_FIELDS = ("key", "base_url", "model")
 WEB_TOKEN_DAYS = 30
 MIN_PASSWORD = 8
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
@@ -182,6 +183,43 @@ def revoke_token(session: Session, token: str) -> None:
     session.execute(delete(AuthToken).where(AuthToken.token_sha256 == _token_hash(token)))
 
 
+_TOKEN_ID = 12
+
+
+def list_cli_tokens(session: Session, user: User) -> list[dict[str, str | None]]:
+    """这个人的命令行令牌（只给编号、备注、时间，不含令牌本身）。"""
+    rows = session.scalars(
+        select(AuthToken)
+        .where(AuthToken.account_id == user.id, AuthToken.kind == "cli")
+        .order_by(AuthToken.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": r.token_sha256[:_TOKEN_ID],
+            "label": r.label,
+            "created": _aware(r.created_at).isoformat(),
+            "last_used": _aware(r.last_used_at).isoformat() if r.last_used_at else None,
+        }
+        for r in rows
+    ]
+
+
+def revoke_cli_token(session: Session, user: User, token_id: str) -> bool:
+    """按编号吊销自己的一个命令行令牌；返回是否删到了。"""
+    if len(token_id) != _TOKEN_ID:
+        return False
+    rows = session.scalars(
+        select(AuthToken).where(
+            AuthToken.account_id == user.id,
+            AuthToken.kind == "cli",
+            AuthToken.token_sha256.startswith(token_id, autoescape=True),
+        )
+    ).all()
+    for row in rows:
+        session.delete(row)
+    return bool(rows)
+
+
 def _aware(value: datetime) -> datetime:
     """SQLite 读回来没有时区，按 UTC 补上。"""
     return value if value.tzinfo else value.replace(tzinfo=UTC)
@@ -193,22 +231,44 @@ def read_secret(session: Session, name: str) -> str | None:
     return row.value if row else None
 
 
-def write_secret(session: Session, name: str, value: str | None, by: str) -> None:
-    """保存密钥；value 为空则删掉（回到 .env）。
+def secret_name(purpose: str, field: str = "key") -> str:
+    """数据库里的名字：密钥就叫 writer / image，地址叫 writer_base_url，模型叫 writer_model。"""
+    return purpose if field == "key" else f"{purpose}_{field}"
+
+
+def _check_secret(field: str, value: str) -> None:
+    if any(c.isspace() for c in value):
+        raise AccountError("不能有空格或换行。")
+    if field == "key" and not 8 <= len(value) <= 300:  # noqa: PLR2004
+        raise AccountError("API Key 格式不对：8–300 个字符。")
+    if field == "base_url" and (not value.startswith("https://") or len(value) > 300):  # noqa: PLR2004
+        raise AccountError("接口地址要以 https:// 开头，最长 300 个字符。")
+    if field == "model" and len(value) > 120:  # noqa: PLR2004
+        raise AccountError("模型名最长 120 个字符。")
+
+
+def write_secret(
+    session: Session, name: str, value: str | None, by: str, field: str = "key"
+) -> None:
+    """保存一项配置（name 是 writer / image，field 是 key / base_url / model）。
+
+    value 为空则删掉这一项，回到 .env 或默认值。
 
     Raises:
-        AccountError: 名称不对或密钥格式不对。
+        AccountError: 名称不对或格式不对。
     """
-    if name not in SECRET_NAMES:
-        raise AccountError("密钥只有 writer（写作）和 image（画图）两种。")
-    row = session.get(AppSecret, name)
+    if name not in SECRET_NAMES or field not in SECRET_FIELDS:
+        raise AccountError("只有 writer（写作）和 image（画图）两组配置。")
+    if field == "base_url" and value:
+        value = value.rstrip("/")
+    key = secret_name(name, field)
+    row = session.get(AppSecret, key)
     if not value:
         if row is not None:
             session.delete(row)
         return
-    if len(value) < 8 or len(value) > 300 or any(c.isspace() for c in value):  # noqa: PLR2004
-        raise AccountError("密钥格式不对：8–300 个字符，不能有空格或换行。")
+    _check_secret(field, value)
     if row is None:
-        session.add(AppSecret(name=name, value=value, updated_at=_now(), updated_by=by))
+        session.add(AppSecret(name=key, value=value, updated_at=_now(), updated_by=by))
     else:
         row.value, row.updated_at, row.updated_by = value, _now(), by

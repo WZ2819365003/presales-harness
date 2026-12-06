@@ -8,7 +8,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
-  server: { port: 5173, proxy: { "/api": process.env.PRESALES_API ?? "http://127.0.0.1:8770" } },
+  server: { port: 5173, proxy: Object.fromEntries(["/api", "/mcp"].map((p) => [p, process.env.PRESALES_API ?? "http://127.0.0.1:8770"])) },
   // 演示页（React Flow + 动效）单独成包约 500 kB，按需加载，主包不受影响
   build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 600 },
   test: { environment: "node" },

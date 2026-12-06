@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPException
@@ -36,6 +37,7 @@ class LocalArk:
 
     base_url: str
     key: str = field(repr=False)
+    model: str = ""
 
     def _post(self, path: str, data: bytes, timeout: int) -> Any:
         if not self.base_url.startswith("https://"):
@@ -61,7 +63,9 @@ class LocalArk:
     ) -> None:
         """转发本机文本请求，保留供应商状态码和流式响应。"""
         payload = json.loads(body)
-        if self.base_url == PLAN_URL:
+        if self.model:
+            payload["model"] = self.model
+        elif self.base_url == PLAN_URL:
             # Agent Plan 使用 Model Name，项目内部记录仍使用平台版本号。
             payload["model"] = re.sub(
                 r"^doubao-seed-(\d+)-(\d+)-pro-\d{6}$",
@@ -95,7 +99,9 @@ class LocalArk:
         Raises:
             mini_bridge.MiniBridgeError: 接口出错或连不上。
         """
-        model = "doubao-seed-2.1-pro" if self.base_url == PLAN_URL else MODELS["doubao"].model_id
+        model = self.model or (
+            "doubao-seed-2.1-pro" if self.base_url == PLAN_URL else MODELS["doubao"].model_id
+        )
         payload = {
             "model": model,
             "input": prompt,
@@ -117,7 +123,9 @@ class LocalArk:
         """使用同一份本机密钥生成 Seedream 图像。"""
         if not 1 <= len(prompt.strip()) <= 2600:  # noqa: PLR2004
             raise ValueError("生图提示词长度无效。")
-        model = "doubao-seedream-5.0-pro" if self.base_url == PLAN_URL else mini_bridge.IMAGE_MODEL
+        model = self.model or (
+            "doubao-seedream-5.0-pro" if self.base_url == PLAN_URL else mini_bridge.IMAGE_MODEL
+        )
         payload = {
             "model": model,
             "prompt": prompt,
@@ -186,16 +194,91 @@ def resolve_key(purpose: str = "writer", source: KeySource | None = None) -> tup
     return key, ".env" if key else ""
 
 
+def resolve_base_url(purpose: str = "writer", source: KeySource | None = None) -> tuple[str, str]:
+    """返回（接口地址, 来源）：网页配置 → 画图沿用写作 → .env → 默认方舟地址。"""
+    source = source or _key_source
+    stored = (source(f"{purpose}_base_url") or "").strip() if source else ""
+    if stored:
+        return stored.rstrip("/"), "网页配置"
+    if purpose == "image":
+        url, origin = resolve_base_url("writer", source)
+        return url, "沿用写作地址" if origin == "网页配置" else origin
+    config = dotenv_values(PROJECT_ROOT / ".env")
+    url = os.getenv("PRESALES_DOUBAO_BASE_URL") or config.get("PRESALES_DOUBAO_BASE_URL")
+    if url:
+        return url.rstrip("/"), ".env"
+    return PLATFORM_URL, "默认"
+
+
+def resolve_model(purpose: str = "writer", source: KeySource | None = None) -> tuple[str, str]:
+    """返回（模型名, 来源）；没配就是空串，表示用程序内置的默认模型。"""
+    source = source or _key_source
+    stored = (source(f"{purpose}_model") or "").strip() if source else ""
+    return (stored, "网页配置") if stored else ("", "默认")
+
+
+def default_model(purpose: str, base_url: str) -> str:
+    """不填模型时实际用的模型名。"""
+    if purpose == "image":
+        return "doubao-seedream-5.0-pro" if base_url == PLAN_URL else mini_bridge.IMAGE_MODEL
+    return "doubao-seed-2.1-pro" if base_url == PLAN_URL else MODELS["doubao"].model_id
+
+
 def known_keys() -> list[str]:
     """当前在用的全部密钥明文，供报错信息打码。"""
     return [k for k in {resolve_key("writer")[0], resolve_key("image")[0]} if k]
 
 
 def load_local_ark(purpose: str = "writer") -> LocalArk | None:
-    """读取豆包配置；purpose 是 writer（写作）或 image（画图），各用各的 key。"""
+    """读取豆包配置；purpose 是 writer（写作）或 image（画图），各用各的地址、key、模型。"""
     key, _ = resolve_key(purpose)
     if not key:
         return None
-    config = dotenv_values(PROJECT_ROOT / ".env")
-    url = os.getenv("PRESALES_DOUBAO_BASE_URL") or config.get("PRESALES_DOUBAO_BASE_URL")
-    return LocalArk((url or PLATFORM_URL).rstrip("/"), key)
+    return LocalArk(resolve_base_url(purpose)[0], key, resolve_model(purpose)[0])
+
+
+def probe(purpose: str, ark: LocalArk) -> dict[str, Any]:
+    """测一下这组配置能不能用：{ok, message, ms}。
+
+    写作：发一句 1 个 token 的对话（几乎不花钱）。
+    画图：发一个空提示词的生图请求——接口会拒绝、不出图、不收费，
+    但能看出密钥对不对、地址和模型认不认。
+    """
+    model = ark.model or default_model(purpose, ark.base_url)
+    if purpose == "image":
+        path, payload = "/images/generations", {"model": model, "prompt": ""}
+    else:
+        path = "/chat/completions"
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+            "thinking": {"type": "disabled"},
+        }
+    start = time.monotonic()
+    try:
+        with ark._post(path, json.dumps(payload).encode(), 30) as response:  # noqa: SLF001
+            response.read(65536)
+            code = response.status
+            message = ""
+    except HTTPError as error:
+        code = error.code
+        message = ark._error(error)["message"]  # noqa: SLF001
+    except ValueError as error:
+        return {"ok": False, "message": str(error), "ms": 0, "model": model}
+    except (OSError, HTTPException):
+        return {"ok": False, "message": "连不上这个地址。", "ms": 0, "model": model}
+    ms = round((time.monotonic() - start) * 1000)
+    return {"model": model, "ms": ms, **_verdict(purpose, code, message)}
+
+
+def _verdict(purpose: str, code: int, message: str) -> dict[str, Any]:
+    if code < 300:  # noqa: PLR2004
+        return {"ok": True, "message": "可用。"}
+    if code in (401, 403):  # noqa: PLR2004
+        return {"ok": False, "message": f"API Key 无效或没有权限：{message}"}
+    if code == 404 or "model" in message.lower():  # noqa: PLR2004
+        return {"ok": False, "message": f"地址或模型名不对：{message}"}
+    if purpose == "image" and code == 400:  # noqa: PLR2004
+        return {"ok": True, "message": "密钥和地址可用（只校验，没真出图，不收费）。"}
+    return {"ok": False, "message": f"接口返回 {code}：{message}"}

@@ -1,16 +1,16 @@
-import { Check, Copy, KeyRound, LockKeyhole, LogIn, LogOut, Terminal, Trash2, UserPlus, Users } from "lucide-react";
+import { KeyRound, LockKeyhole, LogIn, LogOut, Terminal, Trash2, UserPlus, Users } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { auth, type AccountRow, type Keys } from "../api";
+import { auth, type AccountRow } from "../api";
 import { authStore, useAuth, type Role } from "../auth";
+import { ConnectPanel } from "./account/ConnectPanel";
+import { KeysPanel } from "./account/KeysPanel";
+import { FIELD as BASE_FIELD, PRIMARY } from "./account/ui";
 
 const ROLE: Record<Role, string> = { admin: "管理员", user: "成员" };
-const FIELD =
-  "mt-1.5 h-10 w-full rounded-md border border-white/[0.09] bg-background/60 px-3 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/60";
-const PRIMARY =
-  "inline-flex h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50";
+const FIELD = `mt-1.5 ${BASE_FIELD}`;
 const ITEM =
   "flex cursor-default items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] outline-none data-[highlighted]:bg-white/[0.07]";
 
@@ -87,7 +87,7 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
                 已登录 <span className="text-foreground">{user.username}</span>
               </div>
               <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("token")}>
-                <Terminal className="size-4 text-muted-foreground" /> 命令行令牌
+                <Terminal className="size-4 text-muted-foreground" /> 命令行与 AI 接入
               </DropdownMenu.Item>
               {user.role === "admin" && (
                 <>
@@ -109,23 +109,23 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
       )}
 
       <LoginDialog open={loginOpen && !user} />
-      <Sheet open={panel === "token"} close={() => setPanel(null)} title="命令行令牌" note="命令行要用令牌登录才能提交、续跑、评分。令牌只显示这一次，丢了就再生成一个。">
-        <CliToken />
+      <Sheet wide open={panel === "token"} close={() => setPanel(null)} title="命令行与 AI 接入" note="生成一个令牌，就能在终端用 presales 命令，或者让 Claude、Cursor 等 AI 直接帮你提交和查看方案。">
+        <ConnectPanel />
       </Sheet>
-      <Sheet open={panel === "keys"} close={() => setPanel(null)} title="API Key" note="写作和画图各用一把。这里配的优先于服务器 .env；画图没配就沿用写作那把。保存后只显示末 4 位。">
-        <KeysForm />
+      <Sheet wide open={panel === "keys"} close={() => setPanel(null)} title="API Key 设置" note="写作和画图各一组。这里配的优先于服务器 .env；留空的项用默认值。改完先点“测试连接”，再保存。">
+        <KeysPanel />
       </Sheet>
-      <Sheet open={panel === "accounts"} close={() => setPanel(null)} title="账号管理" note="管理员能配 API Key、加删账号；成员能提交方案和续跑。">
+      <Sheet open={panel === "accounts"} close={() => setPanel(null)} title="账号管理" note="这里只能添加成员：能提交方案、续跑。管理员账号只能在服务器上用命令行建。">
         <AccountsForm self={user?.username ?? ""} />
       </Sheet>
     </div>
   );
 }
 
-function Sheet({ open, close, title, note, children }: { open: boolean; close: () => void; title: string; note: string; children: ReactNode }) {
+function Sheet({ open, close, title, note, wide, children }: { open: boolean; close: () => void; title: string; note: string; wide?: boolean; children: ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="w-[min(92vw,460px)]">
+      <DialogContent className={cn(wide ? "w-[min(94vw,620px)]" : "w-[min(92vw,460px)]", "max-h-[88vh] overflow-y-auto")}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{note}</DialogDescription>
         <div className="mt-5">{open && children}</div>
@@ -176,121 +176,9 @@ function LoginDialog({ open }: { open: boolean }) {
   );
 }
 
-function CliToken() {
-  const [label, setLabel] = useState("我的电脑");
-  const [token, setToken] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [error, setError] = useState("");
-  const make = () => auth.cliToken(label.trim() || "命令行").then((r) => setToken(r.token), (e: Error) => setError(e.message));
-  const copy = () => navigator.clipboard.writeText(token).then(() => setCopied(true));
-  if (!token)
-    return (
-      <div className="space-y-4">
-        <label className="block text-[13px]">
-          备注（哪台电脑用）
-          <input className={FIELD} value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
-        </label>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <button type="button" onClick={make} className={PRIMARY}>
-          <Terminal className="size-4" /> 生成令牌
-        </button>
-      </div>
-    );
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2 rounded-md border border-primary/30 bg-primary/[0.06] p-2.5">
-        <code className="min-w-0 flex-1 truncate font-mono text-[12px]">{token}</code>
-        <button type="button" onClick={copy} aria-label="复制令牌" className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
-          {copied ? <Check className="size-4 text-success" /> : <Copy className="size-4" />}
-        </button>
-      </div>
-      <div className="text-[13px] leading-6 text-muted-foreground">
-        在终端运行下面这条，按提示粘贴令牌：
-        <code className="mt-1.5 block rounded-md bg-background/70 px-3 py-2 font-mono text-[12px] text-foreground">uv run presales login</code>
-      </div>
-    </div>
-  );
-}
-
-function KeysForm() {
-  const [keys, setKeys] = useState<Keys | null>(null);
-  const [draft, setDraft] = useState({ writer: "", image: "" });
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => {
-    auth.keys().then(setKeys, (e: Error) => setMessage({ ok: false, text: e.message }));
-  }, []);
-  const save = async (body: { writer?: string; image?: string }, done: string) => {
-    setBusy(true);
-    setMessage(null);
-    try {
-      setKeys(await auth.saveKeys(body));
-      setDraft({ writer: "", image: "" });
-      setMessage({ ok: true, text: done });
-    } catch (e) {
-      setMessage({ ok: false, text: e instanceof Error ? e.message : "保存失败。" });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const changed = Object.fromEntries(Object.entries(draft).filter(([, v]) => v.trim())) as { writer?: string; image?: string };
-  const rows: { name: "writer" | "image"; label: string }[] = [
-    { name: "writer", label: "写作（文本模型）" },
-    { name: "image", label: "画图（生图模型）" },
-  ];
-  return (
-    <form
-      className="space-y-5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save(changed, "已保存，下一次调用起生效。");
-      }}
-    >
-      {rows.map(({ name, label }) => {
-        const state = keys?.[name];
-        return (
-          <div key={name}>
-            <div className="flex items-baseline justify-between text-[13px]">
-              <label htmlFor={`key-${name}`}>{label}</label>
-              <span className="text-[11px] text-muted-foreground">
-                {state ? (
-                  <>
-                    {state.origin}
-                    {state.tail && <span className="ml-1.5 font-mono text-foreground/80">····{state.tail}</span>}
-                  </>
-                ) : (
-                  "读取中"
-                )}
-              </span>
-            </div>
-            <input
-              id={`key-${name}`}
-              className={FIELD}
-              type="password"
-              autoComplete="off"
-              placeholder="粘贴新的 key，留空不改"
-              value={draft[name]}
-              onChange={(e) => setDraft({ ...draft, [name]: e.target.value })}
-            />
-            {state?.origin === "网页配置" && (
-              <button type="button" disabled={busy} onClick={() => void save({ [name]: "" }, "已清除网页配置，改用服务器 .env。")} className="mt-1.5 text-[12px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-                清除网页配置
-              </button>
-            )}
-          </div>
-        );
-      })}
-      {message && <p role={message.ok ? "status" : "alert"} className={cn("text-sm", message.ok ? "text-success" : "text-destructive")}>{message.text}</p>}
-      <button type="submit" disabled={busy || Object.keys(changed).length === 0} className={PRIMARY}>
-        <KeyRound className="size-4" /> {busy ? "保存中……" : "保存"}
-      </button>
-    </form>
-  );
-}
-
 function AccountsForm({ self }: { self: string }) {
   const [rows, setRows] = useState<AccountRow[]>([]);
-  const [form, setForm] = useState({ username: "", password: "", role: "user" as Role });
+  const [form, setForm] = useState({ username: "", password: "" });
   const [error, setError] = useState("");
   const load = () => auth.accounts().then(setRows, (e: Error) => setError(e.message));
   useEffect(() => {
@@ -300,8 +188,8 @@ function AccountsForm({ self }: { self: string }) {
     e.preventDefault();
     setError("");
     try {
-      await auth.addAccount(form.username.trim(), form.password, form.role);
-      setForm({ username: "", password: "", role: "user" });
+      await auth.addAccount(form.username.trim(), form.password);
+      setForm({ username: "", password: "" });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "添加失败。");
@@ -340,18 +228,9 @@ function AccountsForm({ self }: { self: string }) {
             <input className={FIELD} type="password" minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="new-password" required />
           </label>
         </div>
-        <fieldset className="flex gap-4 text-[13px]">
-          <legend className="sr-only">角色</legend>
-          {(["user", "admin"] as Role[]).map((role) => (
-            <label key={role} className="flex items-center gap-1.5">
-              <input type="radio" name="role" checked={form.role === role} onChange={() => setForm({ ...form, role })} className="accent-[var(--primary)]" />
-              {ROLE[role]}
-            </label>
-          ))}
-        </fieldset>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <button type="submit" className={PRIMARY}>
-          <UserPlus className="size-4" /> 添加账号
+          <UserPlus className="size-4" /> 添加成员
         </button>
       </form>
     </div>

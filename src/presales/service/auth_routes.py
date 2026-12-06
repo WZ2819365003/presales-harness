@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from presales.service.auth import Accounts, bearer, key_status
+from presales.service.auth import Accounts, bearer, key_status, probe_keys
 from presales.storage import accounts
 from presales.storage.accounts import AccountError, User
 
@@ -32,18 +32,32 @@ class TokenIn(BaseModel):
 
 
 class AccountIn(BaseModel):
-    """管理员新建账号。"""
+    """管理员新建账号：网页上只能建普通成员；管理员只能在服务器上用命令行建。"""
 
     username: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=200)
-    role: Literal["admin", "user"] = "user"
+    role: Literal["user"] = "user"
+
+
+class Endpoint(BaseModel):
+    """一组配置。每项：不传 = 不改；空串 = 删掉网页配置（退回 .env / 默认）；其他 = 换成这个。"""
+
+    key: str | None = Field(default=None, max_length=300)
+    base_url: str | None = Field(default=None, max_length=300)
+    model: str | None = Field(default=None, max_length=120)
 
 
 class KeysIn(BaseModel):
-    """不传 = 不改；空串 = 删掉网页配置、退回 .env；其他 = 换成这把。"""
+    """写作、画图两组；不传的组不改。"""
 
-    writer: str | None = Field(default=None, max_length=300)
-    image: str | None = Field(default=None, max_length=300)
+    writer: Endpoint | None = None
+    image: Endpoint | None = None
+
+
+class ProbeIn(Endpoint):
+    """测试哪一组；没填的项用当前在用的配置。"""
+
+    purpose: Literal["writer", "image"]
 
 
 def _view(user: User) -> dict[str, str]:
@@ -57,11 +71,12 @@ def mount_auth(app: FastAPI, service: Accounts) -> None:
     async def require_login(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        """不登录只能看；/api/admin/ 只给管理员。"""
+        """不登录只能看；/api/admin/ 只给管理员；/mcp（给 AI 客户端）一律要令牌。"""
         path = request.url.path
         admin_only = path.startswith("/api/admin/")
         writes = request.method not in _READ_METHODS and path not in _OPEN_WRITES
-        if path.startswith("/api/") and (admin_only or writes):
+        mcp = path == "/mcp" or path.startswith("/mcp/")
+        if mcp or (path.startswith("/api/") and (admin_only or writes)):
             header = request.headers.get("authorization")
             user = await run_in_threadpool(service.user_for, header)
             if user is None:
@@ -102,6 +117,21 @@ def mount_auth(app: FastAPI, service: Accounts) -> None:
             token = accounts.issue_token(session, current(request), "cli", body.label)
         return {"token": token}
 
+    @app.get("/api/auth/tokens")
+    def my_tokens(authorization: str | None = Header(default=None)) -> list[dict]:
+        user = service.user_for(authorization)
+        if user is None:
+            raise HTTPException(401, "请先登录（左下角）。")
+        with service.db() as session:
+            return accounts.list_cli_tokens(session, user)
+
+    @app.delete("/api/auth/tokens/{token_id}")
+    def revoke_my_token(token_id: str, request: Request) -> dict:
+        with service.db() as session, session.begin():
+            if not accounts.revoke_cli_token(session, current(request), token_id):
+                raise HTTPException(404, "没有这个令牌。")
+        return {"ok": True}
+
     @app.get("/api/admin/accounts")
     def list_accounts() -> list[dict[str, str]]:
         with service.db() as session:
@@ -131,14 +161,26 @@ def mount_auth(app: FastAPI, service: Accounts) -> None:
 
     @app.put("/api/admin/keys")
     def save_keys(body: KeysIn, request: Request) -> dict:
+        by = current(request).username
         try:
             with service.db() as session, session.begin():
-                for name in accounts.SECRET_NAMES:
-                    value = getattr(body, name)
-                    if value is not None:
-                        accounts.write_secret(
-                            session, name, value.strip(), current(request).username
-                        )
+                for purpose in accounts.SECRET_NAMES:
+                    group = getattr(body, purpose)
+                    if group is None:
+                        continue
+                    for field in accounts.SECRET_FIELDS:
+                        value = getattr(group, field)
+                        if value is not None:
+                            accounts.write_secret(session, purpose, value.strip(), by, field)
         except AccountError as error:
             raise HTTPException(400, str(error)) from error
         return key_status(service.db)
+
+    @app.post("/api/admin/keys/test")
+    def test_keys(body: ProbeIn) -> dict:
+        base_url = (body.base_url or "").strip() or None
+        if base_url and not base_url.startswith("https://"):
+            raise HTTPException(400, "接口地址要以 https:// 开头。")
+        model = body.model.strip() if body.model is not None else None
+        key = (body.key or "").strip() or None
+        return probe_keys(service.db, body.purpose, key, base_url, model)

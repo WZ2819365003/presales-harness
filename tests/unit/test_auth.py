@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -91,27 +93,121 @@ def test_admin_adds_and_removes_accounts(app):
 def test_web_keys_win_over_env_and_are_never_echoed(app, monkeypatch):
     client, deps = app
     sign_in(client, deps)
-    assert client.get("/api/admin/keys").json()["writer"] == {"origin": "未配置", "tail": ""}
+    writer = client.get("/api/admin/keys").json()["writer"]
+    assert writer["key"] == {"origin": "未配置", "tail": ""}
+    assert writer["base_url"] == {"value": local_ark.PLATFORM_URL, "origin": "默认"}
+    assert writer["model"]["value"] == "" and writer["model"]["default"]
     monkeypatch.setenv("ARK_API_KEY", "env-key-abcd")
     status = client.get("/api/admin/keys").json()
-    assert status["writer"] == {"origin": ".env", "tail": "abcd"}
-    assert status["image"] == {"origin": "沿用写作 key", "tail": "abcd"}
+    assert status["writer"]["key"] == {"origin": ".env", "tail": "abcd"}
+    assert status["image"]["key"] == {"origin": "沿用写作 key", "tail": "abcd"}
 
-    saved = client.put("/api/admin/keys", json={"writer": WRITER_KEY, "image": IMAGE_KEY})
+    saved = client.put(
+        "/api/admin/keys",
+        json={
+            "writer": {"key": WRITER_KEY, "base_url": "https://llm.example.com/v1/"},
+            "image": {"key": IMAGE_KEY, "model": "my-image-model"},
+        },
+    )
     assert WRITER_KEY not in saved.text and IMAGE_KEY not in saved.text
-    assert saved.json()["writer"] == {"origin": "网页配置", "tail": "1234"}
-    assert saved.json()["image"] == {"origin": "网页配置", "tail": "5678"}
+    body = saved.json()
+    assert body["writer"]["key"] == {"origin": "网页配置", "tail": "1234"}
+    writer_url = {"value": "https://llm.example.com/v1", "origin": "网页配置"}
+    assert body["writer"]["base_url"] == writer_url
+    assert body["image"]["key"] == {"origin": "网页配置", "tail": "5678"}
+    assert body["image"]["base_url"]["origin"] == "沿用写作地址"
+    assert body["image"]["model"]["value"] == "my-image-model"
 
-    from presales.service.auth import key_source
+    from presales.service.auth import install_key_source
 
-    source = key_source(deps.db)
-    assert local_ark.resolve_key("writer", source) == (WRITER_KEY, "网页配置")
-    assert local_ark.resolve_key("image", source) == (IMAGE_KEY, "网页配置")
+    install_key_source(deps.db)
+    try:
+        ark = local_ark.load_local_ark("image")
+        assert ark == local_ark.LocalArk("https://llm.example.com/v1", IMAGE_KEY, "my-image-model")
+    finally:
+        local_ark.use_key_source(None)
 
-    client.put("/api/admin/keys", json={"image": ""})
-    assert client.get("/api/admin/keys").json()["image"]["tail"] == "1234"
-    bad = client.put("/api/admin/keys", json={"writer": "has space inside"})
+    client.put("/api/admin/keys", json={"image": {"key": ""}})
+    assert client.get("/api/admin/keys").json()["image"]["key"]["tail"] == "1234"
+    bad = client.put("/api/admin/keys", json={"writer": {"key": "has space inside"}})
     assert bad.status_code == 400
+    plain = client.put("/api/admin/keys", json={"writer": {"base_url": "http://plain.example"}})
+    assert plain.status_code == 400
+
+
+def test_key_test_button_uses_form_values_then_saved_ones(app, monkeypatch):
+    client, deps = app
+    sign_in(client, deps)
+    seen = []
+
+    def fake_probe(purpose, ark):
+        seen.append((purpose, ark))
+        return {"ok": True, "message": "可用。", "ms": 5, "model": ark.model or "default"}
+
+    monkeypatch.setattr(local_ark, "probe", fake_probe)
+    none = client.post("/api/admin/keys/test", json={"purpose": "writer"}).json()
+    assert none["ok"] is False and not seen
+
+    client.put("/api/admin/keys", json={"writer": {"key": WRITER_KEY}})
+    form = {"purpose": "image", "key": IMAGE_KEY, "base_url": "https://img.example.com/v3"}
+    assert client.post("/api/admin/keys/test", json=form).json()["ok"] is True
+    assert seen[-1] == ("image", local_ark.LocalArk("https://img.example.com/v3", IMAGE_KEY, ""))
+    client.post("/api/admin/keys/test", json={"purpose": "writer", "model": "m-1"})
+    assert seen[-1] == ("writer", local_ark.LocalArk(local_ark.PLATFORM_URL, WRITER_KEY, "m-1"))
+    bad = client.post("/api/admin/keys/test", json={"purpose": "writer", "base_url": "http://x"})
+    assert bad.status_code == 400
+
+
+def test_probe_reads_provider_answers(monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    ark = local_ark.LocalArk("https://ark.example.com/v3", WRITER_KEY)
+
+    def refuse(code, message):
+        def post(*_args):
+            body = BytesIO(json.dumps({"error": {"message": message}}).encode())
+            raise HTTPError("u", code, "x", {}, body)
+
+        return post
+
+    monkeypatch.setattr(local_ark.LocalArk, "_post", lambda *a: refuse(401, "bad key")(*a))
+    assert local_ark.probe("writer", ark)["ok"] is False
+    monkeypatch.setattr(local_ark.LocalArk, "_post", lambda *a: refuse(400, "prompt empty")(*a))
+    assert local_ark.probe("image", ark)["ok"] is True
+    monkeypatch.setattr(local_ark.LocalArk, "_post", lambda *a: refuse(404, "model not found")(*a))
+    answer = local_ark.probe("image", ark)
+    assert answer["ok"] is False and "模型" in answer["message"]
+
+
+def test_web_cannot_create_admins(app):
+    client, deps = app
+    sign_in(client, deps, username="boss")
+    made = client.post(
+        "/api/admin/accounts", json={"username": "eve", "password": PASSWORD, "role": "admin"}
+    )
+    assert made.status_code == 422
+    assert [r["username"] for r in client.get("/api/admin/accounts").json()] == ["boss"]
+
+
+def test_cli_tokens_are_listed_and_revoked_by_owner_only(app):
+    client, deps = app
+    sign_in(client, deps, username="alice", role="user")
+    cli = client.post("/api/auth/cli-token", json={"label": "笔记本"}).json()["token"]
+    rows = client.get("/api/auth/tokens").json()
+    assert [r["label"] for r in rows] == ["笔记本"] and cli not in str(rows)
+    token_id = rows[0]["id"]
+
+    sign_in(client, deps, username="mallory", role="user")
+    assert client.get("/api/auth/tokens").json() == []
+    assert client.delete(f"/api/auth/tokens/{token_id}").status_code == 404
+
+    sign_in(client, deps, username="alice2", role="user")
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {cli}"}).json()
+    assert me["user"]["username"] == "alice"
+    client.headers["Authorization"] = f"Bearer {cli}"
+    assert client.delete(f"/api/auth/tokens/{token_id}").status_code == 200
+    assert client.get("/api/auth/me").json()["user"] is None
 
 
 def test_cli_token_works_and_survives_web_logout(app):

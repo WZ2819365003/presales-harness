@@ -61,10 +61,37 @@ def install_key_source(db: sessionmaker) -> None:
     local_ark.use_key_source(key_source(db))
 
 
-def key_status(db: sessionmaker) -> dict[str, dict[str, str]]:
-    """两把密钥的来源和末 4 位（不回显明文）。"""
+def key_status(db: sessionmaker) -> dict[str, dict[str, dict[str, str]]]:
+    """两组配置的现状：地址、模型（明文）和密钥（只给末 4 位）。"""
+    source = key_source(db)
     status = {}
     for purpose in accounts.SECRET_NAMES:
-        key, origin = local_ark.resolve_key(purpose, key_source(db))
-        status[purpose] = {"origin": origin or "未配置", "tail": key[-4:] if key else ""}
+        key, key_origin = local_ark.resolve_key(purpose, source)
+        url, url_origin = local_ark.resolve_base_url(purpose, source)
+        model, model_origin = local_ark.resolve_model(purpose, source)
+        status[purpose] = {
+            "key": {"origin": key_origin or "未配置", "tail": key[-4:] if key else ""},
+            "base_url": {"value": url, "origin": url_origin},
+            "model": {
+                "value": model,
+                "origin": model_origin,
+                "default": local_ark.default_model(purpose, url),
+            },
+        }
     return status
+
+
+def probe_keys(
+    db: sessionmaker, purpose: str, key: str | None, base_url: str | None, model: str | None
+) -> dict:
+    """用表单里填的值测试；没填的项用当前在用的配置。"""
+    source = key_source(db)
+    key = key or local_ark.resolve_key(purpose, source)[0]
+    if not key:
+        return {"ok": False, "message": "还没有 API Key。", "ms": 0}
+    ark = local_ark.LocalArk(
+        (base_url or local_ark.resolve_base_url(purpose, source)[0]).rstrip("/"),
+        key,
+        model if model is not None else local_ark.resolve_model(purpose, source)[0],
+    )
+    return local_ark.probe(purpose, ark)

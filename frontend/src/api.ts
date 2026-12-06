@@ -156,8 +156,17 @@ export type NodeOutput = {
 };
 
 /** 一把密钥的状态：来源（网页配置 / .env / 沿用写作 key / 未配置）和末 4 位。 */
-export type KeyStatus = { origin: string; tail: string };
-export type Keys = { writer: KeyStatus; image: KeyStatus };
+export type Purpose = "writer" | "image";
+export type KeyStatus = {
+  key: { origin: string; tail: string };
+  base_url: { value: string; origin: string };
+  model: { value: string; origin: string; default: string };
+};
+export type Keys = Record<Purpose, KeyStatus>;
+/** 一组配置的改动：不传 = 不改；空串 = 删掉网页配置（退回 .env / 默认）。 */
+export type EndpointIn = { key?: string; base_url?: string; model?: string };
+export type ProbeResult = { ok: boolean; message: string; ms: number; model?: string };
+export type CliTokenRow = { id: string; label: string | null; created: string; last_used: string | null };
 export type AccountRow = { username: string; role: Role; created: string };
 
 export const auth = {
@@ -174,11 +183,14 @@ export const auth = {
   logout: () => call("/api/auth/logout", json("POST", {})).catch(() => null).finally(() => authStore.signedOut()),
   cliToken: (label: string) => call<{ token: string }>("/api/auth/cli-token", json("POST", { label })),
   keys: () => call<Keys>("/api/admin/keys"),
-  /** 不传 = 不改；空串 = 删掉网页配置（退回 .env）。 */
-  saveKeys: (keys: { writer?: string; image?: string }) => call<Keys>("/api/admin/keys", json("PUT", keys)),
+  saveKeys: (keys: Partial<Record<Purpose, EndpointIn>>) => call<Keys>("/api/admin/keys", json("PUT", keys)),
+  testKeys: (purpose: Purpose, form: EndpointIn) =>
+    call<ProbeResult>("/api/admin/keys/test", json("POST", { purpose, ...form })),
+  cliTokens: () => call<CliTokenRow[]>("/api/auth/tokens"),
+  revokeCliToken: (id: string) => call(`/api/auth/tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
   accounts: () => call<AccountRow[]>("/api/admin/accounts"),
-  addAccount: (username: string, password: string, role: Role) =>
-    call<User>("/api/admin/accounts", json("POST", { username, password, role })),
+  addAccount: (username: string, password: string) =>
+    call<User>("/api/admin/accounts", json("POST", { username, password })),
   removeAccount: (username: string) => call(`/api/admin/accounts/${encodeURIComponent(username)}`, { method: "DELETE" }),
 };
 

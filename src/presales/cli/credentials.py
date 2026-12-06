@@ -1,6 +1,6 @@
 """命令行登录：令牌存在 ~/.config/presales/credentials.json（只有自己能读）。
 
-令牌在网页左下角菜单“命令行令牌”里生成；也可以用环境变量 PRESALES_TOKEN 临时指定。
+令牌在网页左下角菜单“命令行与 AI 接入”里生成；也可以用环境变量 PRESALES_TOKEN 临时指定。
 """
 
 from __future__ import annotations
@@ -91,6 +91,6 @@ def require(default_api: str, path: Path = CONFIG) -> Credentials:
     credentials = load(default_api, path)
     if credentials is None or whoami(credentials.api, credentials.token) is None:
         raise LoginRequiredError(
-            "命令行需要先登录：在网页左下角菜单生成“命令行令牌”，再运行 presales login。"
+            "命令行需要先登录：网页左下角菜单“命令行与 AI 接入”生成令牌，再运行 presales login。"
         )
     return credentials

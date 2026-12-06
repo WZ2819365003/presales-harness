@@ -51,6 +51,7 @@ from presales.runtime.sessions import Ledger
 from presales.service.auth import Accounts
 from presales.service.auth_routes import mount_auth
 from presales.service.bus import EventBus
+from presales.service.mcp_tools import build_mcp
 from presales.settings import PROJECT_ROOT
 from presales.storage import flow_store, stage_store
 from presales.storage.files import read_json
@@ -273,9 +274,18 @@ def _intake_view(state: dict[str, Any]) -> dict[str, Any]:
 
 def create_app(services: Services) -> FastAPI:
     """组装 API。测试时传入内存版事件总线和中间人。"""
-    app = FastAPI(title="售前方案平台 API", version="0.1.0")
+    holder: dict[str, Any] = {}
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> Any:
+        async with holder["mcp"].session_manager.run():
+            yield
+
+    app = FastAPI(title="售前方案平台 API", version="0.1.0", lifespan=lifespan)
     deps = services.deps
     mount_auth(app, services.accounts or Accounts(deps.db))
+    holder["mcp"], mcp_app = build_mcp(app)
+    app.router.routes.extend(mcp_app.routes)
 
     @app.middleware("http")
     async def no_stale_pages(

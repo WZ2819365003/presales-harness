@@ -386,7 +386,9 @@
 
 /* 看板里的滚动条：细、半透明蓝，不抢眼 */
 .canvas-viewport,
-.canvas-viewport * {
+.canvas-viewport *,
+.fx-dialog,
+.fx-dialog * {
   scrollbar-width: thin;
   scrollbar-color: rgb(91 192 235 / 0.35) transparent;
 }

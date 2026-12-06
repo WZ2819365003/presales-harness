@@ -31,6 +31,7 @@ dependencies = [
   "opentelemetry-api>=1.30",
   "opentelemetry-sdk>=1.30",
   "python-multipart>=0.0.20",
+  "mcp>=2.3",
 ]
 
 [project.scripts]
