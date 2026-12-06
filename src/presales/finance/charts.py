@@ -14,7 +14,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402 - 须在 matplotlib.use 之后导入
 from matplotlib import font_manager  # noqa: E402
 
-FONT = "/System/Library/Fonts/STHeiti Medium.ttc"
+FONTS = (
+    "/System/Library/Fonts/STHeiti Medium.ttc",  # macOS
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",  # Debian/Ubuntu fonts-noto-cjk
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+)
+FONT = next((f for f in FONTS if Path(f).is_file()), "")
 BLUE = "#1f6399"
 INK = "#153b65"
 ORANGE = "#d66d32"

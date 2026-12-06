@@ -1,0 +1,66 @@
+# 天翼云上的整套服务。目录 ~/presales：本文件 + .env（从 Mini 拷来，权限 600）。
+# 对外只开 18085（网页、API、/mcp）；数据库和 Redis 只在内部网络里。
+name: presales
+
+x-app: &app
+  image: presales-app:${PRESALES_TAG:?}
+  env_file: .env
+  environment:
+    PRESALES_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    PRESALES_REDIS_URL: redis://redis:6379/0
+    PRESALES_STORAGE: local
+    PRESALES_API_URL: http://127.0.0.1:8771
+  volumes: [runtime:/app/.runtime]
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4.12-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: ["presales", "db", "upgrade"]
+    restart: "no"
+
+  api:
+    <<: *app
+    command: ["presales", "serve", "--host", "0.0.0.0", "--port", "8771"]
+    ports: ["18085:8771"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *app
+    command: ["presales", "worker", "--threads", "2"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  runtime: {}

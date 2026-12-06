@@ -29,7 +29,10 @@ ImageGenerator = Callable[[str], tuple[bytes, dict[str, Any]]]
 MODES = ("cache-first", "cache-only", "generate", "placeholder")
 DEFAULT_MODE = "cache-first"
 _PLACEHOLDER_SIZE = (1600, 900)
-_PLACEHOLDER_FONT = "/System/Library/Fonts/PingFang.ttc"
+_PLACEHOLDER_FONTS = (
+    "/System/Library/Fonts/PingFang.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+)
 _PNG = b"\x89PNG\r\n\x1a\n"
 _JPEG = b"\xff\xd8\xff"
 _CAPTION_CHARS = 28
@@ -47,10 +50,13 @@ def placeholder_png(caption: str, slot: str) -> bytes:
     """开发用占位图：浅灰底，写图位与图题。不调用任何接口，结果可复现。"""
     image = Image.new("RGB", _PLACEHOLDER_SIZE, (236, 240, 236))
     draw = ImageDraw.Draw(image)
-    try:
-        font: Any = ImageFont.truetype(_PLACEHOLDER_FONT, 56)
-    except OSError:
-        font = ImageFont.load_default()
+    font: Any = ImageFont.load_default()
+    for path in _PLACEHOLDER_FONTS:
+        try:
+            font = ImageFont.truetype(path, 56)
+            break
+        except OSError:
+            continue
     draw.rectangle((40, 40, 1560, 860), outline=(120, 150, 130), width=6)
     draw.text((100, 380), f"示意图占位 {slot}", fill=(60, 80, 70), font=font)
     draw.text((100, 480), caption[:_CAPTION_CHARS], fill=(60, 80, 70), font=font)

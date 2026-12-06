@@ -221,3 +221,15 @@ def test_cli_token_works_and_survives_web_logout(app):
     with deps.db() as session:
         rows = session.scalars(select(AuthToken)).all()
     assert all(cli not in row.token_sha256 for row in rows)
+
+
+def test_login_locks_after_repeated_wrong_passwords(app):
+    client, deps = app
+    with deps.db() as session, session.begin():
+        accounts.create_account(session, "carol", PASSWORD, "user")
+    wrong = {"username": "carol", "password": "wrong-password"}  # pragma: allowlist secret
+    for _ in range(10):
+        assert client.post("/api/auth/login", json=wrong).status_code == 401
+    assert client.post("/api/auth/login", json=wrong).status_code == 429
+    right = {"username": "carol", "password": PASSWORD}
+    assert client.post("/api/auth/login", json=right).status_code == 429

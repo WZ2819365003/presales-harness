@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# 把某个版本部署到天翼云（对外端口 18085）。在 MacBook 上运行，全程经 Mini 跳转：
+#   deploy/cloud/deploy.sh v0.0.6 [opencode-linux-x64-2.4.3.tar.gz]
+# - 代码取自 Mini 上仓库的这个引用（先 git push mini），用 git archive 导出，不带 .env 和本地数据；
+# - OpenCode Linux 版第一次要给出 tar.gz（GitHub v2.4.3 的 opencode-linux-x64.tar.gz），之后缓存在云上；
+# - 云上目录 ~/presales：compose.yml、.env（从 Mini 拷来，600）、releases/<提交号>/src。
+set -euo pipefail
+REF=${1:?用法：deploy.sh <git 引用> [opencode tar.gz]}
+OPENCODE_TGZ=${2:-}
+REPO='~/Developer/projects/presales-harness/repo'
+cloud() { ssh -o BatchMode=yes -J mac-mini-dev tianyi "$@"; }
+
+TAG=$(ssh mac-mini-dev "cd $REPO && git rev-parse --short=12 '$REF^{commit}'")
+SRC="presales/releases/$TAG/src"
+echo "部署 $REF（$TAG）"
+
+cloud "test -f ~/presales/.env" || { echo "云上缺 ~/presales/.env，先按 deploy/cloud/README.md 建好。" >&2; exit 1; }
+if [ -n "$OPENCODE_TGZ" ]; then
+  tar -xzOf "$OPENCODE_TGZ" opencode | cloud "mkdir -p ~/presales/bin && umask 022 && cat > ~/presales/bin/opencode && chmod 755 ~/presales/bin/opencode"
+fi
+cloud "test -x ~/presales/bin/opencode" || { echo "云上还没有 OpenCode，第二个参数给 tar.gz。" >&2; exit 1; }
+
+cloud "rm -rf ~/$SRC && mkdir -p ~/$SRC"
+ssh mac-mini-dev "cd $REPO && git archive '$REF'" | cloud "tar -x -C ~/$SRC"
+cloud "set -e
+  cd ~/$SRC && mkdir -p .deploy && cp ~/presales/bin/opencode .deploy/opencode
+  docker build -q -f deploy/cloud/Dockerfile -t presales-app:$TAG .
+  cp deploy/cloud/compose.yml ~/presales/compose.yml
+  cd ~/presales && sed -i '/^PRESALES_TAG=/d' .env && echo PRESALES_TAG=$TAG >> .env
+  docker compose up -d --remove-orphans
+  docker compose ps --format '{{.Service}}\t{{.Status}}'"
+echo "完成：http://203.176.93.249:18085"

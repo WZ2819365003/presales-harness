@@ -28,6 +28,7 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     """注册 serve / worker / run 三个命令。"""
     serve = sub.add_parser("serve", help="启动 HTTP API（FastAPI，默认 127.0.0.1:8770）")
     serve.add_argument("--port", type=int, default=8770)
+    serve.add_argument("--host", default="127.0.0.1", help="监听地址；容器里用 0.0.0.0")
     worker = sub.add_parser("worker", help="启动后台 Worker（Dramatiq，需要 Redis）")
     worker.add_argument("--threads", type=int, default=2)
     run = sub.add_parser("run", help="经队列跑一轮；带 --replay 时用录制回放，不花钱")
@@ -75,7 +76,11 @@ def serve(args: argparse.Namespace) -> int:
     import uvicorn  # noqa: PLC0415
 
     uvicorn.run(
-        "presales.service.api:create_default_app", factory=True, host="127.0.0.1", port=args.port
+        "presales.service.api:create_default_app",
+        factory=True,
+        host=args.host,
+        port=args.port,
+        proxy_headers=False,
     )
     return 0
 

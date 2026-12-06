@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Literal
 
@@ -60,12 +63,50 @@ class ProbeIn(Endpoint):
     purpose: Literal["writer", "image"]
 
 
+class LoginGuard:
+    """登录试错限制：同一 IP 或同一账号 10 分钟内错 10 次，先锁 10 分钟（挡住公网上猜密码）。"""
+
+    def __init__(self, limit: int = 10, window: float = 600) -> None:
+        """在 window 秒内错满 limit 次就锁。"""
+        self.limit, self.window = limit, window
+        self._fails: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def _recent(self, key: str, now: float) -> deque[float]:
+        fails = self._fails.setdefault(key, deque())
+        while fails and fails[0] <= now - self.window:
+            fails.popleft()
+        return fails
+
+    def blocked(self, *keys: str) -> bool:
+        """这些键里有没有已经错满的。"""
+        now = time.monotonic()
+        with self._lock:
+            return any(len(self._recent(k, now)) >= self.limit for k in keys)
+
+    def failed(self, *keys: str) -> None:
+        """记一次错误。"""
+        now = time.monotonic()
+        with self._lock:
+            for key in keys:
+                self._recent(key, now).append(now)
+            if len(self._fails) > 10_000:  # noqa: PLR2004 - 防止被刷爆内存
+                self._fails = {k: v for k, v in self._fails.items() if self._recent(k, now)}
+
+    def cleared(self, *keys: str) -> None:
+        """登录成功，清掉这个账号的记录。"""
+        with self._lock:
+            for key in keys:
+                self._fails.pop(key, None)
+
+
 def _view(user: User) -> dict[str, str]:
     return {"username": user.username, "role": user.role}
 
 
-def mount_auth(app: FastAPI, service: Accounts) -> None:
+def mount_auth(app: FastAPI, service: Accounts, guard: LoginGuard | None = None) -> None:
     """装上拦截和接口。"""
+    guard = guard or LoginGuard()
 
     @app.middleware("http")
     async def require_login(
@@ -90,12 +131,17 @@ def mount_auth(app: FastAPI, service: Accounts) -> None:
         return request.state.user
 
     @app.post("/api/auth/login")
-    def login(body: LoginIn) -> dict:
+    def login(body: LoginIn, request: Request) -> dict:
+        keys = (f"ip:{request.client.host if request.client else '?'}", f"user:{body.username}")
+        if guard.blocked(*keys):
+            raise HTTPException(429, "密码错误次数太多，请 10 分钟后再试。")
         with service.db() as session, session.begin():
             user = accounts.authenticate(session, body.username, body.password)
             if user is None:
+                guard.failed(*keys)
                 raise HTTPException(401, "账号或密码不对。")
             token = accounts.issue_token(session, user, "web")
+        guard.cleared(keys[1])
         return {"token": token, "user": _view(user)}
 
     @app.post("/api/auth/logout")
