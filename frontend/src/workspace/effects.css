@@ -12,11 +12,108 @@
   inherits: false;
 }
 
+/* ═══ 动态银河背景（整个工作台） ═══════════════════════════════════ */
+.fx-galaxy {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 120% 90% at 70% 10%, #0d1230 0%, transparent 60%),
+    radial-gradient(ellipse 100% 80% at 10% 100%, #120b26 0%, transparent 60%),
+    #05060e;
+}
+.fx-nebula {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(80px);
+  mix-blend-mode: screen;
+}
+.fx-nebula-a {
+  width: 55vw;
+  height: 40vw;
+  left: 40%;
+  top: -12%;
+  background: radial-gradient(closest-side, rgb(70 110 255 / 0.22), transparent);
+  animation: fx-nebula-a 38s ease-in-out infinite alternate;
+}
+.fx-nebula-b {
+  width: 50vw;
+  height: 38vw;
+  left: -10%;
+  top: 45%;
+  background: radial-gradient(closest-side, rgb(150 80 230 / 0.18), transparent);
+  animation: fx-nebula-b 44s ease-in-out infinite alternate;
+}
+.fx-nebula-c {
+  width: 34vw;
+  height: 26vw;
+  left: 55%;
+  top: 55%;
+  background: radial-gradient(closest-side, rgb(91 192 235 / 0.13), transparent);
+  animation: fx-nebula-a 52s ease-in-out infinite alternate-reverse;
+}
+@keyframes fx-nebula-a {
+  to {
+    translate: -8vw 6vh;
+    scale: 1.15;
+  }
+}
+@keyframes fx-nebula-b {
+  to {
+    translate: 10vw -8vh;
+    scale: 0.9;
+  }
+}
+.fx-band {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  opacity: 0.75;
+  animation: fx-spin 900s linear infinite;
+}
+@keyframes fx-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+.fx-starfield {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.fx-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 85% 75% at 50% 50%, transparent 55%, rgb(2 3 8 / 0.65));
+}
+/* 银河之上的界面：侧栏、看板阶段、卡片半透明，透出一点星空 */
+.fx-over {
+  position: relative;
+  z-index: 1;
+}
+.fx-glass {
+  background: rgb(10 12 20 / 0.62) !important;
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+
 /* ═══ 新建页 ═══════════════════════════════════════════════════ */
 .fx-stage {
   position: relative;
   isolation: isolate;
   overflow: hidden;
+}
+/* 新建页正文背后一层柔和的暗幕，保证星空上文字清楚 */
+.fx-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 42% 30% at 50% 48%, rgb(4 5 12 / 0.72), transparent 100%);
 }
 .fx-particles {
   position: absolute;
@@ -24,66 +121,6 @@
   z-index: -1;
   width: 100%;
   height: 100%;
-}
-.fx-aurora {
-  position: absolute;
-  z-index: -2;
-  pointer-events: none;
-  border-radius: 50%;
-  filter: blur(70px);
-  mix-blend-mode: screen;
-}
-.fx-aurora-a {
-  width: 46%;
-  aspect-ratio: 1.6;
-  left: 18%;
-  top: 14%;
-  background: radial-gradient(closest-side, rgb(91 192 235 / 0.45), transparent);
-  animation: fx-drift-a 16s ease-in-out infinite alternate;
-}
-.fx-aurora-b {
-  width: 40%;
-  aspect-ratio: 1.4;
-  right: 14%;
-  top: 34%;
-  background: radial-gradient(closest-side, rgb(79 178 134 / 0.34), transparent);
-  animation: fx-drift-b 19s ease-in-out infinite alternate;
-}
-@keyframes fx-drift-a {
-  to {
-    translate: 12% 10%;
-    scale: 1.15;
-  }
-}
-@keyframes fx-drift-b {
-  to {
-    translate: -14% -8%;
-    scale: 0.9;
-  }
-}
-/* 透视网格地面：往远处收拢、慢慢往前滚 */
-.fx-floor {
-  position: absolute;
-  z-index: -2;
-  left: -50%;
-  right: -50%;
-  bottom: 0;
-  height: 78%;
-  pointer-events: none;
-  background-image:
-    linear-gradient(rgb(91 192 235 / 0.26) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(91 192 235 / 0.26) 1px, transparent 1px);
-  background-size: 56px 56px;
-  transform: perspective(520px) rotateX(64deg);
-  transform-origin: 50% 100%;
-  -webkit-mask-image: linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.6) 30%, transparent 75%);
-  mask-image: linear-gradient(to top, #000 0%, rgb(0 0 0 / 0.6) 30%, transparent 75%);
-  animation: fx-floor 3.2s linear infinite;
-}
-@keyframes fx-floor {
-  to {
-    background-position: 0 56px, 0 0;
-  }
 }
 .fx-title-glow {
   text-shadow:
@@ -130,20 +167,10 @@
 }
 
 /* ═══ 看板 ═════════════════════════════════════════════════════ */
-.canvas-viewport {
-  background:
-    radial-gradient(ellipse 80% 60% at 50% 0%, rgb(91 192 235 / 0.07), transparent 70%),
-    radial-gradient(circle, rgb(237 234 227 / 0.07) 1px, transparent 1.2px) 0 0 / 22px 22px;
-  animation: fx-dots 40s linear infinite;
-}
-@keyframes fx-dots {
-  to {
-    background-position: 0 0, 22px 44px;
-  }
-}
 .canvas-stages .canvas-stage {
-  background: color-mix(in srgb, var(--background) 88%, transparent);
-  backdrop-filter: blur(2px);
+  background: rgb(7 9 16 / 0.66);
+  border-color: rgb(140 160 220 / 0.16);
+  backdrop-filter: blur(6px);
   transition:
     border-color 300ms,
     box-shadow 300ms;
@@ -151,10 +178,10 @@
 
 /* 运行中的阶段：描边发光、标题发光、顶边扫描光、内部上下扫描带 */
 .canvas-stage[data-status="running"] {
-  border-color: rgb(91 192 235 / 0.55);
+  border-color: rgb(91 192 235 / 0.8);
   box-shadow:
-    0 0 0 1px rgb(91 192 235 / 0.12),
-    0 0 36px -10px rgb(91 192 235 / 0.5),
+    0 0 0 1px rgb(91 192 235 / 0.25),
+    0 0 44px -8px rgb(91 192 235 / 0.7),
     inset 0 0 40px -24px rgb(91 192 235 / 0.6);
   overflow: visible;
 }
@@ -460,11 +487,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fx-aurora,
-  .fx-floor,
+  .fx-nebula,
+  .fx-band,
   .fx-caret,
   .fx-reveal,
-  .canvas-viewport,
   .canvas-stage::before,
   .canvas-stage::after,
   .canvas-stage .canvas-body::before,

@@ -7,6 +7,7 @@ import { api, type Intake } from "../api";
 import { useAuth } from "../auth";
 import { AccountCorner } from "./AccountCorner";
 import "./effects.css";
+import { Galaxy } from "./fx/Galaxy";
 import { ParticleField } from "./fx/ParticleField";
 import { Typewriter } from "./fx/Typewriter";
 import { useSpotlight } from "./fx/useSpotlight";
@@ -34,7 +35,7 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
   const [query, setQuery] = useState("");
   if (collapsed) {
     return (
-      <aside className="flex w-14 shrink-0 flex-col items-center gap-2 bg-sidebar py-4">
+      <aside className="fx-over fx-glass flex w-14 shrink-0 flex-col items-center gap-2 border-r border-white/[0.06] bg-sidebar py-4">
         <button type="button" onClick={toggle} aria-label="展开任务栏" title="展开任务栏" className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
           <PanelLeftOpen className="size-4" />
         </button>
@@ -46,7 +47,7 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
     );
   }
   return (
-    <aside className="flex w-[268px] shrink-0 flex-col bg-sidebar">
+    <aside className="fx-over fx-glass flex w-[268px] shrink-0 flex-col border-r border-white/[0.06] bg-sidebar">
       <div className="flex h-14 items-center justify-between px-4">
         <span className="font-serif text-[15px] font-semibold tracking-wide">售前方案工作台</span>
         <button type="button" onClick={toggle} aria-label="收起任务栏" title="收起任务栏" className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
@@ -124,10 +125,7 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
   };
   return (
     <div className="fx-stage flex h-full items-center justify-center px-8">
-      <div aria-hidden className="fx-aurora fx-aurora-a" />
-      <div aria-hidden className="fx-aurora fx-aurora-b" />
-      <div aria-hidden className="fx-floor" />
-      <ParticleField className="fx-particles" />
+      <ParticleField className="fx-particles" color="200, 225, 255" max={60} />
       <div className="relative w-full max-w-2xl">
         <h1 className="fx-title-glow font-serif text-3xl font-semibold">
           <Typewriter text="要写一份什么方案？" />
@@ -179,9 +177,10 @@ export function Workspace({ taskId, replay }: { taskId: string | null; replay?: 
 
   return (
     <TooltipProvider>
-      <div className="dark flex h-screen bg-background font-sans text-foreground antialiased">
+      <div className="dark relative flex h-screen bg-background font-sans text-foreground antialiased">
+        <Galaxy />
         <Sidebar tasks={tasks} current={taskId} collapsed={collapsed} toggle={() => setCollapsed(!collapsed)} />
-        <main className="min-w-0 flex-1">{taskId ? <TaskView id={taskId} replay={replay} launch={launch?.intake.id === taskId ? launch : null} /> : <NewTask onCreated={openIntake} />}</main>
+        <main className="fx-over min-w-0 flex-1">{taskId ? <TaskView id={taskId} replay={replay} launch={launch?.intake.id === taskId ? launch : null} /> : <NewTask onCreated={openIntake} />}</main>
       </div>
     </TooltipProvider>
   );
