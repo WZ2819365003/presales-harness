@@ -133,8 +133,11 @@ def _web_search(run_dir: Path) -> Output:
     if log.get("错误"):
         return Output("1.2", "1", "联网检索", f"检索失败：{log['错误']}", source)
     answer = log.get("回答") or {}
+    asked = "、".join(log.get("缺的参数") or []) or "无"
+    rows = next((r for r in log.get("处理") or [] if r.get("名称") == "资源清单"), None)
     parts = [
-        f"检索的参数：{'、'.join(log.get('缺的参数') or [])}",
+        f"检索的参数：{asked}",
+        *([f"资料里没有资源清单，一并检索：{rows['原因']}"] if rows else []),
         "",
         _pretty(answer.get("text")),
     ]
