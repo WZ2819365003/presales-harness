@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { auth, type AccountRow } from "../api";
 import { authStore, useAuth, type Role } from "../auth";
 import { ConnectPanel } from "./account/ConnectPanel";
-import { KeysPanel } from "./account/KeysPanel";
+import { LlmPanel } from "./account/LlmPanel";
 import { FIELD as BASE_FIELD, PRIMARY } from "./account/ui";
 
 const ROLE: Record<Role, string> = { admin: "管理员", user: "成员" };
@@ -26,7 +26,7 @@ function Avatar({ name, admin }: { name: string; admin: boolean }) {
   );
 }
 
-/** 左下角：没登录显示“登录”；登录后是头像和菜单（命令行令牌；管理员另有 API Key 和账号管理）。 */
+/** 左下角：没登录显示“登录”；登录后是头像和菜单（命令行令牌；管理员另有 LLM 配置和账号管理）。 */
 export function AccountCorner({ collapsed }: { collapsed: boolean }) {
   const { user, ready, loginOpen } = useAuth();
   const [panel, setPanel] = useState<Panel>(null);
@@ -92,7 +92,7 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
               {user.role === "admin" && (
                 <>
                   <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("keys")}>
-                    <KeyRound className="size-4 text-muted-foreground" /> API Key（写作、画图）
+                    <KeyRound className="size-4 text-muted-foreground" /> LLM 配置
                   </DropdownMenu.Item>
                   <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("accounts")}>
                     <Users className="size-4 text-muted-foreground" /> 账号管理
@@ -112,8 +112,8 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
       <Sheet wide open={panel === "token"} close={() => setPanel(null)} title="命令行与 AI 接入" note="生成一个令牌，就能在终端用 presales 命令，或者让 Claude、Cursor 等 AI 直接帮你提交和查看方案。">
         <ConnectPanel />
       </Sheet>
-      <Sheet wide open={panel === "keys"} close={() => setPanel(null)} title="API Key 设置" note="写作和画图各一组。这里配的优先于服务器 .env；留空的项用默认值。改完先点“测试连接”，再保存。">
-        <KeysPanel />
+      <Sheet wide open={panel === "keys"} close={() => setPanel(null)} title="LLM 配置" note="文字（写作）和图片（画图）两组模型。绿色可用，红色不可用；点“配置”修改接口地址、API Key 和模型。">
+        <LlmPanel />
       </Sheet>
       <Sheet open={panel === "accounts"} close={() => setPanel(null)} title="账号管理" note="这里只能添加成员：能提交方案、续跑。管理员账号只能在服务器上用命令行建。">
         <AccountsForm self={user?.username ?? ""} />
