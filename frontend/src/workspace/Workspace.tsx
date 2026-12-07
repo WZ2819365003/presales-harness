@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { api, type Intake } from "../api";
+import { api, ApiError, type Intake } from "../api";
 import { useAuth } from "../auth";
 import { AccountCorner } from "./AccountCorner";
 import "./effects.css";
@@ -112,14 +112,18 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
   const { user } = useAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
   const send = async (text: string, files: File[]) => {
     setBusy(true);
     setError(null);
+    setHint(null);
     try {
       const intake = await api.createIntake(text, files);
       onCreated(intake);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      // 422 = 输入把关没通过（闲聊、太短）：只提示，内容留在输入框里改
+      if (e instanceof ApiError && e.status === 422) setHint(e.message);
+      else setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
     }
   };
@@ -144,6 +148,11 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
             )}
           </div>
         </div>
+        {hint && (
+          <p role="status" className="mt-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm leading-6 text-warning">
+            {hint}
+          </p>
+        )}
         {error && <p className="mt-3 text-sm text-destructive">没有发出去：{error}</p>}
       </div>
     </div>

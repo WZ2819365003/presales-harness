@@ -1,0 +1,21 @@
+/* 成品里的 Word 预览：深色底上一页页白纸，和 Word 打开时一样是白纸黑字。 */
+.word-preview {
+  margin-top: 2rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1.5rem;
+}
+
+.word-preview-pages .wp-wrapper {
+  background: transparent;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+}
+
+.word-preview-pages .wp-wrapper > section.wp {
+  margin: 0;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.45);
+  color: #000;
+}

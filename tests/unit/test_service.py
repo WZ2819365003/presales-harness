@@ -382,7 +382,7 @@ def test_bad_uploads_are_rejected(tmp_path, monkeypatch):
         bad = client.post("/api/intakes", files=[("files", ("x.exe", b"1"))])
         assert bad.status_code == 400 and "只收" in bad.json()["detail"]
         empty = client.post("/api/intakes", data={"text": " "})
-        assert empty.status_code == 400
+        assert empty.status_code == 422  # 空内容：把关拦下，不入库
         sneaky = client.post("/api/intakes", files=[("files", ("../../.bashrc", b"x"))])
         assert sneaky.status_code == 400
         assert client.get("/api/intakes/IN-20261201-AAAAAAAAAAAAAAAAAAAAAAAAAA").status_code == 404

@@ -123,7 +123,11 @@ export type RunOptions = {
   budget_yuan: number | null;
 };
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  constructor(message: string, readonly status = 0) {
+    super(message);
+  }
+}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = { ...authStore.header(), ...(init?.headers as Record<string, string> | undefined) };
@@ -133,7 +137,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (response.status === 401 && authStore.get().token && !path.startsWith("/api/auth/login")) authStore.signedOut();
   if (!response.ok) {
     const detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
-    throw new ApiError(detail || `请求失败（${response.status}）`);
+    throw new ApiError(detail || `请求失败（${response.status}）`, response.status);
   }
   return body as T;
 }

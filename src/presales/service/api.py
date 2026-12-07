@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -48,6 +49,7 @@ from presales.probe.journal import catch_up
 from presales.probe.replay import board_replay
 from presales.provenance import stamp
 from presales.runtime.sessions import Ledger
+from presales.service import input_gate
 from presales.service.auth import Accounts
 from presales.service.auth_routes import mount_auth
 from presales.service.bus import EventBus
@@ -602,6 +604,9 @@ def create_app(services: Services) -> FastAPI:
         request: Request, text: str = Form(default=""), files: list[UploadFile] | None = None
     ) -> dict[str, Any]:
         uploads = [(f.filename or "附件", await f.read()) for f in files or []]
+        verdict = await run_in_threadpool(input_gate.screen, text, has_files=bool(uploads))
+        if not verdict.ok:
+            raise HTTPException(422, verdict.message)
         owner = request.state.user.username
         try:
             state = intake_flow.create(deps.settings, deps.config, text, uploads, owner=owner)

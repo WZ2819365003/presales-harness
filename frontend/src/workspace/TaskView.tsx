@@ -18,6 +18,7 @@ import { RunBoardView } from "../run/RunBoardView";
 import { useRunBoard } from "../run/useRunBoard";
 import { authStore } from "../auth";
 import { Composer } from "./Composer";
+import { WordPreview } from "./WordPreview";
 import { autoStartState, taskKind } from "./tasks";
 
 type Tab = "board" | "context" | "result";
@@ -74,6 +75,7 @@ function RunResult({ id, state }: { id: string; state: LiveState }) {
           评分与诊断报告
         </a>
       </div>
+      <WordPreview runId={id} />
     </div>
   );
 }
