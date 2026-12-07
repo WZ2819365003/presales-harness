@@ -125,6 +125,11 @@ def list_accounts(session: Session) -> list[dict[str, str]]:
     ]
 
 
+def admin_names(session: Session) -> list[str]:
+    """全部管理员的账号名。"""
+    return list(session.scalars(select(Account.username).where(Account.role == "admin")))
+
+
 def delete_account(session: Session, username: str) -> bool:
     """删除账号及其令牌；返回是否删到了。"""
     row = session.scalar(select(Account).where(Account.username == username))

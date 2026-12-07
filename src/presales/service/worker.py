@@ -27,17 +27,21 @@ from redis.exceptions import LockError
 from presales import observability
 from presales.config import load_config
 from presales.domain.run_id import is_run_dir_name
+from presales.llm import local_ark
 from presales.pipeline import intake_flow
 from presales.pipeline.stages import (
     NewRun,
+    RunFiles,
     StageDeps,
     StageFailedError,
     create_run,
     run_next_stage,
 )
 from presales.provenance import stamp
+from presales.service.llm_service import task_conf
 from presales.settings import Settings, load_settings
 from presales.storage.ledger_db import make_engine, make_sessions
+from presales.storage.llm_confs import Vault
 from presales.storage.stage_store import StaleAttemptError
 
 QUEUE = "runs"
@@ -135,9 +139,10 @@ def make_actor(broker: Broker, deps: StageDeps, locks: RunLocks) -> dramatiq.Act
     def advance_run(run_id: str) -> None:
         if not is_run_dir_name(run_id):
             return
-        with locks.hold(run_id):
+        run_dir = deps.settings.projects_dir / run_id
+        with locks.hold(run_id), local_ark.using_conf(_run_conf(deps, run_dir)):
             try:
-                following = run_next_stage(deps, run_id, deps.settings.projects_dir / run_id)
+                following = run_next_stage(deps, run_id, run_dir)
             except StageFailedError:
                 return
             except StaleAttemptError:
@@ -164,6 +169,16 @@ def make_actor(broker: Broker, deps: StageDeps, locks: RunLocks) -> dramatiq.Act
     return actor
 
 
+def _run_conf(deps: StageDeps, run_dir: Path) -> local_ark.PersonalConf | None:
+    """这轮发起人当时选的个人 LLM 配置；没选或读不到运行目录就用默认配置。"""
+    try:
+        job = RunFiles(run_dir).load()
+    except (OSError, ValueError):
+        return None
+    vault = Vault.beside(deps.settings.projects_dir)
+    return task_conf(deps.db, vault, job.get("owner"), job.get("llm_conf"))
+
+
 def make_intake_actor(broker: Broker, deps: StageDeps) -> dramatiq.Actor:
     """声明“整理附件”任务：调用模型把提取块整理成交底草稿。失败记在整理单里，不自动重试。"""
 
@@ -175,15 +190,18 @@ def make_intake_actor(broker: Broker, deps: StageDeps) -> dramatiq.Actor:
             simulated_reply=model.get("simulated_reply"),
         )
         observability.bind_run(intake_id=intake_id)
+        owner, conf_id = model.get("owner"), model.get("llm_conf")
+        vault = Vault.beside(deps.settings.projects_dir)
         try:
-            state = intake_flow.draft(deps.settings, deps.config, intake_id, chosen)
+            with local_ark.using_conf(task_conf(deps.db, vault, owner, conf_id)):
+                state = intake_flow.draft(deps.settings, deps.config, intake_id, chosen)
             if model.get("auto_run") and state.get("status") == intake_flow.DRAFTED:
                 start_run = enqueuer(broker)
 
                 def prepare(
                     scenario: dict[str, Any], run_id: str, attach: Callable[[Path], None]
                 ) -> None:
-                    new = NewRun(scenario, run_id, None, None, None, None)
+                    new = NewRun(scenario, run_id, owner=owner, llm_conf=conf_id)
                     create_run(deps, new, stamp(deps.config), prepare_input=attach)
 
                 intake_flow.adopt_and_confirm(deps.settings, intake_id, prepare, start_run)

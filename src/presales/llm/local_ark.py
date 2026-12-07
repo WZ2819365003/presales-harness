@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from http.client import HTTPException
 from typing import Any
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from dotenv import dotenv_values
@@ -224,13 +229,78 @@ def default_model(purpose: str, base_url: str) -> str:
     return "doubao-seed-2.1-pro" if base_url == PLAN_URL else MODELS["doubao"].model_id
 
 
+@dataclass(frozen=True)
+class PersonalConf:
+    """一轮任务用的个人配置（明文只在 Worker 内存里）。values 为 None 表示这套已被删掉。"""
+
+    name: str
+    values: Mapping[str, str] | None = field(default=None, repr=False)
+
+
+_personal: ContextVar[PersonalConf | None] = ContextVar("presales_personal_conf", default=None)
+
+
+@contextmanager
+def using_conf(conf: PersonalConf | None) -> Iterator[None]:
+    """在这段代码里（Worker 跑某一轮时）写作、画图改用个人配置；None = 默认配置。"""
+    token = _personal.set(conf)
+    try:
+        yield
+    finally:
+        _personal.reset(token)
+
+
+def check_public_url(url: str) -> None:
+    """个人配置的地址必须是公网 HTTPS：不许指向本机、内网，免得服务器被当成跳板。
+
+    Raises:
+        ValueError: 不是 https、解析不了、或落在内网地址上。
+    """
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise ValueError("接口地址要以 https:// 开头。")
+    try:
+        infos = socket.getaddrinfo(parts.hostname, parts.port or 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        raise ValueError("连不上这个地址（域名解析失败）。") from None
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0])
+        if not address.is_global:
+            raise ValueError("接口地址不能指向本机或内网。")
+
+
+def conf_ark(purpose: str, values: Mapping[str, str]) -> LocalArk | None:
+    """按一套个人配置组装访问对象：图片组没填的项沿用同一套里的文字组，不会退回服务器的密钥。"""
+    key = values.get(purpose) or values.get("writer") or ""
+    if not key:
+        return None
+    url = (values.get(f"{purpose}_base_url") or values.get("writer_base_url") or "").rstrip("/")
+    check_public_url(url)
+    return LocalArk(url, key, values.get(f"{purpose}_model") or "")
+
+
 def known_keys() -> list[str]:
     """当前在用的全部密钥明文，供报错信息打码。"""
-    return [k for k in {resolve_key("writer")[0], resolve_key("image")[0]} if k]
+    keys = {resolve_key("writer")[0], resolve_key("image")[0]}
+    conf = _personal.get()
+    if conf is not None and conf.values:
+        keys |= {conf.values.get("writer", ""), conf.values.get("image", "")}
+    return [k for k in keys if k]
 
 
 def load_local_ark(purpose: str = "writer") -> LocalArk | None:
-    """读取豆包配置；purpose 是 writer（写作）或 image（画图），各用各的地址、key、模型。"""
+    """读取豆包配置；purpose 是 writer（写作）或 image（画图），各用各的地址、key、模型。
+
+    Worker 跑某个用户的任务时，用他切过去的个人配置（见 using_conf）。
+
+    Raises:
+        ValueError: 个人配置已删除，或地址不合规。
+    """
+    conf = _personal.get()
+    if conf is not None:
+        if conf.values is None:
+            raise ValueError(f"这轮用的个人 LLM 配置“{conf.name}”已被删除，请切换配置后重新发起。")
+        return conf_ark(purpose, conf.values)
     key, _ = resolve_key(purpose)
     if not key:
         return None

@@ -44,7 +44,8 @@ def test_without_login_reads_work_and_writes_are_refused(app):
     refused = client.post("/api/runs", json={"scenario": scenario()})
     assert refused.status_code == 401
     assert "登录" in refused.json()["detail"]
-    assert client.get("/api/admin/keys").status_code == 401
+    assert client.get("/api/admin/accounts").status_code == 401
+    assert client.get("/api/llm/confs").status_code == 401
 
 
 def test_login_logout_and_bad_password(app):
@@ -68,7 +69,7 @@ def test_login_logout_and_bad_password(app):
 def test_user_cannot_touch_admin_routes(app):
     client, deps = app
     sign_in(client, deps, role="user")
-    assert client.get("/api/admin/keys").status_code == 403
+    assert client.get("/api/admin/accounts").status_code == 403
     assert (
         client.post("/api/admin/accounts", json={"username": "x", "password": PASSWORD}).status_code
         == 403
@@ -88,74 +89,6 @@ def test_admin_adds_and_removes_accounts(app):
     assert "password" not in str(client.get("/api/admin/accounts").json())
     assert client.delete("/api/admin/accounts/boss").status_code == 400
     assert client.delete("/api/admin/accounts/bob").status_code == 200
-
-
-def test_web_keys_win_over_env_and_are_never_echoed(app, monkeypatch):
-    client, deps = app
-    sign_in(client, deps)
-    writer = client.get("/api/admin/keys").json()["writer"]
-    assert writer["key"] == {"origin": "未配置", "tail": ""}
-    assert writer["base_url"] == {"value": local_ark.PLATFORM_URL, "origin": "默认"}
-    assert writer["model"]["value"] == "" and writer["model"]["default"]
-    monkeypatch.setenv("ARK_API_KEY", "env-key-abcd")
-    status = client.get("/api/admin/keys").json()
-    assert status["writer"]["key"] == {"origin": ".env", "tail": "abcd"}
-    assert status["image"]["key"] == {"origin": "沿用写作 key", "tail": "abcd"}
-
-    saved = client.put(
-        "/api/admin/keys",
-        json={
-            "writer": {"key": WRITER_KEY, "base_url": "https://llm.example.com/v1/"},
-            "image": {"key": IMAGE_KEY, "model": "my-image-model"},
-        },
-    )
-    assert WRITER_KEY not in saved.text and IMAGE_KEY not in saved.text
-    body = saved.json()
-    assert body["writer"]["key"] == {"origin": "网页配置", "tail": "1234"}
-    writer_url = {"value": "https://llm.example.com/v1", "origin": "网页配置"}
-    assert body["writer"]["base_url"] == writer_url
-    assert body["image"]["key"] == {"origin": "网页配置", "tail": "5678"}
-    assert body["image"]["base_url"]["origin"] == "沿用写作地址"
-    assert body["image"]["model"]["value"] == "my-image-model"
-
-    from presales.service.auth import install_key_source
-
-    install_key_source(deps.db)
-    try:
-        ark = local_ark.load_local_ark("image")
-        assert ark == local_ark.LocalArk("https://llm.example.com/v1", IMAGE_KEY, "my-image-model")
-    finally:
-        local_ark.use_key_source(None)
-
-    client.put("/api/admin/keys", json={"image": {"key": ""}})
-    assert client.get("/api/admin/keys").json()["image"]["key"]["tail"] == "1234"
-    bad = client.put("/api/admin/keys", json={"writer": {"key": "has space inside"}})
-    assert bad.status_code == 400
-    plain = client.put("/api/admin/keys", json={"writer": {"base_url": "http://plain.example"}})
-    assert plain.status_code == 400
-
-
-def test_key_test_button_uses_form_values_then_saved_ones(app, monkeypatch):
-    client, deps = app
-    sign_in(client, deps)
-    seen = []
-
-    def fake_probe(purpose, ark):
-        seen.append((purpose, ark))
-        return {"ok": True, "message": "可用。", "ms": 5, "model": ark.model or "default"}
-
-    monkeypatch.setattr(local_ark, "probe", fake_probe)
-    none = client.post("/api/admin/keys/test", json={"purpose": "writer"}).json()
-    assert none["ok"] is False and not seen
-
-    client.put("/api/admin/keys", json={"writer": {"key": WRITER_KEY}})
-    form = {"purpose": "image", "key": IMAGE_KEY, "base_url": "https://img.example.com/v3"}
-    assert client.post("/api/admin/keys/test", json=form).json()["ok"] is True
-    assert seen[-1] == ("image", local_ark.LocalArk("https://img.example.com/v3", IMAGE_KEY, ""))
-    client.post("/api/admin/keys/test", json={"purpose": "writer", "model": "m-1"})
-    assert seen[-1] == ("writer", local_ark.LocalArk(local_ark.PLATFORM_URL, WRITER_KEY, "m-1"))
-    bad = client.post("/api/admin/keys/test", json={"purpose": "writer", "base_url": "http://x"})
-    assert bad.status_code == 400
 
 
 def test_probe_reads_provider_answers(monkeypatch):

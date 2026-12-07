@@ -367,7 +367,7 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         viking=viking,
     ) as (pool, generator):  # fmt: skip
         ctx = RunContext(
-            work, job, run.event, pool, config, paths.engine,
+            work, job, _saving_event(run), pool, config, paths.engine,
             image_generator=generator, evidence=evidence, customer_text=customer_text,
         )  # fmt: skip
         roles = (
@@ -529,6 +529,22 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
     return None
 
 
+_SAVE_AFTER = ("wave.done",)
+
+
+def _saving_event(run: _Run) -> Callable[..., None]:
+    """写作阶段的事件：每批小节定稿后顺手把节点结果存一次，详情页不必等整段写完。"""
+
+    def event(
+        label: str, message: str, detail: str = "", *, ag: dict[str, Any] | None = None
+    ) -> None:
+        run.event(label, message, detail, ag=ag)
+        if ag and ag.get("name") in _SAVE_AFTER:
+            _sync_outputs(run)
+
+    return event
+
+
 def _sync_outputs(run: _Run) -> None:
     """阶段结束把各节点最终原文写进账本，工作台 Tab 2 直接从库里读。失败不影响出件。"""
     try:
@@ -602,6 +618,10 @@ class NewRun:
     experiment: str | None = None
     parent_run: str | None = None
     budget_yuan: float | None = None
+    owner: str | None = None
+    """发起人账号；空 = 命令行或老任务（所有人可见）。"""
+    llm_conf: str | None = None
+    """发起人当时在用的个人 LLM 配置编号；空 = 默认配置。"""
 
 
 _TEXT_LIMITS = (
@@ -724,6 +744,8 @@ def create_run(
         "experiment": new.experiment,
         "parent_run": new.parent_run,
         "budget_yuan": new.budget_yuan,
+        "owner": new.owner,
+        "llm_conf": new.llm_conf,
     }
     run_dir.mkdir(parents=True, mode=0o700, exist_ok=prepare_input is not None)
     if new.replay is not None:

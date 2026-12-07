@@ -56,6 +56,8 @@ class Run(Base):
     table_count: Mapped[int | None] = mapped_column(Integer)
     parent_run_id: Mapped[str | None] = mapped_column(ForeignKey(_RUN_FK))
     experiment: Mapped[str | None] = mapped_column(String(80), index=True)
+    owner: Mapped[str | None] = mapped_column(String(120), index=True)
+    """谁发起的（账号名）；空 = 命令行或老任务，按管理员的算（所有人可见）。"""
     git_commit: Mapped[str | None] = mapped_column(String(40))
     config_hash: Mapped[str | None] = mapped_column(String(64))
     brief_sha256: Mapped[str | None] = mapped_column(String(64))
@@ -353,6 +355,8 @@ class Account(Base):
     password_hash: Mapped[str] = mapped_column(String(200))
     role: Mapped[str] = mapped_column(String(10))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    llm_conf: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    """在用的个人 LLM 配置编号；空 = 用默认配置。"""
 
 
 class AuthToken(Base):
@@ -380,6 +384,24 @@ class AppSecret(Base):
     value: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_by: Mapped[str | None] = mapped_column(String(120))
+
+
+class LlmConf(Base):
+    """用户自己建的一套 LLM 配置（文字、图片两组）。每人最多 3 套；密钥加密后存在 keys 里。"""
+
+    __tablename__ = "llm_confs"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(120), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    writer_base_url: Mapped[str] = mapped_column(String(300))
+    writer_model: Mapped[str] = mapped_column(String(120))
+    image_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    image_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    keys: Mapped[str] = mapped_column(Text)
+    """加密后的 {"writer": 密钥, "image": 密钥或空}；明文从不出库、不回网页。"""
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 def make_engine(url: str) -> Engine:

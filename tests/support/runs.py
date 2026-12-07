@@ -25,6 +25,7 @@ def make_deps(tmp: Path) -> StageDeps:
     settings = Settings(
         storage=StorageKind.LOCAL,
         projects_dir=tmp / "projects",
+        intakes_dir=tmp / "intakes",
         local_storage_dir=tmp / "objects",
         database_url=f"sqlite:///{tmp / 'ledger.db'}",
     )

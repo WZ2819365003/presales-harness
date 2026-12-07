@@ -111,6 +111,7 @@ def _fill_run(run: Run, status: dict[str, Any], diagnosis: Any) -> None:
     run.journal_version = status.get("journal_version")
     run.scenario = status.get("name") or "未命名"
     run.customer = status.get("customer")
+    run.owner = status.get("owner")
     run.status = status.get("status") or "unknown"
     run.writer_model = status.get("writer")
     run.reviewer_model = status.get("reviewer")

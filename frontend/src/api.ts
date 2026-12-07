@@ -155,17 +155,17 @@ export type NodeOutput = {
   card: string | null;
 };
 
-/** 一把密钥的状态：来源（网页配置 / .env / 沿用写作 key / 未配置）和末 4 位。 */
 export type Purpose = "writer" | "image";
-export type KeyStatus = {
-  key: { origin: string; tail: string };
-  base_url: { value: string; origin: string };
-  model: { value: string; origin: string; default: string };
-};
-export type Keys = Record<Purpose, KeyStatus>;
-/** 一组配置的改动：不传 = 不改；空串 = 删掉网页配置（退回 .env / 默认）。 */
-export type EndpointIn = { key?: string; base_url?: string; model?: string };
 export type ProbeResult = { ok: boolean; message: string; ms: number; model?: string };
+/** 一组（文字或图片）给网页看的样子：密钥只有末 4 位。 */
+export type ConfGroup = { base_url: string; model: string; tail: string; host?: string; configured?: boolean; reuses_writer?: boolean };
+/** 一套 LLM 配置。默认配置 id 为 null、locked 为 true（网页上谁都改不了）。 */
+export type LlmConf = { id: string | null; name: string; locked: boolean; writer: ConfGroup; image: ConfGroup; error?: string };
+export type LlmOverview = { default: LlmConf; mine: LlmConf[]; active: string | null; limit: number; created?: string };
+/** 表单里的一组：编辑时 key 留空 = 不改；图片组整组留空 = 沿用文字组。 */
+export type EndpointIn = { base_url: string; key: string; model: string };
+export type ConfIn = { name: string; writer: EndpointIn; image: EndpointIn };
+export type ConfProbe = Record<Purpose, ProbeResult>;
 export type CliTokenRow = { id: string; label: string | null; created: string; last_used: string | null };
 export type AccountRow = { username: string; role: Role; created: string };
 
@@ -182,16 +182,24 @@ export const auth = {
     }),
   logout: () => call("/api/auth/logout", json("POST", {})).catch(() => null).finally(() => authStore.signedOut()),
   cliToken: (label: string) => call<{ token: string }>("/api/auth/cli-token", json("POST", { label })),
-  keys: () => call<Keys>("/api/admin/keys"),
-  saveKeys: (keys: Partial<Record<Purpose, EndpointIn>>) => call<Keys>("/api/admin/keys", json("PUT", keys)),
-  testKeys: (purpose: Purpose, form: EndpointIn) =>
-    call<ProbeResult>("/api/admin/keys/test", json("POST", { purpose, ...form })),
   cliTokens: () => call<CliTokenRow[]>("/api/auth/tokens"),
   revokeCliToken: (id: string) => call(`/api/auth/tokens/${encodeURIComponent(id)}`, { method: "DELETE" }),
   accounts: () => call<AccountRow[]>("/api/admin/accounts"),
   addAccount: (username: string, password: string) =>
     call<User>("/api/admin/accounts", json("POST", { username, password })),
   removeAccount: (username: string) => call(`/api/admin/accounts/${encodeURIComponent(username)}`, { method: "DELETE" }),
+};
+
+/** LLM 配置：锁定的默认配置 + 每人最多 3 套个人配置。 */
+export const llm = {
+  overview: () => call<LlmOverview>("/api/llm/confs"),
+  create: (form: ConfIn) => call<LlmOverview>("/api/llm/confs", json("POST", form)),
+  update: (id: string, form: ConfIn) => call<LlmOverview>(`/api/llm/confs/${encodeURIComponent(id)}`, json("PUT", form)),
+  remove: (id: string) => call<LlmOverview>(`/api/llm/confs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** conf："default" 测默认配置；个人配置编号 + 表单 = 没填的密钥用已存的；只给表单 = 测还没存的。 */
+  test: (conf: string | null, form?: ConfIn) => call<ConfProbe>("/api/llm/test", json("POST", { conf, ...form })),
+  /** 切换在用的配置（null = 默认）；个人配置要两组都跑通才切得过去。 */
+  activate: (conf: string | null) => call<LlmOverview>("/api/llm/active", json("PUT", { conf })),
 };
 
 export const api = {

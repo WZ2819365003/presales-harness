@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from presales import observability
 from presales.domain.length import scale_view
@@ -51,11 +51,14 @@ from presales.runtime.sessions import Ledger
 from presales.service.auth import Accounts
 from presales.service.auth_routes import mount_auth
 from presales.service.bus import EventBus
+from presales.service.llm_service import chosen_for
 from presales.service.mcp_tools import build_mcp
 from presales.settings import PROJECT_ROOT
 from presales.storage import flow_store, stage_store
+from presales.storage.accounts import User
 from presales.storage.files import read_json
 from presales.storage.ledger_db import Run
+from presales.storage.llm_confs import Vault
 from presales.storage.node_outputs import load_outputs, sync_outputs
 
 _KEEPALIVE_TICKS = 15
@@ -154,6 +157,28 @@ def _run_dir(services: Services, run_id: str) -> Path:
     if not is_run_dir_name(run_id) or not (path / "status.json").is_file():
         raise HTTPException(404, "运行不存在。")
     return path
+
+
+@dataclass(frozen=True)
+class Viewer:
+    """谁在看，能看、能改哪些任务。
+
+    管理员跑的（以及命令行、老任务这类没记发起人的）所有人可见；成员还看得到自己的；
+    管理员看得到全部。改动（续跑、改整理单）只许本人或管理员。
+    """
+
+    user: User | None
+    admins: frozenset[str]
+
+    def sees(self, owner: str | None) -> bool:
+        """能不能看这个人发起的任务。"""
+        if owner is None or owner in self.admins:
+            return True
+        return self.user is not None and (self.user.admin or self.user.username == owner)
+
+    def edits(self, owner: str | None) -> bool:
+        """能不能改这个人发起的任务。"""
+        return self.user is not None and (self.user.admin or self.user.username == owner)
 
 
 def _sse(entry: dict[str, Any]) -> str:
@@ -283,7 +308,8 @@ def create_app(services: Services) -> FastAPI:
 
     app = FastAPI(title="售前方案平台 API", version="0.1.0", lifespan=lifespan)
     deps = services.deps
-    mount_auth(app, services.accounts or Accounts(deps.db))
+    people = services.accounts or Accounts(deps.db)
+    mount_auth(app, people, vault=Vault.beside(deps.settings.projects_dir))
     holder["mcp"], mcp_app = build_mcp(app)
     app.router.routes.extend(mcp_app.routes)
 
@@ -300,8 +326,35 @@ def create_app(services: Services) -> FastAPI:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    def viewer(request: Request) -> Viewer:
+        return Viewer(getattr(request.state, "user", None), people.admins())
+
+    def seen_dir(request: Request, run_id: str, *, edit: bool = False) -> Path:
+        """运行目录；看不到（或改不了）的一律当不存在，不透露有没有这轮。"""
+        path = _run_dir(services, run_id)
+        owner = read_json(path / "status.json").get("owner")
+        who = viewer(request)
+        if not (who.edits(owner) if edit else who.sees(owner)):
+            raise HTTPException(404, "运行不存在。")
+        return path
+
+    def seen_intake(request: Request, intake_id: str, *, edit: bool = False) -> dict[str, Any]:
+        state = _intake(deps, intake_id)
+        who = viewer(request)
+        if not (who.edits(state.get("owner")) if edit else who.sees(state.get("owner"))):
+            raise HTTPException(404, "整理单不存在。")
+        return state
+
+    def check_flow(request: Request, flow_id: str) -> None:
+        """运行的容器树按运行的可见性；模拟工作流之类没有运行目录的不管。"""
+        if is_run_dir_name(flow_id) and (deps.settings.projects_dir / flow_id).is_dir():
+            seen_dir(request, flow_id)
+
     def prepare_run(
-        body: RunIn, run_id: str, prepare_input: Callable[[Path], None] | None = None
+        body: RunIn,
+        run_id: str,
+        prepare_input: Callable[[Path], None] | None = None,
+        user: User | None = None,
     ) -> dict[str, Any]:
         scenario = dict(body.scenario)
         for key, value in (("length", body.length), ("writer", body.writer)):
@@ -317,6 +370,8 @@ def create_app(services: Services) -> FastAPI:
             body.experiment,
             body.parent_run,
             body.budget_yuan,
+            owner=user.username if user else None,
+            llm_conf=chosen_for(deps.db, user),
         )
         try:
             return create_run(deps, new, stamp(deps.config), prepare_input=prepare_input)
@@ -324,8 +379,9 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(400, str(error)) from error
 
     @app.post("/api/runs", status_code=202)
-    def submit(body: RunIn) -> dict[str, Any]:
-        job = prepare_run(body, new_run_id(datetime.now().astimezone(), os.urandom(10)))
+    def submit(body: RunIn, request: Request) -> dict[str, Any]:
+        run_id = new_run_id(datetime.now().astimezone(), os.urandom(10))
+        job = prepare_run(body, run_id, user=request.state.user)
         services.enqueue(job["id"])
         return {"id": job["id"], "status": job["status"], "estimate": job.get("estimate")}
 
@@ -341,9 +397,14 @@ def create_app(services: Services) -> FastAPI:
         }
 
     @app.get("/api/runs")
-    def list_runs() -> list[dict[str, Any]]:
+    def list_runs(request: Request) -> list[dict[str, Any]]:
+        who = viewer(request)
+        query = select(Run).order_by(Run.created_at.desc()).limit(_LIST_LIMIT)
+        if who.user is None or not who.user.admin:
+            mine = [who.user.username] if who.user else []
+            query = query.where(or_(Run.owner.is_(None), Run.owner.in_([*who.admins, *mine])))
         with deps.db() as session:
-            rows = session.scalars(select(Run).order_by(Run.created_at.desc()).limit(_LIST_LIMIT))
+            rows = session.scalars(query)
             return [
                 {
                     "id": r.id,
@@ -352,13 +413,14 @@ def create_app(services: Services) -> FastAPI:
                     "status": r.status,
                     "created": r.created_at.isoformat(),
                     "experiment": r.experiment,
+                    "owner": r.owner,
                 }
                 for r in rows
             ]
 
     @app.get("/api/runs/{run_id}")
-    def detail(run_id: str) -> dict[str, Any]:
-        run_dir = _run_dir(services, run_id)
+    def detail(run_id: str, request: Request) -> dict[str, Any]:
+        run_dir = seen_dir(request, run_id)
         job = read_archive(run_dir)
         job["cost"] = {
             "estimate": (job.get("estimate") or {}).get("yuan"),
@@ -379,8 +441,8 @@ def create_app(services: Services) -> FastAPI:
         return job
 
     @app.get("/api/runs/{run_id}/board-replay")
-    def replay_board(run_id: str) -> dict[str, Any]:
-        run_dir = _run_dir(services, run_id)
+    def replay_board(run_id: str, request: Request) -> dict[str, Any]:
+        run_dir = seen_dir(request, run_id)
         job = read_archive(run_dir)
         if job["status"] not in TERMINAL:
             raise HTTPException(409, "本轮结束后可以回放。")
@@ -390,8 +452,8 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(422, str(error)) from error
 
     @app.get("/api/runs/{run_id}/draft-files")
-    def draft_files(run_id: str) -> dict[str, dict[int, str]]:
-        logs = _run_dir(services, run_id) / "workspace/logs"
+    def draft_files(run_id: str, request: Request) -> dict[str, dict[int, str]]:
+        logs = seen_dir(request, run_id) / "workspace/logs"
         files: dict[str, dict[int, str]] = {}
         for path in logs.glob("section-*-attempt-*.md"):
             match = re.fullmatch(r"section-([\w-]+)-attempt-(\d+)\.md", path.name)
@@ -400,11 +462,12 @@ def create_app(services: Services) -> FastAPI:
         return files
 
     @app.get("/api/runs/{run_id}/outputs")
-    def node_outputs(run_id: str) -> dict[str, Any]:
+    def node_outputs(run_id: str, request: Request) -> dict[str, Any]:
         """工作台 Tab 2：编号节点树和各节点最终原文，从账本 node_outputs 表读。
 
         老运行还没有这张表的数据时，从运行目录补登一次再读。
         """
+        seen_dir(request, run_id)
         with deps.db() as session:
             rows = load_outputs(session, run_id)
         if not rows:
@@ -423,8 +486,10 @@ def create_app(services: Services) -> FastAPI:
         }  # fmt: skip
 
     @app.get("/api/runs/{run_id}/node-context/{node_id}")
-    def node_context(run_id: str, node_id: str, draft: int | None = None) -> dict[str, Any]:
-        run_dir = _run_dir(services, run_id)
+    def node_context(
+        run_id: str, node_id: str, request: Request, draft: int | None = None
+    ) -> dict[str, Any]:
+        run_dir = seen_dir(request, run_id)
         logs = run_dir / "workspace/logs"
         key = node_id.removeprefix("sec:")
         records: list[dict[str, str]] = []
@@ -477,10 +542,11 @@ def create_app(services: Services) -> FastAPI:
         return {"records": records, "output": output}
 
     @app.post("/api/runs/{run_id}/retry", status_code=202)
-    def retry(run_id: str, body: RetryIn | None = None) -> dict[str, Any]:
+    def retry(run_id: str, request: Request, body: RetryIn | None = None) -> dict[str, Any]:
         budget = body.budget_yuan if body else None
+        run_dir = seen_dir(request, run_id, edit=True)
         try:
-            job = requeue_failed(deps, run_id, _run_dir(services, run_id), budget)
+            job = requeue_failed(deps, run_id, run_dir, budget)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         services.enqueue(run_id)
@@ -488,11 +554,14 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/runs/{run_id}/events")
     def events(
-        run_id: str, after: int = -1, last_event_id: str | None = Header(default=None)
+        run_id: str,
+        request: Request,
+        after: int = -1,
+        last_event_id: str | None = Header(default=None),
     ) -> StreamingResponse:
         if last_event_id and last_event_id.isdigit():
             after = max(after, int(last_event_id))
-        run_dir = _run_dir(services, run_id)
+        run_dir = seen_dir(request, run_id)
         return StreamingResponse(
             _stream(run_dir, after),
             media_type="text/event-stream",
@@ -501,10 +570,11 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/flows/{flow_id}/snapshot")
     def flow_snapshot(
-        flow_id: str, view: Literal["execution", "business"] = "execution"
+        flow_id: str, request: Request, view: Literal["execution", "business"] = "execution"
     ) -> dict[str, Any]:
         if not deps.settings.probe_enabled:
             raise HTTPException(503, "实时运行探针已关闭。")
+        check_flow(request, flow_id)
         catch_up(deps.db, flow_id)
         found = flow_store.snapshot(deps.db, flow_id)
         if found is None:
@@ -515,10 +585,11 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/flows/{flow_id}/stream")
     def flow_stream(
-        flow_id: str, view: Literal["execution", "business"] = "execution"
+        flow_id: str, request: Request, view: Literal["execution", "business"] = "execution"
     ) -> StreamingResponse:
         if not deps.settings.probe_enabled:
             raise HTTPException(503, "实时运行探针已关闭。")
+        check_flow(request, flow_id)
         business = BusinessView(_run_dir(services, flow_id)) if view == "business" else None
         return StreamingResponse(
             _flow_stream(services, flow_id, business),
@@ -528,41 +599,44 @@ def create_app(services: Services) -> FastAPI:
 
     @app.post("/api/intakes", status_code=201)
     async def create_intake(
-        text: str = Form(default=""), files: list[UploadFile] | None = None
+        request: Request, text: str = Form(default=""), files: list[UploadFile] | None = None
     ) -> dict[str, Any]:
         uploads = [(f.filename or "附件", await f.read()) for f in files or []]
+        owner = request.state.user.username
         try:
-            state = intake_flow.create(deps.settings, deps.config, text, uploads)
+            state = intake_flow.create(deps.settings, deps.config, text, uploads, owner=owner)
         except extract.ExtractError as error:
             raise HTTPException(400, str(error)) from error
         return _intake_view(state)
 
     @app.get("/api/intakes")
-    def list_intakes() -> list[dict[str, Any]]:
-        return intake_flow.recent(deps.settings)
+    def list_intakes(request: Request) -> list[dict[str, Any]]:
+        return intake_flow.recent(deps.settings, visible=viewer(request).sees)
 
     @app.get("/api/intakes/{intake_id}")
-    def get_intake(intake_id: str) -> dict[str, Any]:
-        return _intake_view(_intake(deps, intake_id))
+    def get_intake(intake_id: str, request: Request) -> dict[str, Any]:
+        return _intake_view(seen_intake(request, intake_id))
 
     @app.put("/api/intakes/{intake_id}/roles")
-    def set_roles(intake_id: str, body: RolesIn) -> dict[str, Any]:
-        _intake(deps, intake_id)
+    def set_roles(intake_id: str, body: RolesIn, request: Request) -> dict[str, Any]:
+        seen_intake(request, intake_id, edit=True)
         try:
             return _intake_view(intake_flow.set_roles(deps.settings, intake_id, body.roles))
         except intake_flow.IntakeStateError as error:
             raise HTTPException(409, str(error)) from error
 
     @app.post("/api/intakes/{intake_id}/draft", status_code=202)
-    def start_draft(intake_id: str, body: DraftIn) -> dict[str, Any]:
-        _intake(deps, intake_id)
+    def start_draft(intake_id: str, body: DraftIn, request: Request) -> dict[str, Any]:
+        seen_intake(request, intake_id, edit=True)
+        user = request.state.user
         cassette = None
         if body.cassette:
             cassette = (PROJECT_ROOT / body.cassette).resolve()
             if not cassette.is_relative_to(PROJECT_ROOT) or not cassette.is_file():
                 raise HTTPException(400, "录制文件须在项目目录内且存在。")
         model = {"writer": body.writer, "cassette": str(cassette) if cassette else None,
-                 "simulated_reply": body.simulated_reply, "auto_run": body.auto_run}  # fmt: skip
+                 "simulated_reply": body.simulated_reply, "auto_run": body.auto_run,
+                 "owner": user.username, "llm_conf": chosen_for(deps.db, user)}  # fmt: skip
         try:
             state = intake_flow.begin_drafting(
                 deps.settings,
@@ -577,8 +651,8 @@ def create_app(services: Services) -> FastAPI:
         return {"id": intake_id, "status": state["status"]}
 
     @app.put("/api/intakes/{intake_id}/draft")
-    def edit_draft(intake_id: str, body: Draft) -> dict[str, Any]:
-        _intake(deps, intake_id)
+    def edit_draft(intake_id: str, body: Draft, request: Request) -> dict[str, Any]:
+        seen_intake(request, intake_id, edit=True)
         try:
             state = intake_flow.update_draft(deps.settings, intake_id, body)
         except intake_flow.IntakeStateError as error:
@@ -586,11 +660,12 @@ def create_app(services: Services) -> FastAPI:
         return _intake_view(state)
 
     @app.post("/api/intakes/{intake_id}/confirm", status_code=202)
-    def confirm_intake(intake_id: str, body: ConfirmIn) -> dict[str, Any]:
-        _intake(deps, intake_id)
+    def confirm_intake(intake_id: str, body: ConfirmIn, request: Request) -> dict[str, Any]:
+        seen_intake(request, intake_id, edit=True)
+        user = request.state.user
 
         def prepare(scenario: dict[str, Any], run_id: str, attach: Callable[[Path], None]) -> None:
-            prepare_run(RunIn(scenario=scenario, **body.model_dump()), run_id, attach)
+            prepare_run(RunIn(scenario=scenario, **body.model_dump()), run_id, attach, user)
 
         try:
             run_id = intake_flow.confirm(deps.settings, intake_id, prepare, services.enqueue)
@@ -608,8 +683,8 @@ def create_app(services: Services) -> FastAPI:
         return scale_view(read_json(deps.settings.length_ruler), config.length, config.figures)
 
     @app.get("/api/runs/{run_id}/download")
-    def download(run_id: str) -> FileResponse:
-        run_dir = _run_dir(services, run_id)
+    def download(run_id: str, request: Request) -> FileResponse:
+        run_dir = seen_dir(request, run_id)
         filename = RunFiles(run_dir).load().get("filename")
         word = run_dir / "交付" / str(filename)
         if not filename or not word.is_file():

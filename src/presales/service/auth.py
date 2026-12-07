@@ -1,9 +1,11 @@
 """登录与权限：谁能写、谁能配密钥。
 
-- 不登录：所有 GET 都能看（回放、看板、下载），任何写操作都拒绝（401）。
-- user：能提交、确认、重试。
-- admin：另外能加删账号、配写作和画图的 API Key（/api/admin/…）。
+- 不登录：只能看管理员跑的任务（回放、看板、下载），任何写操作都拒绝（401）。
+- user：能提交、确认、重试自己的任务；看得到管理员的和自己的任务；可以建个人 LLM 配置。
+- admin：看得到所有任务；另外能加删账号（/api/admin/…）。默认 LLM 配置网页上谁都改不了。
 网页和命令行用同一种令牌：请求头 Authorization: Bearer <令牌>。
+网页登录时另发一个 HttpOnly Cookie，只用来“看”（实时进度流、下载链接带不了请求头）；
+写操作只认请求头。
 """
 
 from __future__ import annotations
@@ -35,11 +37,19 @@ class Accounts:
 
     def user_for(self, header: str | None) -> User | None:
         """Authorization 头对应的人；没带、过期、吊销都返回 None。"""
-        token = bearer(header)
-        if token is None:
+        return self.user_for_token(bearer(header))
+
+    def user_for_token(self, token: str | None) -> User | None:
+        """令牌对应的人（来自请求头或只读 Cookie）。"""
+        if not token:
             return None
         with self.db() as session, session.begin():
             return accounts.resolve_token(session, token)
+
+    def admins(self) -> frozenset[str]:
+        """全部管理员账号名：他们跑的任务所有人可见。"""
+        with self.db() as session:
+            return frozenset(accounts.admin_names(session))
 
 
 def key_source(db: sessionmaker) -> local_ark.KeySource:
@@ -79,19 +89,3 @@ def key_status(db: sessionmaker) -> dict[str, dict[str, dict[str, str]]]:
             },
         }
     return status
-
-
-def probe_keys(
-    db: sessionmaker, purpose: str, key: str | None, base_url: str | None, model: str | None
-) -> dict:
-    """用表单里填的值测试；没填的项用当前在用的配置。"""
-    source = key_source(db)
-    key = key or local_ark.resolve_key(purpose, source)[0]
-    if not key:
-        return {"ok": False, "message": "还没有 API Key。", "ms": 0}
-    ark = local_ark.LocalArk(
-        (base_url or local_ark.resolve_base_url(purpose, source)[0]).rstrip("/"),
-        key,
-        model if model is not None else local_ark.resolve_model(purpose, source)[0],
-    )
-    return local_ark.probe(purpose, ark)

@@ -13,12 +13,15 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from presales.service.auth import Accounts, bearer, key_status, probe_keys
-from presales.storage import accounts
+from presales.service import llm_service
+from presales.service.auth import Accounts, bearer
+from presales.storage import accounts, llm_confs
 from presales.storage.accounts import AccountError, User
 
 _READ_METHODS = ("GET", "HEAD", "OPTIONS")
 _OPEN_WRITES = ("/api/auth/login",)
+COOKIE = "presales_view"
+"""只读 Cookie：EventSource 和下载链接带不了请求头，靠它认人；写操作不认它（防跨站伪造）。"""
 
 
 class LoginIn(BaseModel):
@@ -43,24 +46,35 @@ class AccountIn(BaseModel):
 
 
 class Endpoint(BaseModel):
-    """一组配置。每项：不传 = 不改；空串 = 删掉网页配置（退回 .env / 默认）；其他 = 换成这个。"""
+    """一组配置：接口地址、API Key、模型。编辑时 key 留空 = 不改。"""
 
-    key: str | None = Field(default=None, max_length=300)
-    base_url: str | None = Field(default=None, max_length=300)
-    model: str | None = Field(default=None, max_length=120)
+    base_url: str = Field(default="", max_length=300)
+    key: str = Field(default="", max_length=300)
+    model: str = Field(default="", max_length=120)
 
-
-class KeysIn(BaseModel):
-    """写作、画图两组；不传的组不改。"""
-
-    writer: Endpoint | None = None
-    image: Endpoint | None = None
+    def group(self) -> llm_confs.Group:
+        """转成存储层的表单。"""
+        return llm_confs.Group(self.base_url, self.key, self.model)
 
 
-class ProbeIn(Endpoint):
-    """测试哪一组；没填的项用当前在用的配置。"""
+class ConfIn(BaseModel):
+    """新建或修改一套个人配置。图片组整组留空 = 沿用文字组。"""
 
-    purpose: Literal["writer", "image"]
+    name: str = Field(default="", max_length=60)
+    writer: Endpoint = Endpoint()
+    image: Endpoint = Endpoint()
+
+
+class ConfTestIn(ConfIn):
+    """测试：conf 是已存的编号（"default" = 默认配置）；表单里没填的密钥用已存的。"""
+
+    conf: str | None = Field(default=None, max_length=16)
+
+
+class ActiveIn(BaseModel):
+    """切换在用的配置：None = 默认配置。"""
+
+    conf: str | None = Field(default=None, max_length=16)
 
 
 class LoginGuard:
@@ -104,34 +118,55 @@ def _view(user: User) -> dict[str, str]:
     return {"username": user.username, "role": user.role}
 
 
-def mount_auth(app: FastAPI, service: Accounts, guard: LoginGuard | None = None) -> None:
-    """装上拦截和接口。"""
+def mount_auth(
+    app: FastAPI,
+    service: Accounts,
+    guard: LoginGuard | None = None,
+    vault: llm_confs.Vault | None = None,
+) -> None:
+    """装上拦截和接口。vault 加解密个人 LLM 配置的密钥。"""
     guard = guard or LoginGuard()
 
     @app.middleware("http")
     async def require_login(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        """不登录只能看；/api/admin/ 只给管理员；/mcp（给 AI 客户端）一律要令牌。"""
+        """不登录只能看；/api/admin/ 只给管理员；/mcp（给 AI 客户端）一律要令牌。
+
+        每个 /api/ 请求都认一下人（request.state.user，可能为空），接口按它决定能看哪些任务。
+        写操作只认请求头里的令牌；只读请求也认 Cookie。
+        """
         path = request.url.path
         admin_only = path.startswith("/api/admin/")
         writes = request.method not in _READ_METHODS and path not in _OPEN_WRITES
         mcp = path == "/mcp" or path.startswith("/mcp/")
-        if mcp or (path.startswith("/api/") and (admin_only or writes)):
-            header = request.headers.get("authorization")
-            user = await run_in_threadpool(service.user_for, header)
-            if user is None:
+        request.state.user = None
+        if mcp or path.startswith("/api/"):
+            token = bearer(request.headers.get("authorization"))
+            if token is None and not (mcp or writes):
+                token = request.cookies.get(COOKIE)
+            user = await run_in_threadpool(service.user_for_token, token)
+            if user is None and (mcp or admin_only or writes):
                 return JSONResponse({"detail": "请先登录（左下角）。"}, status_code=401)
-            if admin_only and not user.admin:
+            if admin_only and user is not None and not user.admin:
                 return JSONResponse({"detail": "只有管理员可以做这件事。"}, status_code=403)
             request.state.user = user
         return await call_next(request)
 
     def current(request: Request) -> User:
-        return request.state.user
+        user = request.state.user
+        if user is None:
+            raise HTTPException(401, "请先登录（左下角）。")
+        return user
+
+    def remember(response: Response, token: str) -> None:
+        response.set_cookie(
+            COOKIE, token, max_age=accounts.WEB_TOKEN_DAYS * 86400, httponly=True,
+            samesite="strict", path="/api",
+        )  # fmt: skip
 
     @app.post("/api/auth/login")
-    def login(body: LoginIn, request: Request) -> dict:
+    def login(body: LoginIn, request: Request, response: Response) -> dict:
         keys = (f"ip:{request.client.host if request.client else '?'}", f"user:{body.username}")
         if guard.blocked(*keys):
             raise HTTPException(429, "密码错误次数太多，请 10 分钟后再试。")
@@ -142,19 +177,26 @@ def mount_auth(app: FastAPI, service: Accounts, guard: LoginGuard | None = None)
                 raise HTTPException(401, "账号或密码不对。")
             token = accounts.issue_token(session, user, "web")
         guard.cleared(keys[1])
+        remember(response, token)
         return {"token": token, "user": _view(user)}
 
     @app.post("/api/auth/logout")
-    def logout(authorization: str | None = Header(default=None)) -> dict:
+    def logout(response: Response, authorization: str | None = Header(default=None)) -> dict:
         token = bearer(authorization)
         if token:
             with service.db() as session, session.begin():
                 accounts.revoke_token(session, token)
+        response.delete_cookie(COOKIE, path="/api")
         return {"ok": True}
 
     @app.get("/api/auth/me")
-    def me(authorization: str | None = Header(default=None)) -> dict:
-        user = service.user_for(authorization)
+    def me(response: Response, authorization: str | None = Header(default=None)) -> dict:
+        token = bearer(authorization)
+        user = service.user_for_token(token)
+        if user is not None and token is not None:
+            remember(response, token)  # 早先登录、还没有 Cookie 的网页补上
+        elif token is not None:
+            response.delete_cookie(COOKIE, path="/api")
         return {"user": _view(user) if user else None}
 
     @app.post("/api/auth/cli-token", status_code=201)
@@ -201,32 +243,91 @@ def mount_auth(app: FastAPI, service: Accounts, guard: LoginGuard | None = None)
                 raise HTTPException(404, "没有这个账号。")
         return {"ok": True}
 
-    @app.get("/api/admin/keys")
-    def keys() -> dict:
-        return key_status(service.db)
+    def vault_() -> llm_confs.Vault:
+        if vault is None:
+            raise HTTPException(503, "服务器没有配置密钥加密，暂时不能用个人配置。")
+        return vault
 
-    @app.put("/api/admin/keys")
-    def save_keys(body: KeysIn, request: Request) -> dict:
-        by = current(request).username
+    def overview(user: User) -> dict:
+        return llm_service.overview(service.db, vault_(), user)
+
+    @app.get("/api/llm/confs")
+    def llm_overview(request: Request) -> dict:
+        """LLM 配置页：锁定的默认配置 + 我的配置（最多 3 套）+ 正在用哪套。"""
+        return overview(current(request))
+
+    @app.post("/api/llm/confs", status_code=201)
+    def llm_create(body: ConfIn, request: Request) -> dict:
+        user = current(request)
         try:
             with service.db() as session, session.begin():
-                for purpose in accounts.SECRET_NAMES:
-                    group = getattr(body, purpose)
-                    if group is None:
-                        continue
-                    for field in accounts.SECRET_FIELDS:
-                        value = getattr(group, field)
-                        if value is not None:
-                            accounts.write_secret(session, purpose, value.strip(), by, field)
+                row = llm_confs.create(
+                    session, vault_(), user, body.name, body.writer.group(), body.image.group()
+                )
+                made = row.id
         except AccountError as error:
             raise HTTPException(400, str(error)) from error
-        return key_status(service.db)
+        return {**overview(user), "created": made}
 
-    @app.post("/api/admin/keys/test")
-    def test_keys(body: ProbeIn) -> dict:
-        base_url = (body.base_url or "").strip() or None
-        if base_url and not base_url.startswith("https://"):
-            raise HTTPException(400, "接口地址要以 https:// 开头。")
-        model = body.model.strip() if body.model is not None else None
-        key = (body.key or "").strip() or None
-        return probe_keys(service.db, body.purpose, key, base_url, model)
+    @app.put("/api/llm/confs/{conf_id}")
+    def llm_update(conf_id: str, body: ConfIn, request: Request) -> dict:
+        user = current(request)
+        try:
+            with service.db() as session, session.begin():
+                row = llm_confs.get(session, user, conf_id)
+                llm_confs.update(
+                    session, vault_(), row, body.name, body.writer.group(), body.image.group()
+                )
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except AccountError as error:
+            raise HTTPException(400, str(error)) from error
+        return overview(user)
+
+    @app.delete("/api/llm/confs/{conf_id}")
+    def llm_delete(conf_id: str, request: Request) -> dict:
+        user = current(request)
+        try:
+            with service.db() as session, session.begin():
+                llm_confs.delete(session, user, llm_confs.get(session, user, conf_id))
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        return overview(user)
+
+    @app.post("/api/llm/test")
+    def llm_test(body: ConfTestIn, request: Request) -> dict:
+        """测一套：默认配置、已存的个人配置、或表单里还没存的值。两组都测。"""
+        user = current(request)
+        if body.conf == "default":
+            return llm_service.probe_default()
+        try:
+            values = llm_service.form_values(
+                service.db, vault_(), user, body.conf, body.writer.group(), body.image.group()
+            )
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except AccountError as error:
+            raise HTTPException(400, str(error)) from error
+        return llm_service.probe_values(values)
+
+    @app.put("/api/llm/active")
+    def llm_switch(body: ActiveIn, request: Request) -> dict:
+        """切换在用的配置。切到个人配置前先测一遍，两组都能用才切。"""
+        user = current(request)
+        if body.conf:
+            try:
+                result = llm_service.probe_saved(service.db, vault_(), user, body.conf)
+            except LookupError as error:
+                raise HTTPException(404, str(error)) from error
+            except AccountError as error:
+                raise HTTPException(400, str(error)) from error
+            if not llm_service.all_ok(result):
+                raise HTTPException(
+                    409, "这套配置还没跑通（文字、图片两组都要能用），先修好再切换。"
+                )
+        try:
+            with service.db() as session, session.begin():
+                llm_confs.set_active(session, user, body.conf or None)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        return overview(user)

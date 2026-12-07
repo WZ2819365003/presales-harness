@@ -154,6 +154,8 @@ function RunTask({ id }: { id: string }) {
   }, [id, finishedDrafts, board.terminal]);
   const detail = (n: FlowNode) => { setSelected(n.id); setTab("context"); };
   const { meta, state } = board;
+  // 每批小节定稿后端都会把节点结果存一次；详情页跟着刷新
+  const saved = board.events.filter((e) => e.ag?.name === "wave.done").length;
   const tone = !meta ? "idle" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
   const label = !meta ? "读取中" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
   return (
@@ -168,7 +170,7 @@ function RunTask({ id }: { id: string }) {
       tab={tab}
       setTab={setTab}
       board={tree ? <CanvasBoard runId={id} state={tree} sections={state.sections} files={files} detail={detail} /> : flow.link === "missing" ? <RunBoardView id={id} board={board} /> : <Empty>正在读取运行看板……</Empty>}
-      context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}`} />}
+      context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}|${saved}`} />}
       result={meta ? <RunResult id={id} state={state} /> : null}
       footer={<Composer disabledNote="修改要求（比如“第三章写保守一点”）在第一版之后开放" />}
     />

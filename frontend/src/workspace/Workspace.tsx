@@ -159,11 +159,13 @@ export function Workspace({ taskId, replay }: { taskId: string | null; replay?: 
   const load = useCallback(() => {
     Promise.all([api.runs(), api.intakes()]).then(([runs, intakes]) => setTasks(mergeTasks(runs, intakes))).catch(() => {});
   }, []);
+  // 登录、退出后能看到的任务不同：立刻刷新一次
+  const viewer = useAuth().user?.username;
   useEffect(() => {
     load();
     const timer = window.setInterval(load, 5000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, viewer]);
 
   function openIntake(intake: Intake) {
     setLaunch({ intake, pending: true });

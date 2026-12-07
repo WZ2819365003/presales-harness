@@ -26,7 +26,7 @@ function Avatar({ name, admin }: { name: string; admin: boolean }) {
   );
 }
 
-/** 左下角：没登录显示“登录”；登录后是头像和菜单（命令行令牌；管理员另有 LLM 配置和账号管理）。 */
+/** 左下角：没登录显示“登录”；登录后是头像和菜单（命令行令牌、LLM 配置；管理员另有账号管理）。 */
 export function AccountCorner({ collapsed }: { collapsed: boolean }) {
   const { user, ready, loginOpen } = useAuth();
   const [panel, setPanel] = useState<Panel>(null);
@@ -53,7 +53,7 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
             <>
               <span className="min-w-0 flex-1 text-left">
                 <span className="block text-foreground">登录</span>
-                <span className="block text-[11px] text-muted-foreground">没登录只能看回放</span>
+                <span className="block text-[11px] text-muted-foreground">没登录只能看管理员的任务</span>
               </span>
               <LogIn className="size-4 text-muted-foreground" />
             </>
@@ -89,15 +89,13 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
               <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("token")}>
                 <Terminal className="size-4 text-muted-foreground" /> 命令行与 AI 接入
               </DropdownMenu.Item>
+              <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("keys")}>
+                <KeyRound className="size-4 text-muted-foreground" /> LLM 配置
+              </DropdownMenu.Item>
               {user.role === "admin" && (
-                <>
-                  <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("keys")}>
-                    <KeyRound className="size-4 text-muted-foreground" /> LLM 配置
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("accounts")}>
-                    <Users className="size-4 text-muted-foreground" /> 账号管理
-                  </DropdownMenu.Item>
-                </>
+                <DropdownMenu.Item className={ITEM} onSelect={() => setPanel("accounts")}>
+                  <Users className="size-4 text-muted-foreground" /> 账号管理
+                </DropdownMenu.Item>
               )}
               <DropdownMenu.Separator className="my-1 h-px bg-white/[0.06]" />
               <DropdownMenu.Item className={ITEM} onSelect={() => void auth.logout()}>
@@ -112,7 +110,7 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
       <Sheet wide open={panel === "token"} close={() => setPanel(null)} title="命令行与 AI 接入" note="生成一个令牌，就能在终端用 presales 命令，或者让 Claude、Cursor 等 AI 直接帮你提交和查看方案。">
         <ConnectPanel />
       </Sheet>
-      <Sheet wide open={panel === "keys"} close={() => setPanel(null)} title="LLM 配置" note="文字（写作）和图片（画图）两组模型。绿色可用，红色不可用；点“配置”修改接口地址、API Key 和模型。">
+      <Sheet wide open={panel === "keys"} close={() => setPanel(null)} title="LLM 配置" note="默认配置由服务器统一管理、已锁定；你也可以新建自己的配置（最多 3 套），跑通后切换过去。">
         <LlmPanel />
       </Sheet>
       <Sheet open={panel === "accounts"} close={() => setPanel(null)} title="账号管理" note="这里只能添加成员：能提交方案、续跑。管理员账号只能在服务器上用命令行建。">

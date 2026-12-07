@@ -140,8 +140,10 @@ def create(
     config: AppConfig,
     text: str,
     files: list[tuple[str, bytes]],
+    *,
+    owner: str | None = None,
 ) -> dict[str, Any]:
-    """① 提取：存原件、抽文字块、按文件名猜角色。不花钱。
+    """① 提取：存原件、抽文字块、按文件名猜角色。不花钱。owner 是发起人账号。
 
     Raises:
         extract.ExtractError: 超出限制或附件不能解析。
@@ -166,6 +168,7 @@ def create(
     state = {
         "id": intake_id,
         "created": _now().isoformat(timespec="seconds"),
+        "owner": owner,
         "status": EXTRACTED,
         "files": [{"name": n, "bytes": len(d)} for n, d in files],
         "roles": {s.file: s.role for s in group_sources(blocks)},
@@ -438,14 +441,18 @@ def confirm(
         return run_id
 
 
-def recent(settings: Settings, limit: int = 30) -> list[dict[str, Any]]:
-    """最近的整理单（新的在前），只给列表需要的字段。"""
+def recent(
+    settings: Settings, limit: int = 30, visible: Callable[[str | None], bool] | None = None
+) -> list[dict[str, Any]]:
+    """最近的整理单（新的在前），只给列表需要的字段；visible 按发起人过滤（看不到的不列）。"""
     if not settings.intakes_dir.is_dir():
         return []
     rows = []
     for folder in sorted(settings.intakes_dir.iterdir(), reverse=True):
         if is_intake_id(folder.name) and (folder / "intake.json").is_file():
             state = read_json(folder / "intake.json")
+            if visible is not None and not visible(state.get("owner")):
+                continue
             name = (state.get("draft") or {}).get("name") or ""
             rows.append(
                 {
@@ -458,6 +465,7 @@ def recent(settings: Settings, limit: int = 30) -> list[dict[str, Any]]:
                     "auto_run": state.get("auto_run", False),
                     "run_prepared": state.get("run_prepared", False),
                     "error": state.get("error"),
+                    "owner": state.get("owner"),
                 }
             )
         if len(rows) >= limit:
