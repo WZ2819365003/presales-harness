@@ -19,6 +19,7 @@ import { useRunBoard } from "../run/useRunBoard";
 import { authStore } from "../auth";
 import { Composer } from "./Composer";
 import { WordPreview } from "./WordPreview";
+import { RunDiagnosis } from "./RunDiagnosis";
 import { autoStartState, taskKind } from "./tasks";
 
 type Tab = "board" | "context" | "result";
@@ -71,11 +72,9 @@ function RunResult({ id, state }: { id: string; state: LiveState }) {
         <a href={`/api/runs/${id}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
           <Download className="size-4" /> 下载 Word
         </a>
-        <a href={`#/runs/${id}`} className="inline-flex items-center rounded-md border border-border px-4 py-2 text-sm transition-colors hover:border-foreground/40">
-          评分与诊断报告
-        </a>
       </div>
       <WordPreview runId={id} />
+      <RunDiagnosis runId={id} />
     </div>
   );
 }

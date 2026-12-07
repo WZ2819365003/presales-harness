@@ -68,7 +68,7 @@ export function IntakePage({ id }: { id: string }) {
       )}
       {data.status === "confirmed" && data.run_id && (
         <div className="panel">
-          这份交底已确认并开始运行。<a href={`#/runs/${data.run_id}`}>查看运行进度</a>
+          这份交底已确认并开始运行。<a href={`#/tasks/${data.run_id}`}>查看运行进度</a>
         </div>
       )}
       {data.draft && (data.status === "drafted" || data.status === "confirmed") ? (
@@ -204,7 +204,7 @@ function Review(props: {
     setBusy(true);
     try {
       const run = await api.confirm(intake.id, options, replay.trim());
-      go(`/runs/${run.id}`);
+      go(`/tasks/${run.id}`);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
       setBusy(false);

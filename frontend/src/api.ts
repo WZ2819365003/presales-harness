@@ -239,6 +239,7 @@ export const api = {
     call<{ records: { title: string; text: string }[]; output?: { title: string; text: string } | null }>(`/api/runs/${id}/node-context/${encodeURIComponent(node)}${draft ? "?draft=" + draft : ""}`),
   outputs: (id: string) => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`),
   run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
+  diagnosis: (id: string) => call<{ markdown: string }>(`/api/runs/${encodeURIComponent(id)}/diagnosis`),
   retry: (id: string, budget: number | null) =>
     call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget })),
 };

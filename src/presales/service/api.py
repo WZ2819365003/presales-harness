@@ -696,6 +696,17 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "这轮还没有交付 Word。")
         return FileResponse(word, media_type=_DOCX, filename=word.name)
 
+    @app.get("/api/runs/{run_id}/diagnosis")
+    def diagnosis(run_id: str, request: Request) -> dict[str, str]:
+        """运行诊断报告（稿次、退改原因、篇幅对照）：内部复盘用，只给管理员看。"""
+        user = getattr(request.state, "user", None)
+        if user is None or not user.admin:
+            raise HTTPException(403, "运行诊断只有管理员能看。")
+        report = seen_dir(request, run_id) / "诊断" / "运行诊断.md"
+        if not report.is_file():
+            raise HTTPException(404, "这轮还没有诊断报告。")
+        return {"markdown": report.read_text(encoding="utf-8")}
+
     if (deps.settings.web_dist / "index.html").is_file():
         # 网页（P7，React）：先 cd frontend && npm run build；路由用 #/…，不需要服务端回退
         app.mount("/", StaticFiles(directory=deps.settings.web_dist, html=True), name="web")
