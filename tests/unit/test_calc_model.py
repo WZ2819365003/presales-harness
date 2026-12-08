@@ -183,3 +183,19 @@ def test_wrapped_quote_and_equation_style_derivation_are_accepted():
     assert not missing and taken["shift_kwh"]["取值"] == 620000
     fake = {"shift_kwh": {"取值": 6200000, "出处": line, "推导": "62 × 100000 = 6200000"}}
     assert calc_rules.check_scale(params[:1], fake, SOURCE)[1], "100000 不在原文也非常量"
+
+
+def test_added_item_reusing_a_counted_scale_is_a_repeat(work):
+    """真实运行里 AI 新增了 expr=system_capex 的投资项：同一笔投资会被算两遍，不能计入。"""
+    again = {"名称": "财务评价指标", "类": "投资", "expr": "system_capex",
+             "折旧年限参数": "system_lifetime_years",
+             "参数": [{"参数ID": "system_capex", "标签": "系统建设投资", "单位": "元",
+                       "来源层": "L3", "取值": 1150000, "出处": "x"}]}  # fmt: skip
+    values = {
+        "system_capex": _quote(1150000, "系统总投资 115 万元"),
+        "system_lifetime_years": _assume(10),
+    }
+    model, record = _build(work, _on("system_capex_annual"), values, added=[again])
+    assert [r["名称"] for r in record["未计入"]] == ["财务评价指标"]
+    assert "重复计算" in record["未计入"][0]["原因"]
+    assert sum(1 for row in model["成本项"] if row.get("资本性")) == 1

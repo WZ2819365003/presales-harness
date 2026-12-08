@@ -274,6 +274,45 @@ def _added_item(index: int, item: Any, known: set[str]) -> tuple[dict[str, Any] 
     return clean, ""
 
 
+def _side(kind: str) -> str:
+    return "收益" if kind == "收益" else "成本"  # 投资年化后计入成本
+
+
+def _repeats(
+    catalogs: Sequence[Mapping[str, Any]], ids: Sequence[str], added: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """同一个客户规模量（L3 参数）在同类项（收益、或成本含投资）里只计一次。
+
+    例：建议项“系统建设投资年化”已经用了 system_capex，AI 再新增一个 expr=system_capex 的
+    投资项，就是把同一笔投资算两遍；按收益爬坡分年的“新增收益”也是把同一份电量再算一遍。
+    建议项先占，新增项按顺序后占，撞上的不计入并写明原因。
+    """
+    pool, _ = _pools(catalogs)
+    found = entries(catalogs)
+    claimed: dict[str, dict[str, str]] = {"收益": {}, "成本": {}}
+    for item_id in ids:
+        side = claimed[found[item_id]["类"]]
+        for param in requirements(catalogs, [item_id])[0]:
+            if param.get("来源层") == "L3":
+                side.setdefault(param["参数ID"], found[item_id]["条目"]["名称"])
+    kept, dropped = [], []
+    for item in added:
+        layers = {k: v.get("来源层") for k, v in pool.items()}
+        layers.update({p["参数ID"]: p["来源层"] for p in item["参数"]})
+        scale = sorted(n for n in expr_names(item["expr"]) if layers.get(n) == "L3")
+        side = claimed[_side(item["类"])]
+        hit = [n for n in scale if n in side]
+        if hit:
+            reason = (f"和“{side[hit[0]]}”用的是同一个客户规模量（{hit[0]}），"
+                      f"同类项里再算一遍就是重复计算")  # fmt: skip
+            dropped.append({"id": item["id"], "名称": item["名称"], "原因": reason})
+            continue
+        for name in scale:
+            side[name] = item["名称"]
+        kept.append(item)
+    return kept, dropped
+
+
 def _ramp(value: Any) -> tuple[float, ...] | None:
     """收益爬坡：逐年达产比例，0–1 之间、不下降、最后到 1，至多 5 年。不合格返回 None。"""
     if not isinstance(value, list) or not 0 < len(value) <= MAX_RAMP_YEARS:
@@ -315,6 +354,8 @@ def assemble(
             dropped.append({"id": f"ai_{i}", "名称": str(name or f"新增项{i}"), "原因": reason})
         else:
             added.append(clean)
+    added, repeated = _repeats(catalogs, ids, added)
+    dropped += repeated
     values = {str(k): v for k, v in (answer.get("参数") or {}).items() if isinstance(v, Mapping)}
     for item in answer.get("新增项") or []:
         for p in item.get("参数") or [] if isinstance(item, Mapping) else []:
