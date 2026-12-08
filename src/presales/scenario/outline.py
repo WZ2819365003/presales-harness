@@ -1,9 +1,9 @@
 """方案大纲：AI 按档位在骨架上搭的章节结构，以及校验、存取、回落到四章模板。
 
-过渡期约束（重构计划第 5 版第五节第二步解耦后放开）：
-- 测算章固定为第 3 章，原样沿用模板的两节（测算边界、现金流），标题不改——引擎按章名找测算章；
-- 第 1 章至少 1 节、第 2 章至少 2 节、第 4 章存在——技术图位 11/21/22 和敏感性结论 41 还是固定的；
-- 最多 9 章、每章最多 9 节——节号仍是“章号 + 节序”两位数，看板、续跑、上下文都按它走。
+- 测算章由 AI 决定放在第几章、要不要；章内两节（测算边界、现金流）和章名由程序固定——
+  引擎按章名找测算章，测算正文由引擎的锁定结果拼出。
+- 三张技术图（现状接入、总体架构、推进流程）按块型落到最合适的节；测算图跟着测算章走。
+- 最多 9 章、每章最多 9 节：节号仍是“章号 + 节序”两位数，看板、续跑、上下文都按它走。
 """
 
 from __future__ import annotations
@@ -22,13 +22,23 @@ Unit = tuple[str, str, int, str]
 Chapter = tuple[str, tuple[Unit, ...]]
 
 FINANCE_INDEX = 2
-"""测算章在第几章（从 0 数）：过渡期固定第 3 章。"""
+"""四章模板里测算章的位置（从 0 数）。"""
+FINANCE_MARK = "测算章"
+"""AI 在“章”列表里放 {"测算章": true} 表示测算章的位置；不放就是不要测算章。"""
 MAX_CHAPTERS = 9
 MAX_SECTIONS = 9
-MIN_SECTIONS = {0: 1, 1: 2}
-"""非测算章的最少节数（按出现顺序从 0 数）：第 1 章 ≥1 节、第 2 章 ≥2 节（技术图位 11、21、22）。"""
-MIN_OTHER_CHAPTERS = 3
-"""除测算章外至少 3 章：测算章后面要有第 4 章（敏感性结论写在 41）。"""
+MIN_OTHER_CHAPTERS = 2
+"""除测算章外至少 2 章。"""
+TECHNICAL_KINDS = {
+    "11": (2, 1, 3),
+    "21": (6, 5, 4),
+    "22": (10, 9, 8),
+}
+"""技术图位 → 优先落到哪些块型的节（按先后）：现状接入图、总体架构图、推进流程图。"""
+FINANCE_FIGURES = ("31", "32", "41")
+"""测算图：收益汇总、累计现金流、敏感性。31 嵌在测算章正文里，32 放测算章第二节；
+41（敏感性图和结论句）放测算章之后第一个“建议”块的节，没有就放下一章第一节，再没有放测算章第二节。"""
+ADVICE_KIND = 12
 
 KINDS: dict[str, tuple[int, str]] = {
     "背景": (1, "0003"),
@@ -102,15 +112,49 @@ def template_outline(tier: str = DEFAULT_GRADE, reason: str = "沿用四章模�
 
 
 def finance_chapter() -> Chapter:
-    """过渡期固定不变的测算章。"""
+    """测算章：章名和两节固定（引擎按章名找它，正文由锁定结果拼出）。"""
     return CHAPTERS[FINANCE_INDEX]
 
 
+def finance_number(chapters: Sequence[Chapter]) -> str | None:
+    """测算章的章号（"1"–"9"）；没有测算章是 None。"""
+    title = finance_chapter()[0]
+    return next((str(i) for i, (t, _) in enumerate(chapters, 1) if t == title), None)
+
+
+def figure_owners(chapters: Sequence[Chapter]) -> dict[str, str]:
+    """图位 → 放在哪一节。
+
+    技术图按块型找节，找不到就用还没放图的非测算节（先放前面的章）；测算图跟着测算章。
+    四章模板得到的正好是原来的 11/21/22/31/32/41。
+    """
+    kinds = {
+        f"{i}{j}": unit[2]
+        for i, (_, units) in enumerate(chapters, 1)
+        for j, unit in enumerate(units, 1)
+    }
+    finance = finance_number(chapters)
+    free = [k for k in kinds if k[0] != finance]
+    owners: dict[str, str] = {}
+    for slot, wanted in TECHNICAL_KINDS.items():
+        taken = set(owners.values())
+        match = [k for kind in wanted for k in free if kinds[k] == kind and k not in taken]
+        rest = [k for k in free if k not in taken] or free
+        owners[slot] = (match or rest)[0]
+    if finance:
+        later = [k for k in kinds if k[0] > finance]
+        advice = [k for k in later if kinds[k] == ADVICE_KIND]
+        sensitivity = (advice or later or [f"{finance}2"])[0]
+        owners.update({"31": f"{finance}1", "32": f"{finance}2", "41": sensitivity})
+    return owners
+
+
 def from_reply(data: Any, requested: str) -> tuple[Outline | None, list[str]]:
-    """把大纲代理的 JSON 变成大纲，并插入固定的测算章。不合格时返回 (None, 问题清单)。
+    """把大纲代理的 JSON 变成大纲，测算章占位换成固定的测算章。不合格时返回 (None, 问题清单)。
 
     Args:
-        data: 解析后的 JSON：{"档位", "理由", "章": [{"标题", "节": [{"标题", "块型", "范围"}]}]}。
+        data: 解析后的 JSON：{"档位", "理由", "章": [{"标题", "节": [{"标题", "块型", "范围"}]}
+            或 {"测算章": true}]}。
         requested: 用户选的档位（auto 时由 AI 定）。
     """
     errors: list[str] = []
@@ -124,14 +168,19 @@ def from_reply(data: Any, requested: str) -> tuple[Outline | None, list[str]]:
     chapters_in = data.get("章")
     if not isinstance(chapters_in, list):
         return None, [*errors, "“章”须为列表。"]
-    if not MIN_OTHER_CHAPTERS <= len(chapters_in) <= MAX_CHAPTERS - 1:
-        errors.append(
-            f"除测算章外须有 {MIN_OTHER_CHAPTERS}–{MAX_CHAPTERS - 1} 章，"
-            f"现在 {len(chapters_in)} 章。"
-        )
+    marks = [i for i, c in enumerate(chapters_in) if isinstance(c, Mapping) and c.get(FINANCE_MARK)]
+    if len(marks) > 1:
+        errors.append("测算章最多放一个。")
+    others = len(chapters_in) - len(marks)
+    top = MAX_CHAPTERS - len(marks[:1])
+    if not MIN_OTHER_CHAPTERS <= others <= top:
+        errors.append(f"除测算章外须有 {MIN_OTHER_CHAPTERS}–{top} 章，现在 {others} 章。")
     chapters: list[Chapter] = []
     seen: set[str] = set()
     for i, chapter in enumerate(chapters_in):
+        if i in marks:
+            chapters.append(finance_chapter())
+            continue
         title = _clean(str(chapter.get("标题") or "")) if isinstance(chapter, Mapping) else ""
         units_in = chapter.get("节") if isinstance(chapter, Mapping) else None
         if not title or not isinstance(units_in, list):
@@ -140,9 +189,8 @@ def from_reply(data: Any, requested: str) -> tuple[Outline | None, list[str]]:
         if title in seen or title == finance_chapter()[0]:
             errors.append(f"章标题“{title}”重复或与测算章同名。")
         seen.add(title)
-        low = MIN_SECTIONS.get(i, 1)
-        if not low <= len(units_in) <= MAX_SECTIONS:
-            errors.append(f"“{title}”须有 {low}–{MAX_SECTIONS} 节，现在 {len(units_in)} 节。")
+        if not 1 <= len(units_in) <= MAX_SECTIONS:
+            errors.append(f"“{title}”须有 1–{MAX_SECTIONS} 节，现在 {len(units_in)} 节。")
         units = []
         for unit in units_in:
             unit_title = _clean(str(unit.get("标题") or "")) if isinstance(unit, Mapping) else ""
@@ -156,7 +204,6 @@ def from_reply(data: Any, requested: str) -> tuple[Outline | None, list[str]]:
         chapters.append((title, tuple(units)))
     if errors:
         return None, errors
-    chapters.insert(FINANCE_INDEX, finance_chapter())
     reason = str(data.get("理由") or "").strip() or "按用户所选档位"
     return Outline(tier, reason, tuple(chapters), "ai"), []
 
@@ -214,9 +261,10 @@ def prompt(brief: str, requested: str, requirements: Sequence[str]) -> str:
 
 以骨架为起点，按本项目的实际情况增删章节、改名、调顺序，标题要贴合本项目，不要套话。
 规则：
-- “成本与收益测算”一章由程序固定插在第 3 章，你**不要**写它；你写的是其余各章，按最终顺序排列。
-- 除测算章外 {MIN_OTHER_CHAPTERS}–{MAX_CHAPTERS - 1} 章；第 1 章至少 1 节，第 2 章至少 2 节，
-  每章最多 {MAX_SECTIONS} 节。
+- 测算章：项目有可量化的收益或投资时，在“章”列表里合适的位置放一个 {{"{FINANCE_MARK}": true}}，
+  通常放在方案和实施之后、结论建议之前；章名和内容由程序生成，你不用写。
+  项目没有可量化的收益（例如纯信息化、纯咨询），就不放。
+- 除测算章外 {MIN_OTHER_CHAPTERS}–{MAX_CHAPTERS - 1} 章，每章 1–{MAX_SECTIONS} 节。
 - 第 1 章第 1 节会拿到资源与现状类事实，适合写现状或背景。
 - 每节给“块型”（只能从下表选）和“范围”（一句话：这节写什么、写到什么程度）。
 块型：
@@ -230,7 +278,30 @@ def prompt(brief: str, requested: str, requirements: Sequence[str]) -> str:
 
 输出格式：
 {{"档位": "中版", "理由": "一句话：为什么是这个档位",
- "章": [{{"标题": "…", "节": [{{"标题": "…", "块型": "现状", "范围": "…"}}]}}]}}"""
+ "章": [{{"标题": "…", "节": [{{"标题": "…", "块型": "现状", "范围": "…"}}]}},
+        {{"{FINANCE_MARK}": true}}, {{"标题": "…", "节": [...]}}]}}"""
+
+
+def _as_reply(outline: Outline) -> dict[str, Any]:
+    """把大纲写回大纲代理的输出格式（测算章写成占位），给它改。"""
+    title = finance_chapter()[0]
+    return {
+        "档位": outline.tier,
+        "理由": outline.reason,
+        "章": [
+            {FINANCE_MARK: True}
+            if name == title
+            else {
+                "标题": name,
+                "节": [{"标题": u[0], "块型": _kind_name(u[2]), "范围": u[3]} for u in units],
+            }
+            for name, units in outline.chapters
+        ],
+    }
+
+
+def _kind_name(number: int) -> str:
+    return next((name for name, (n, _) in KINDS.items() if n == number), "背景")
 
 
 def revision(work: Path, feedback: str | None) -> str | None:
@@ -239,9 +310,11 @@ def revision(work: Path, feedback: str | None) -> str | None:
     if not feedback or previous is None:
         return None
     return (
-        "下面是上一版大纲（JSON，含程序插入的测算章，输出时去掉测算章）和用户的意见。"
+        "下面是上一版大纲（JSON）和用户的意见。输出时测算章写成 "
+        + json.dumps({FINANCE_MARK: True}, ensure_ascii=False)
+        + " 占位；"
         "按意见修改，意见没提到的部分保持不变；意见里改了档位就按新档位。\n\n上一版大纲：\n"
-        + json.dumps(to_json(previous), ensure_ascii=False)
+        + json.dumps(_as_reply(previous), ensure_ascii=False)
         + "\n\n用户意见：\n"
         + feedback
     )

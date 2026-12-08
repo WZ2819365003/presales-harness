@@ -44,9 +44,9 @@ def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
         if ctx.evidence is None
         else brief_text(
             ctx.evidence,
-            spec.key[0],
             ctx.customer_text,
             ctx.library.writer_brief() if ctx.library is not None else None,
+            finance=spec.is_finance,
         ),
         "样板": json.dumps(spec.profile, ensure_ascii=False) + "\n" + spec.card,
         "契约": block + "\n" + fill,

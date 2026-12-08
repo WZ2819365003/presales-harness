@@ -173,7 +173,23 @@ def _check_flag(value: Any, name: str) -> bool:
     raise InvalidPayloadError(f"{name} 须为 true 或 false。")
 
 
-def _declare_figures(outline: Path) -> None:
+LEGACY_OWNERS = {k: k for k in ("11", "21", "22", "31", "32", "41")}
+"""加“图位”之前建的项目：图位号就是节号。"""
+
+
+def figure_owners(work: Path) -> dict[str, str]:
+    """图位 → 放在哪一节（建项目时按大纲算好，存在项目配置里）。"""
+    config = read_json(work / "project/配置/项目配置.json")
+    return dict(config.get("图位") or LEGACY_OWNERS)
+
+
+def finance_chapter(work: Path) -> str | None:
+    """测算章章号；没有测算章是 None。"""
+    config = read_json(work / "project/配置/项目配置.json")
+    return next((k[-1] for k, c in sorted(config["章节"].items()) if c.get("测算章")), None)
+
+
+def _declare_figures(outline: Path, owned: set[str]) -> None:
     """大纲里预声明每节的图表数：有固定图位的节 1 图 1 表，其余 0 图 1 表。"""
     number = ""
     lines = []
@@ -182,7 +198,7 @@ def _declare_figures(outline: Path) -> None:
         if match:
             number = match[1] + match[2]
         if line.startswith("图表："):
-            line = "图表：" + ("1 图 1 表" if number in retrieval.FIGURE_SLOTS else "0 图 1 表")
+            line = "图表：" + ("1 图 1 表" if number in owned else "0 图 1 表")
         lines.append(line)
     outline.write_text("\n".join(lines) + "\n")
 
@@ -197,8 +213,9 @@ def setup_project(
         (project / folder).mkdir(exist_ok=True, parents=True)
     write_json(work / "figure-jobs.json", job["images"])
     write_json(work / "figure-policy.json", {"mode": job.get("figure_mode", images.DEFAULT_MODE)})
-    _declare_figures(project / "预处理/大纲.md")
-    report.register_locked(work)
+    _declare_figures(project / "预处理/大纲.md", set(figure_owners(work).values()))
+    if locked:
+        report.register_locked(work)
     for name, args in (
         ("harness_run.py", ("run", "p0")),
         ("harness_run.py", ("run", "p1")),
@@ -225,11 +242,12 @@ def collect_materials(
 ) -> dict[str, SectionMaterial]:
     """为每节召回写法样板、取认可稿结构画像。"""
     materials = {}
+    owned = set(outlines.figure_owners(chapters).values())
     for i, (_, units) in enumerate(chapters, 1):
         for j, unit in enumerate(units, 1):
             key = f"{i}{j}"
             name, ref, kind, _ = unit
-            card, found = retrieval.asset_card(work, key, name, ref, kind)
+            card, found = retrieval.asset_card(work, key, name, ref, kind, figure=key in owned)
             materials[key] = SectionMaterial(unit, template.case_profile(work, ref), card, found)
     write_json(work / "logs/retrieval.json", {k: v.retrieval for k, v in materials.items()})
     return materials
@@ -279,18 +297,18 @@ def _section_spec(
 def _figure_need(
     ctx: RunContext, floor: int, value: plan_rules.Plan, budget: plan_rules.UnitBudget
 ) -> dict[str, int]:
-    figures = ctx.config.figures
+    owners = figure_owners(ctx.work)
+    fixed = len(owners)
+    technical = {owners[s] for s in ctx.config.figures.technical_slots}
     alloc = {k: len(value["单元"][k]) for k in budget.sizes}
-    need = length_rules.figure_plan(budget.min_inline_figures, alloc, set(figures.technical_slots))
+    need = length_rules.figure_plan(budget.min_inline_figures, alloc, technical)
     ctx.event(
         "配图",
-        f"图下限 {floor} 张（固定 {figures.fixed} 张），"
+        f"图下限 {floor} 张（固定 {fixed} 张），"
         f"各节需自行插图：{'、'.join(f'{k}×{n}' for k, n in need.items() if n) or '无'}",
-        ag=ag.custom("figures.planned", {"floor": floor, "fixed": figures.fixed, "need": need}),
+        ag=ag.custom("figures.planned", {"floor": floor, "fixed": fixed, "need": need}),
     )
-    write_json(
-        ctx.logs / "figure-floor.json", {"floor": floor, "fixed": figures.fixed, "need": need}
-    )
+    write_json(ctx.logs / "figure-floor.json", {"floor": floor, "fixed": fixed, "need": need})
     return need
 
 
@@ -314,7 +332,7 @@ def write_waves(
         target,
         _unit_sizes(ctx.work, materials, ctx.config),
         ctx.config.length,
-        min_inline_figures=floor - figure_rules.fixed,
+        min_inline_figures=floor - len(figure_owners(ctx.work)),
     )
     resume = _resume_waves(ctx)
     if resume:
@@ -399,10 +417,13 @@ def _section_evidence(
         + "。".join(plan["各节"][key]["须展开"])
         for key, heading in headings.items()
     }
+    where = {"finance": finance_chapter(ctx.work), "resource": figure_owners(ctx.work)["11"]}
     if ctx.library is not None:
-        records = compile_sections(ctx.evidence, topics, library=ctx.library.writer_brief())
+        records = compile_sections(
+            ctx.evidence, topics, library=ctx.library.writer_brief(), **where
+        )
     else:
-        records = compile_sections(ctx.evidence, topics, ctx.customer_text)
+        records = compile_sections(ctx.evidence, topics, ctx.customer_text, **where)
     contents = {key: record.model_dump() for key, record in records.items()}
     path = ctx.logs / "section-context.json"
     if resume and path.is_file() and read_json(path) != contents:

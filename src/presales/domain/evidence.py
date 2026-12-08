@@ -83,29 +83,34 @@ class SectionEvidence(BaseModel):
 
 
 FINANCE_CHAPTER = "3"
+"""四章模板的测算章章号；大纲换了位置时由调用方传入。"""
 _KIND_ORDER = ("现状", "目标", "边界", "待确认事项", "资源", "测算")
 
 
-def chapter_text(evidence: Evidence, chapter: str) -> str:
-    """本章能看到的全部已核验事实，按类型分组。测算数值只给第三章。"""
+def chapter_text(evidence: Evidence, *, finance: bool) -> str:
+    """本章能看到的全部已核验事实，按类型分组。测算数值只给测算章。"""
     blocks = []
     for kind in _KIND_ORDER:
         facts = [f for f in evidence.facts if f.kind == kind]
         if not facts:
             continue
-        if kind == "测算" and chapter != FINANCE_CHAPTER:
+        if kind == "测算" and not finance:
             names = "、".join(f.text for f in facts)
-            blocks.append(f"测算参数：{names}（数值只在第三章展开，本章不写具体数字）")
+            blocks.append(f"测算参数：{names}（数值只在测算章展开，本章不写具体数字）")
             continue
         blocks.append(f"{kind}：\n" + "\n".join(f.line() for f in facts))
     return "\n\n".join(blocks)
 
 
 def brief_text(
-    evidence: Evidence, chapter: str, original: str | None = None, library: str | None = None
+    evidence: Evidence,
+    original: str | None = None,
+    library: str | None = None,
+    *,
+    finance: bool,
 ) -> str:
     """交底槽内容：有资料库时给资料库导引；有客户原文时原文在前；最后都附整理要点。"""
-    facts = chapter_text(evidence, chapter)
+    facts = chapter_text(evidence, finance=finance)
     if library:
         return (
             library.strip()
@@ -126,11 +131,13 @@ def _pairs(text: str) -> set[str]:
     return {text[i : i + 2] for i in range(len(text) - 1) if text[i : i + 2].isalpha()}
 
 
-def _owners(fact: Fact, points: Mapping[str, set[str]]) -> Sequence[str]:
+def _owners(
+    fact: Fact, points: Mapping[str, set[str]], finance: str | None, resource: str
+) -> Sequence[str]:
     if fact.kind == "测算":
-        return tuple(key for key in points if key.startswith("3"))
+        return tuple(key for key in points if finance and key.startswith(finance))
     if fact.kind == "资源":
-        return ("11",)
+        return (resource if resource in points else min(points),)
     if fact.kind == "边界" and any(term in fact.text for term in _SHARED_BOUNDARIES):
         return tuple(points)
     default = _DEFAULT_OWNER[fact.kind]
@@ -144,11 +151,14 @@ def _owners(fact: Fact, points: Mapping[str, set[str]]) -> Sequence[str]:
     return (owner if ranked[owner] else default,)
 
 
-def compile_sections(
+def compile_sections(  # noqa: PLR0913
     evidence: Evidence,
     topics: Mapping[str, str],
     original: str | None = None,
     library: str | None = None,
+    *,
+    finance: str | None = FINANCE_CHAPTER,
+    resource: str = "11",
 ) -> dict[str, SectionEvidence]:
     """用规划的主述内容找到事实归属，沿用固定规则保护测算和明确边界。
 
@@ -157,18 +167,24 @@ def compile_sections(
         topics: 小节编号 → 规划给本节的主述内容。
         original: 整理前的客户原文；给了就放进每章交底（shared_text）。
         library: 资料库导引（总览、目录、翻查方法）；给了就代替客户原文。
+        finance: 测算章章号（测算事实只给它）；没有测算章是 None，测算事实不分给任何节。
+        resource: 资源类事实给哪一节（放现状接入图的那节）。
     """
     points = {key: _pairs(topic) for key, topic in topics.items()}
     routed: dict[str, list[Fact]] = {key: [] for key in points}
     for fact in evidence.facts:
-        for key in _owners(fact, points):
+        for key in _owners(fact, points, finance, resource):
             routed[key].append(fact)
     shared = {
-        chapter: brief_text(evidence, chapter, original, library)
+        chapter: brief_text(evidence, original, library, finance=chapter == finance)
         for chapter in {k[0] for k in points}
     }
     records = {}
-    everywhere = {f.id for f in evidence.facts if len(_owners(f, points)) == len(points) > 1}
+    everywhere = {
+        f.id
+        for f in evidence.facts
+        if len(_owners(f, points, finance, resource)) == len(points) > 1
+    }
     for key, facts in routed.items():
         # 分给所有节的事实（共享边界）已在本章全部事实里，主述清单里不再重复（第二轮盲评发现是噪音）
         facts = [f for f in facts if f.id not in everywhere]

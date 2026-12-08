@@ -154,7 +154,8 @@ def register_locked(work: Path) -> None:
     locked = json.loads((conf / "锁定载荷.json").read_text())["默认"]
     c = locked["结论"]
     cf = locked["现金流"]
-    scope = ["03_成本与收益测算.md"]
+    chapters = json.loads((conf / "项目配置.json").read_text())["章节"].values()
+    scope = [c["draft"] for c in chapters if c.get("测算章")]
     entries = [
         ("折现率", f"{c['折现率'] * 100:g}%", "结论.折现率"),
         ("净现值", f"{c['NPV'] / 10000:.2f} 万元", "结论.NPV"),

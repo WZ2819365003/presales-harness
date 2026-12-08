@@ -195,16 +195,27 @@ def prepare(
 ) -> tuple[dict, dict]:
     """按大纲新建项目（不给就是四章模板）：写入章节、大纲、测算模型与数值台账，跑完 p0 至 p3a。
 
+    项目配置里多记一项“图位”（图位 → 放在哪一节）。大纲里没有测算章时不建测算模型，
+    测算章.启用=false（引擎的 p3a 跳过），锁定载荷返回空。
+
     Returns:
         (项目配置, 锁定载荷的默认口径)
     """
+    from presales.scenario import outline as outlines  # 大纲模块引用本模块的 CHAPTERS
+
+    finance = outlines.finance_number(chapters)
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
     harness.prepare_workspace(work, engine, {**job, "chapter": chapters[0][0]})
     project = work / "project"
     conf = project / "配置"
     old = json.loads((conf / "项目配置.json").read_text())
     old["章节"] = {}
-    old["测算章"] = {"启用": True, "理由": "检验收益测算锁定与现金流回填。"}
+    old["测算章"] = (
+        {"启用": True, "理由": "检验收益测算锁定与现金流回填。"}
+        if finance
+        else {"启用": False, "理由": "大纲未安排测算章：项目没有可量化的收益。"}
+    )
+    old["图位"] = outlines.figure_owners(chapters)
     old["参照案例"] = [
         {
             "case_id": ANCHOR,
@@ -216,7 +227,7 @@ def prepare(
     old["框架依据"] = "面向园区能源项目决策。按现状、技术路径、投资与建议展开。"
     names = "一二三四五六七八九"
     outline = []
-    finance = CHAPTERS[2][0]
+    owned = set(old["图位"].values())
     for i, (chapter, sections) in enumerate(chapters, 1):
         key = f"{i:02}"
         old["章节"][key] = {
@@ -225,11 +236,11 @@ def prepare(
             "标题": chapter,
             "draft": f"{key}_{chapter}.md",
             "out": f"{key}_{chapter}.docx",
-            "测算章": chapter == finance,
+            "测算章": str(i) == finance,
         }
         outline.append(f"## {names[i - 1]}、{chapter}")
         for ix, (title, _, kind, scope) in enumerate(sections, 1):
-            declared = "1 图 1 表" if (i, ix) in [(2, 1), (3, 2)] else "0 图 1 表"
+            declared = "1 图 1 表" if f"{i}{ix}" in owned else "0 图 1 表"
             outline.extend(
                 [
                     f"### {i}.{ix} {title}",
@@ -262,6 +273,34 @@ def prepare(
             models / "脱敏园区试算.json",
             {"预设名": "脱敏园区试算", "说明": "项目自有示意参数，不继承历史案例取值。"},
         )
+    if finance:
+        _write_model(conf, job, [c["draft"] for c in old["章节"].values()])
+    (project / "预处理/大纲.md").write_text("\n".join(outline) + "\n")
+    (conf / "大纲已确认").touch()
+    (work / "logs").mkdir(exist_ok=True)
+    steps = [
+        ("harness_run.py", ("run", "p0")),
+        ("harness_run.py", ("run", "p1")),
+        ("figure_plan.py", ()),
+        ("harness_run.py", ("run", "p2")),
+        ("build_cost_model.py", ("validate",)),
+        ("build_cost_model.py", ("compute",)),
+        ("harness_run.py", ("run", "p3a")),
+    ]
+    for name, args in steps if finance else [x for x in steps if x[0] != "build_cost_model.py"]:
+        result = harness.run_gate(work, name, *args)
+        if name == "build_cost_model.py" and not (result.returncode == 0):
+            raise RuntimeError(result.stdout + result.stderr)
+        (
+            work / "logs" / (name.removesuffix(".py") + "-" + ("-".join(args) or "run") + ".txt")
+        ).write_text(result.stdout + result.stderr)
+    if not finance:
+        return old, {}
+    return old, json.loads((conf / "锁定载荷.json").read_text())["默认"]
+
+
+def _write_model(conf: Path, job: Mapping[str, Any], drafts: Sequence[str]) -> None:
+    """写测算模型、示意值登记、测算基准与数值台账（只在有测算章时）。"""
     model = deepcopy(MODEL)
     inputs = job.get("financial", {})
     if "折现率" in inputs:
@@ -279,7 +318,7 @@ def prepare(
             "规范文本": "示意值",
             "类别": "示意值",
             "证据": {"标注句式": "以下数值为示意值，实际以尽调与初步设计核定为准"},
-            "作用域": [c["draft"] for c in old["章节"].values()],
+            "作用域": list(drafts),
             "失效时间": None,
             "豁免理由": None,
         }
@@ -319,25 +358,6 @@ def prepare(
             ]
         },
     )
-    (project / "预处理/大纲.md").write_text("\n".join(outline) + "\n")
-    (conf / "大纲已确认").touch()
-    (work / "logs").mkdir(exist_ok=True)
-    for name, args in [
-        ("harness_run.py", ("run", "p0")),
-        ("harness_run.py", ("run", "p1")),
-        ("figure_plan.py", ()),
-        ("harness_run.py", ("run", "p2")),
-        ("build_cost_model.py", ("validate",)),
-        ("build_cost_model.py", ("compute",)),
-        ("harness_run.py", ("run", "p3a")),
-    ]:
-        result = harness.run_gate(work, name, *args)
-        if name == "build_cost_model.py" and not (result.returncode == 0):
-            raise RuntimeError(result.stdout + result.stderr)
-        (
-            work / "logs" / (name.removesuffix(".py") + "-" + ("-".join(args) or "run") + ".txt")
-        ).write_text(result.stdout + result.stderr)
-    return old, json.loads((conf / "锁定载荷.json").read_text())["默认"]
 
 
 def cost_fragments(work: Path) -> dict[str, str]:

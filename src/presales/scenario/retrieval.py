@@ -50,13 +50,16 @@ FIGURE_SLOTS = {
 }
 
 
-def asset_card(
-    target: Path, key: str, heading: str, ref: str, kind: int
+def asset_card(  # noqa: PLR0913
+    target: Path, key: str, heading: str, ref: str, kind: int, *, figure: bool | None = None
 ) -> tuple[str, dict[str, Any]]:
-    """召回同块型的认可写法样板，只保留匿名的结构信息（体量、节奏、图表位置）。"""
+    """召回同块型的认可写法样板，只保留匿名的结构信息（体量、节奏、图表位置）。
+
+    figure：这一节放不放固定图位（不给就按四章模板的节号判断）。
+    """
     del ref  # 锚点切片号只用于登记，不参与召回
     args = [heading, "--block-type", f"块型{kind:02}", "--with-table", "--task-id", key, "--write"]
-    if key in FIGURE_SLOTS:
+    if key in FIGURE_SLOTS if figure is None else figure:
         args.append("--with-figure")
     harness.run_gate(target, "retrieve_format_reference.py", *args)
     file = target / "project/中间件/retrieval_log" / f"{key}.md"

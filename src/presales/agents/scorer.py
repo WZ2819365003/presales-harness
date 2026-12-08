@@ -190,15 +190,20 @@ def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> E
     """
     work = root / "workspace"
     output = work / "project/输出" / job["filename"]
-    locked = json.loads((work / "project/配置/锁定载荷.json").read_text())["默认"]
+    lock = work / "project/配置/锁定载荷.json"
     content = read_word(output)
-    checked, npv = cashflow.verify(content.cash_rows, locked, job.get("financial"))
+    if lock.is_file():
+        locked = json.loads(lock.read_text())["默认"]
+        checked, npv = cashflow.verify(content.cash_rows, locked, job.get("financial"))
+        recheck = f"独立复算：Word 的 {checked} 个现金流单元格一致，净现值为 {npv:.2f} 万元。"
+    else:
+        recheck = "独立复算：本方案没有测算章，不核现金流。"
     figures = json.loads((work / "logs/figures.json").read_text())
     hashes = _check_figures(work, figures, content.images)
     doubao = sum(bool(i.get("request_id")) and not i.get("placeholder") for i in figures.values())
     facts = [
         f"结构核验：Word 实际包含 {len(hashes)} 张不同图像，其中豆包示意图 {doubao} 张。",
-        f"独立复算：Word 的 {checked} 个现金流单元格一致，净现值为 {npv:.2f} 万元。",
+        recheck,
         *[
             "图位 " + key + " " + row["caption"] + "，文件 " + row["filename"]
             for key, row in sorted(figures.items())

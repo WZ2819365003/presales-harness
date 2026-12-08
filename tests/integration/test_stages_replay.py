@@ -219,13 +219,9 @@ def test_outline_feedback_replans_once(tmp_path):
                for e in job["events"]), "规划代理收到了意见"  # fmt: skip
 
 
-def test_ai_outline_with_six_chapters_runs_to_word(tmp_path, monkeypatch):
-    """大纲不再是四章模板：先存一份六章大纲（模拟 AI 给的），建项目、写作、装配都按它走。
-
-    录制只有四章的规划和写作，这里把规划和写作换成桩，只验证章节结构贯穿到 Word。
-    """
+def _stub_writing(monkeypatch):
+    """录制只有四章的规划和写作：换成桩，只验证章节结构贯穿到 Word。"""
     from presales.agents import planner, writer
-    from presales.scenario import outline as outlines
 
     def plan(ctx, sections, budget):
         keys = list(sections)
@@ -255,35 +251,89 @@ def test_ai_outline_with_six_chapters_runs_to_word(tmp_path, monkeypatch):
             "综合上述分析，建议先完成计量点位核查与数据接入，再按阶段推进调度策略上线，"
             "每一阶段结束后由业主和实施方共同复核成效，确认达到验收口径后进入下一阶段。",
         ]
-        marks = [f"[FIGURE: {name}示意图{i} | {name}示意{i}]" for i in range(1, spec.figures + 1)]
+        between = (
+            "图中各环节按数据采集、计划审批和执行对账的顺序排列，"
+            "每一环节都标出了责任主体、输入数据和产出记录，便于业主核对职责边界和交接时点。"
+        )
+        marks = [
+            block
+            for i in range(1, spec.figures + 1)
+            for block in (f"[FIGURE: {name}示意图{i} | {name}示意{i}]", between)
+        ]
         return f"## {name}\n\n" + "\n\n".join(paras[:2] + marks + paras[2:])
 
     monkeypatch.setattr(planner, "make_plan", plan)
     monkeypatch.setattr(writer, "write_section", write)
 
-    deps, run_id, run_dir = _replayed_run(tmp_path, "six")
-    data = {"档位": "中版", "理由": "测试", "章": [
-        {"标题": "资源与用能现状", "节": [{"标题": "资源现状", "块型": "现状", "范围": "现状"}]},
-        {"标题": "平台方案", "节": [{"标题": "总体架构", "块型": "架构", "范围": "分层"},
-                                   {"标题": "能力建设", "块型": "能力", "范围": "聚合"},
-                                   {"标题": "接口协同", "块型": "部署", "范围": "接口"}]},
-        {"标题": "实施计划", "节": [{"标题": "阶段安排", "块型": "实施", "范围": "阶段"}]},
-        {"标题": "运营模式", "节": [{"标题": "运营分工", "块型": "能力", "范围": "运营"}]},
-        {"标题": "结论与建议", "节": [{"标题": "投资建议", "块型": "建议", "范围": "建议"}]},
-    ]}  # fmt: skip
-    value, errors = outlines.from_reply(data, "中版")
+
+_CHAPTERS = [
+    {"标题": "资源与用能现状", "节": [{"标题": "资源现状", "块型": "现状", "范围": "现状"}]},
+    {"标题": "平台方案", "节": [{"标题": "总体架构", "块型": "架构", "范围": "分层"},
+                               {"标题": "能力建设", "块型": "能力", "范围": "聚合"},
+                               {"标题": "接口协同", "块型": "部署", "范围": "接口"}]},
+    {"标题": "实施计划", "节": [{"标题": "阶段安排", "块型": "实施", "范围": "阶段"}]},
+    {"标题": "运营模式", "节": [{"标题": "运营分工", "块型": "能力", "范围": "运营"}]},
+    {"标题": "结论与建议", "节": [{"标题": "投资建议", "块型": "建议", "范围": "建议"}]},
+]  # fmt: skip
+
+
+def _run_outline(tmp_path, monkeypatch, name, chapters):
+    """先存一份 AI 大纲，再跑写作和出 Word，返回 (写作检查点, Word 正文 XML, 运行目录)。"""
+    from presales.scenario import outline as outlines
+
+    _stub_writing(monkeypatch)
+    deps, run_id, run_dir = _replayed_run(tmp_path, name)
+    value, errors = outlines.from_reply({"档位": "中版", "理由": "测试", "章": chapters}, "中版")
     assert value is not None, errors
     outlines.save(run_dir / "workspace", value)
-
     assert stages.run_next_stage(deps, run_id, run_dir) == "publish"
     saved = json.loads((run_dir / "workspace/logs/checkpoint-write.json").read_text())
-    assert sorted(saved["sections"]) == ["11", "21", "22", "23", "31", "32", "41", "51", "61"]
-    chapters = saved["project_config"]["章节"]
-    assert [c["标题"] for _, c in sorted(chapters.items())] == [
-        "资源与用能现状", "平台方案", "成本与收益测算", "实施计划", "运营模式", "结论与建议"
-    ]  # fmt: skip
     assert stages.run_next_stage(deps, run_id, run_dir) == "diagnose"
     job = stages.RunFiles(run_dir).load()
     with ZipFile(run_dir / "交付" / job["filename"]) as archive:
         xml = archive.read("word/document.xml").decode()
-    assert "运营模式" in xml and "结论与建议" in xml
+    return saved, xml, run_dir
+
+
+def test_finance_chapter_moved_to_fifth_carries_numbers_figures_and_gates(tmp_path, monkeypatch):
+    """测算章换到第 5 章：测算图、敏感性结论、数值登记、章闸都跟着走（必过例子 ③ 的结构部分）。"""
+    chapters = [*_CHAPTERS[:4], {"测算章": True}, _CHAPTERS[4]]
+    saved, xml, run_dir = _run_outline(tmp_path, monkeypatch, "moved", chapters)
+    assert sorted(saved["sections"]) == ["11", "21", "22", "23", "31", "41", "51", "52", "61"]
+    config = saved["project_config"]
+    assert [c["标题"] for _, c in sorted(config["章节"].items())][4] == "成本与收益测算"
+    assert config["章节"]["05"]["测算章"] is True
+    assert config["图位"] == {
+        "11": "11",
+        "21": "21",
+        "22": "31",
+        "31": "51",
+        "32": "52",
+        "41": "61",
+    }
+    work = run_dir / "workspace"
+    sources = json.loads((work / "project/配置/数据来源.json").read_text())
+    scopes = {s for e in sources["登记"] if str(e["id"]).startswith("LOCK-") for s in e["作用域"]}
+    assert scopes == {"05_成本与收益测算.md"}
+    calc = (work / "project/草稿/05_成本与收益测算.md").read_text()
+    assert "fig03_1.png" in calc and "fig03_2.png" in calc
+    advice = (work / "project/草稿/06_结论与建议.md").read_text()
+    assert "fig04_1.png" in advice and "试算净现值区间" in advice
+    assert "成本与收益测算" in xml and "结论与建议" in xml
+
+
+def test_outline_without_finance_chapter_runs_to_word(tmp_path, monkeypatch):
+    """大纲不放测算章：不建测算模型、不画测算图、引擎跳过锁定，照样出 Word。
+
+    必过例子 ① 的结构部分。
+    """
+    saved, xml, run_dir = _run_outline(tmp_path, monkeypatch, "nocalc", _CHAPTERS)
+    config = saved["project_config"]
+    assert config["测算章"]["启用"] is False
+    assert not any(c["测算章"] for c in config["章节"].values())
+    assert set(config["图位"]) == {"11", "21", "22"}
+    work = run_dir / "workspace"
+    assert not (work / "project/配置/锁定载荷.json").exists()
+    figures = json.loads((work / "logs/figures.json").read_text())
+    assert not set(figures) & {"31", "32", "41"}
+    assert "成本与收益测算" not in xml and "净现值" not in xml and "运营模式" in xml

@@ -135,14 +135,14 @@ def test_every_section_sees_all_facts_of_its_chapter():
         for fact in _facts().facts:
             if fact.kind != "测算":
                 assert f"[{fact.id}]" in record.shared_text, f"{key} 看不到 {fact.id}"
-    assert routed["11"].shared_text == chapter_text(_facts(), "1")
+    assert routed["11"].shared_text == chapter_text(_facts(), finance=False)
 
 
 def test_financial_values_only_in_chapter_three():
     from presales.domain.evidence import chapter_text
 
-    assert "480000 kWh" in chapter_text(_facts(), "3")
-    other = chapter_text(_facts(), "1")
+    assert "480000 kWh" in chapter_text(_facts(), finance=True)
+    other = chapter_text(_facts(), finance=False)
     assert "年迁移电量" in other and "480000" not in other, "非测算章只列参数名"
 
 
@@ -159,7 +159,7 @@ ORIGINAL = "## 01-调研纪要.docx\n冷冻库预降温不得低于 -22℃，融
 def test_brief_puts_customer_original_before_the_organized_facts():
     from presales.domain.evidence import brief_text
 
-    text = brief_text(_facts(), "1", ORIGINAL)
+    text = brief_text(_facts(), ORIGINAL, finance=False)
 
     assert text.index("-22℃") < text.index("[F001]"), "原文在前，整理要点作索引"
     assert "以原文为准" in text
@@ -169,7 +169,7 @@ def test_brief_puts_customer_original_before_the_organized_facts():
 def test_brief_without_original_is_the_organized_facts_only():
     from presales.domain.evidence import brief_text, chapter_text
 
-    assert brief_text(_facts(), "1") == chapter_text(_facts(), "1")
+    assert brief_text(_facts(), finance=False) == chapter_text(_facts(), finance=False)
 
 
 def test_section_manifest_records_the_original_it_was_given():

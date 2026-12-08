@@ -26,7 +26,7 @@ from presales.storage.files import read_json, write_json
 
 EventFn = Callable[..., None]
 NUMERIC_SLOTS = ("31", "32", "41")
-FINANCE_CHAPTER = 3
+LEGACY_OWNERS = {k: k for k in ("11", "21", "22", *NUMERIC_SLOTS)}
 _CHART_LEAD = "稳定年运营现金支出按项目自用口径单独列示"
 _STAGING_MANIFEST = Path("中间件/待发布/最近装配.json")
 _DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -58,6 +58,17 @@ class Assembly:
     sections: dict[str, str]
     figures: dict[str, dict[str, Any]]
 
+    @property
+    def owners(self) -> dict[str, str]:
+        """图位 → 放在哪一节（项目配置里的“图位”；旧项目图位号就是节号）。"""
+        return dict(self.project_config.get("图位") or LEGACY_OWNERS)
+
+    @property
+    def finance(self) -> str | None:
+        """测算章章号；没有测算章是 None。"""
+        chapters = self.project_config["章节"]
+        return next((k[-1] for k, c in sorted(chapters.items()) if c.get("测算章")), None)
+
 
 def _place_numeric_charts(work: Path, parts: Assembly) -> list[dict[str, Any]]:
     names = {key: FIGURE_SLOTS[key][1] for key in NUMERIC_SLOTS}
@@ -74,20 +85,23 @@ def _place_numeric_charts(work: Path, parts: Assembly) -> list[dict[str, Any]]:
 
 def _place_figures(work: Path, parts: Assembly) -> None:
     assets = work / "project/素材库/AI生图"
+    owners = parts.owners
     for key, fig in parts.figures.items():
         fig["source"] = str((assets / fig["filename"]).relative_to(work))
         if key == "31" or fig.get("inline"):
             continue
+        section = owners.get(key, key)
         line = f"[IMAGE_ASSET: 素材库/AI生图/{fig['filename']} | {fig['caption']}]"
-        parts.sections[key] = insert_blocks(
-            parts.sections[key], "", f"{fig['caption']}如下图所示。\n{line}"
+        parts.sections[section] = insert_blocks(
+            parts.sections[section], "", f"{fig['caption']}如下图所示。\n{line}"
         )
 
 
 def _finance_chapter(work: Path, parts: Assembly, resources: Any) -> str:
+    first, second = (f"{parts.finance}1", f"{parts.finance}2")
     params, cash_table = report.numeric_material(parts.locked, template.cost_fragments(work))
-    with_cash = insert_blocks(parts.sections["32"], cash_table, "")
-    assembled = report.compose(parts.sections["31"], with_cash, params, parts.locked, resources)
+    with_cash = insert_blocks(parts.sections[second], cash_table, "")
+    assembled = report.compose(parts.sections[first], with_cash, params, parts.locked, resources)
     fig = parts.figures["31"]
     insertion = (
         "稳定年毛收益、固定支出和净现金流的关系如下图所示。\n"
@@ -161,12 +175,14 @@ def repair_tables(body: str) -> str:
 def finalize(
     work: Path, job: Mapping[str, Any], parts: Assembly, event: EventFn | None = None
 ) -> dict[str, dict[str, str]]:
-    """画测算图、放图、拼测算章，把四章候选稿写进 中间件/已审。
+    """画测算图、放图、拼测算章，把各章候选稿写进 中间件/已审。没有测算章时只放技术图和插图。
 
     Returns:
         已审清单：章号 → {"draft": 草稿文件名}。
     """
-    project = work / "project"
+    if parts.finance is None:
+        _place_figures(work, parts)
+        return _approve(work, parts, None)
     if event is not None:
         slots = [{"slot": k, "caption": FIGURE_SLOTS[k][2]} for k in NUMERIC_SLOTS]
         event(
@@ -182,16 +198,21 @@ def finalize(
     _place_figures(work, parts)
     low = min(row["净现值万元"] for row in scenarios)
     high = max(row["净现值万元"] for row in scenarios)
-    parts.sections["41"] += (
+    parts.sections[parts.owners["41"]] += (
         f"\n\n迁移电量或价差分别变动 20% 时，试算净现值区间为 {low:.2f} 至 {high:.2f} 万元。"
         "尽调应分别锁定生产班次可调电量及适用价差，再据此复核资金承诺。"
     )
-    finance_text = _finance_chapter(work, parts, job["resources"])
+    return _approve(work, parts, _finance_chapter(work, parts, job["resources"]))
+
+
+def _approve(work: Path, parts: Assembly, finance_text: str | None) -> dict[str, dict[str, str]]:
+    """把各章候选稿写进 中间件/已审，返回已审清单。"""
+    project = work / "project"
     approved = {}
     for key, chapter in sorted(parts.project_config["章节"].items()):
         i = int(key)
         draft = chapter["draft"]
-        if i == FINANCE_CHAPTER:
+        if chapter.get("测算章") and finance_text is not None:
             body = finance_text
         else:
             # 大纲定的节数：按节序拼（节号 = 章号 + 节序，过渡期最多 9 章 9 节）
@@ -278,9 +299,10 @@ def _write_provenance(
     sys.path.insert(0, str(work / "lib/scripts"))
     fingerprint = importlib.import_module("gen_image").草稿指纹
     now = datetime.now().astimezone().isoformat(timespec="seconds")
+    owners = read_json(project / "配置/项目配置.json").get("图位") or LEGACY_OWNERS
     provenance = {}
     for key, fig in figures.items():
-        draft = approved["0" + key[0]]["draft"]
+        draft = approved["0" + owners.get(key, key)[0]]["draft"]
         provenance[fig["filename"]] = {
             "图名": fig["caption"],
             "描述": fig["caption"],
