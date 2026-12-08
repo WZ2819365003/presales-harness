@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +23,7 @@ from presales.finance import report
 from presales.llm import openviking
 from presales.publish import assemble
 from presales.runtime import harness, opencode, sessions
+from presales.scenario import outline as outlines
 from presales.scenario import retrieval, template
 from presales.settings import Settings, StorageKind
 from presales.storage.files import read_json, write_json
@@ -157,7 +158,11 @@ def _size(payload: Mapping[str, Any], config: AppConfig) -> dict[str, Any]:
     try:
         tier = length_rules.validate_tier(payload.get("tier"))
         length = payload.get("length") or length_rules.tier_target(tier, config.length)
-        return {"tier": tier, "length": length_rules.validate_target(length, config.length)}
+        return {
+            "tier": tier,
+            "length": length_rules.validate_target(length, config.length),
+            "length_given": bool(payload.get("length")),
+        }
     except length_rules.InvalidTargetError as error:
         raise InvalidPayloadError(str(error)) from error
 
@@ -182,9 +187,11 @@ def _declare_figures(outline: Path) -> None:
     outline.write_text("\n".join(lines) + "\n")
 
 
-def setup_project(work: Path, job: Mapping[str, Any], engine: Path) -> tuple[dict, dict]:
-    """建项目并跑完 p0 至 p3a，返回 (项目配置, 锁定载荷)。"""
-    project_config, locked = template.prepare(work, job, engine)
+def setup_project(
+    work: Path, job: Mapping[str, Any], engine: Path, chapters: Sequence[Any] = template.CHAPTERS
+) -> tuple[dict, dict]:
+    """按大纲建项目并跑完 p0 至 p3a，返回 (项目配置, 锁定载荷)。"""
+    project_config, locked = template.prepare(work, job, engine, chapters)
     project = work / "project"
     for folder in ("素材库/AI生图", "中间件/模型包", "中间件/已审"):
         (project / folder).mkdir(exist_ok=True, parents=True)
@@ -213,10 +220,12 @@ class SectionMaterial:
     retrieval: dict[str, Any]
 
 
-def collect_materials(work: Path) -> dict[str, SectionMaterial]:
+def collect_materials(
+    work: Path, chapters: Sequence[Any] = template.CHAPTERS
+) -> dict[str, SectionMaterial]:
     """为每节召回写法样板、取认可稿结构画像。"""
     materials = {}
-    for i, (_, units) in enumerate(template.CHAPTERS, 1):
+    for i, (_, units) in enumerate(chapters, 1):
         for j, unit in enumerate(units, 1):
             key = f"{i}{j}"
             name, ref, kind, _ = unit
@@ -338,7 +347,8 @@ def write_waves(
     bodies: dict[str, str] = dict(resume["bodies"]) if resume else {}
     cards: dict[str, dict[str, Any]] = dict(resume["cards"]) if resume else {}
     finished_waves: list[int] = list(resume["waves_done"]) if resume else []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(template.CHAPTERS)) as pool:
+    chapters = len({key[0] for key in materials})
+    with concurrent.futures.ThreadPoolExecutor(max_workers=chapters) as pool:
         for order in sorted(waves):
             if order in finished_waves:
                 continue
@@ -528,11 +538,17 @@ class Prepared:
     materials: dict[str, SectionMaterial]
 
 
-def prepare(work: Path, job: Mapping[str, Any], event: EventFn, engine: Path) -> Prepared:
-    """建项目、跑前置闸门、为每节取材。"""
+def prepare(
+    work: Path,
+    job: Mapping[str, Any],
+    event: EventFn,
+    engine: Path,
+    chapters: Sequence[Any] = template.CHAPTERS,
+) -> Prepared:
+    """按大纲建项目、跑前置闸门、为每节取材。"""
     event("建档", "启动多章售前流程。", ag=ag.step_started(ag.MATERIAL))
-    project_config, locked = setup_project(work, job, engine)
-    materials = collect_materials(work)
+    project_config, locked = setup_project(work, job, engine, chapters)
+    materials = collect_materials(work, chapters)
     total = sum(m.retrieval["样板数"] for m in materials.values())
     event(
         "取材",
@@ -629,7 +645,7 @@ def execute(
     store = LessonsStore(paths.lessons, config.lessons)
     config_path = opencode.write_config(work, live.route, job["writer"], AGENTS)
     env = opencode.server_env(work, config_path, live.route)
-    cap = len(template.CHAPTERS) + PLANNER_SESSIONS
+    cap = outlines.MAX_CHAPTERS + PLANNER_SESSIONS
     with opencode.OpencodeServer(live.binary, work, env) as server:
         pool = sessions.ChapterSessions(server, work, sessions.Ledger(work), cap, config.context)
         ctx = RunContext(

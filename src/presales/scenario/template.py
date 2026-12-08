@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -190,14 +190,16 @@ def case_profile(work: Path, reference: str) -> dict[str, Any]:
     )
 
 
-def prepare(work: Path, job: Mapping[str, Any], engine: Path) -> tuple[dict, dict]:
-    """按四章模板新建项目：写入章节、大纲、测算模型与数值台账，跑完 p0 至 p3a。
+def prepare(
+    work: Path, job: Mapping[str, Any], engine: Path, chapters: Sequence[Any] = CHAPTERS
+) -> tuple[dict, dict]:
+    """按大纲新建项目（不给就是四章模板）：写入章节、大纲、测算模型与数值台账，跑完 p0 至 p3a。
 
     Returns:
         (项目配置, 锁定载荷的默认口径)
     """
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
-    harness.prepare_workspace(work, engine, {**job, "chapter": CHAPTERS[0][0]})
+    harness.prepare_workspace(work, engine, {**job, "chapter": chapters[0][0]})
     project = work / "project"
     conf = project / "配置"
     old = json.loads((conf / "项目配置.json").read_text())
@@ -212,9 +214,10 @@ def prepare(work: Path, job: Mapping[str, Any], engine: Path) -> tuple[dict, dic
     ]
     old["参照案例说明"] = "同等任务范围对照匿名认可稿，事实只取脱敏交底。"
     old["框架依据"] = "面向园区能源项目决策。按现状、技术路径、投资与建议展开。"
-    names = "一二三四"
+    names = "一二三四五六七八九"
     outline = []
-    for i, (chapter, sections) in enumerate(CHAPTERS, 1):
+    finance = CHAPTERS[2][0]
+    for i, (chapter, sections) in enumerate(chapters, 1):
         key = f"{i:02}"
         old["章节"][key] = {
             "章号": i,
@@ -222,7 +225,7 @@ def prepare(work: Path, job: Mapping[str, Any], engine: Path) -> tuple[dict, dic
             "标题": chapter,
             "draft": f"{key}_{chapter}.md",
             "out": f"{key}_{chapter}.docx",
-            "测算章": i == 3,
+            "测算章": chapter == finance,
         }
         outline.append(f"## {names[i - 1]}、{chapter}")
         for ix, (title, _, kind, scope) in enumerate(sections, 1):

@@ -15,7 +15,7 @@ from presales.config import AppConfig
 from presales.pipeline import materials
 from presales.runtime import sessions
 from presales.runtime.replay import Cassette, ReplaySessions
-from presales.scenario import template
+from presales.scenario import outline as outlines
 from presales.storage.files import read_json
 from presales.storage.lessons_store import LessonsStore
 
@@ -59,7 +59,7 @@ def run_offline(
         events.append((label, message))
 
     prepared = materials.prepare(work, job, event, paths.engine)
-    cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
+    cap = outlines.MAX_CHAPTERS + materials.PLANNER_SESSIONS
     pool = ReplaySessions(work, sessions.Ledger(work), cap, config.context, cassette)
     pool.nearest = options.nearest
     ctx = RunContext(work, job, event, pool, config, paths.engine)

@@ -134,6 +134,10 @@ def _owners(fact: Fact, points: Mapping[str, set[str]]) -> Sequence[str]:
     if fact.kind == "边界" and any(term in fact.text for term in _SHARED_BOUNDARIES):
         return tuple(points)
     default = _DEFAULT_OWNER[fact.kind]
+    if default not in points:
+        # 大纲里没有这一节（比如第 1 章只有 1 节）：落到同一章的第一节，再不行落到第一节
+        same = sorted(k for k in points if k[0] == default[0])
+        default = same[0] if same else min(points)
     words = _pairs(fact.text)
     ranked = {key: len(words & terms) for key, terms in points.items()}
     owner = max(ranked, key=lambda key: (ranked[key], key == default))

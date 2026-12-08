@@ -217,3 +217,73 @@ def test_outline_feedback_replans_once(tmp_path):
     assert job["outline_feedback"] == "第二章多写一点实施步骤"
     assert any("按用户意见修改大纲" in e["message"]
                for e in job["events"]), "规划代理收到了意见"  # fmt: skip
+
+
+def test_ai_outline_with_six_chapters_runs_to_word(tmp_path, monkeypatch):
+    """大纲不再是四章模板：先存一份六章大纲（模拟 AI 给的），建项目、写作、装配都按它走。
+
+    录制只有四章的规划和写作，这里把规划和写作换成桩，只验证章节结构贯穿到 Word。
+    """
+    from presales.agents import planner, writer
+    from presales.scenario import outline as outlines
+
+    def plan(ctx, sections, budget):
+        keys = list(sections)
+        value = {
+            "要点": [{"id": f"P{k}", "内容": f"要点{k}", "主述": k, "指回": []} for k in keys],
+            "单元": {
+                k: [{"标题": "第一部分", "覆盖": "甲"}, {"标题": "第二部分", "覆盖": "乙"}]
+                for k in budget.sizes
+            },
+            "各节": {k: {"须展开": ["做法", "指标"], "不写": []} for k in keys},
+            "要求": {},
+        }
+        planner._save_board(ctx.work, value, budget)
+        return value
+
+    def write(ctx, spec, done, extra):
+        name = spec.heading
+        paras = [
+            f"{name}以园区现有资源与运行记录为起点，说明需要回答的问题、涉及的设施范围以及与前后章节的衔接关系，"
+            "使读者在进入细节之前先掌握判断依据和评价口径，并明确哪些结论需要后续实测数据确认。",
+            "在做法层面，按照分区计量、分时调度和闭环考核的顺序展开，先确定可核验的数据来源，"
+            "再给出各环节的责任主体和接口要求，保证每一项措施都能落到具体设备和具体岗位上执行。",
+            "关键指标方面，采用可复核的计量口径，区分已具备条件和尚待补充证据的部分，"
+            "对暂不具备条件的事项列入开口清单，由项目组在尽调阶段逐项确认后再纳入正式评估范围。",
+            "边界与约束方面，不计入未经批准的交易收入和容量补偿，设备异常或数据缺失时按保守口径处理，"
+            "相关风险在实施计划中设置检查节点，确保方案推进过程中各项假设都能得到及时校验。",
+            "综合上述分析，建议先完成计量点位核查与数据接入，再按阶段推进调度策略上线，"
+            "每一阶段结束后由业主和实施方共同复核成效，确认达到验收口径后进入下一阶段。",
+        ]
+        marks = [f"[FIGURE: {name}示意图{i} | {name}示意{i}]" for i in range(1, spec.figures + 1)]
+        return f"## {name}\n\n" + "\n\n".join(paras[:2] + marks + paras[2:])
+
+    monkeypatch.setattr(planner, "make_plan", plan)
+    monkeypatch.setattr(writer, "write_section", write)
+
+    deps, run_id, run_dir = _replayed_run(tmp_path, "six")
+    data = {"档位": "中版", "理由": "测试", "章": [
+        {"标题": "资源与用能现状", "节": [{"标题": "资源现状", "块型": "现状", "范围": "现状"}]},
+        {"标题": "平台方案", "节": [{"标题": "总体架构", "块型": "架构", "范围": "分层"},
+                                   {"标题": "能力建设", "块型": "能力", "范围": "聚合"},
+                                   {"标题": "接口协同", "块型": "部署", "范围": "接口"}]},
+        {"标题": "实施计划", "节": [{"标题": "阶段安排", "块型": "实施", "范围": "阶段"}]},
+        {"标题": "运营模式", "节": [{"标题": "运营分工", "块型": "能力", "范围": "运营"}]},
+        {"标题": "结论与建议", "节": [{"标题": "投资建议", "块型": "建议", "范围": "建议"}]},
+    ]}  # fmt: skip
+    value, errors = outlines.from_reply(data, "中版")
+    assert value is not None, errors
+    outlines.save(run_dir / "workspace", value)
+
+    assert stages.run_next_stage(deps, run_id, run_dir) == "publish"
+    saved = json.loads((run_dir / "workspace/logs/checkpoint-write.json").read_text())
+    assert sorted(saved["sections"]) == ["11", "21", "22", "23", "31", "32", "41", "51", "61"]
+    chapters = saved["project_config"]["章节"]
+    assert [c["标题"] for _, c in sorted(chapters.items())] == [
+        "资源与用能现状", "平台方案", "成本与收益测算", "实施计划", "运营模式", "结论与建议"
+    ]  # fmt: skip
+    assert stages.run_next_stage(deps, run_id, run_dir) == "diagnose"
+    job = stages.RunFiles(run_dir).load()
+    with ZipFile(run_dir / "交付" / job["filename"]) as archive:
+        xml = archive.read("word/document.xml").decode()
+    assert "运营模式" in xml and "结论与建议" in xml

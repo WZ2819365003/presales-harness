@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy.orm import sessionmaker
 
 from presales import observability
-from presales.agents import corrections, library, planner, viking_shelf
+from presales.agents import corrections, library, outliner, planner, viking_shelf
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -48,7 +48,7 @@ from presales.runtime.budget import (
     Limits,
     MemoryDailySpend,
 )
-from presales.scenario import template
+from presales.scenario import outline as outlines
 from presales.settings import Settings
 from presales.storage import stage_store
 from presales.storage.context_store import load_evidence, sync_context
@@ -251,7 +251,7 @@ def _writer_pool(
         (会话池, 生图函数或 None)。
     """
     work, config = run.files.work, run.deps.config
-    cap = len(template.CHAPTERS) + materials.PLANNER_SESSIONS
+    cap = outlines.MAX_CHAPTERS + materials.PLANNER_SESSIONS
     if use_library or organizing:
         cap += library.MAX_SESSIONS
     readers = frozenset({"writer"}) if use_library or viking is not None else frozenset()
@@ -344,7 +344,6 @@ def _stage_write(run: _Run) -> dict[str, Any]:
     job = run.files.load()
     work, config = run.files.work, run.deps.config
     paths = run.paths(job)
-    prepared = materials.prepare(work, job, run.event, paths.engine)
     store = LessonsStore(paths.lessons, config.lessons)
     # 事实以数据库为准；运行目录里的 facts.json 是快照，两边对不上就报错
     with run.deps.db() as session:
@@ -386,6 +385,13 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         if viking is not None:
             files = viking_shelf.source_files(run.files.run_dir / "input")
             ctx.library = viking_shelf.build(ctx, viking, run.run_id, files)
+        # 先定大纲（含 Auto 选档），再按大纲建项目、取材
+        shelf = getattr(ctx, "library", None)
+        brief = shelf.planner_brief() if shelf is not None else customer_text or job["brief"]
+        asks = [str(row.get("text") or "") for row in ctx.requirements or []]
+        chosen = outliner.make_outline(ctx, brief, [a for a in asks if a])
+        _apply_tier(run, job, chosen.tier)
+        prepared = materials.prepare(work, job, run.event, paths.engine, chosen.chapters)
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
         work / _CHECKPOINT,
@@ -825,11 +831,24 @@ def _confirm_outline(run: _Run, feedback: str) -> None:
     """确认大纲。有意见时把原规划挪成“上一版”、丢掉写作检查点，续跑时规划代理按意见改一次。"""
     work = run.files.work
     if feedback:
-        board = work / "logs/state-board.json"
-        if board.is_file():
-            board.replace(work / planner.PREVIOUS_BOARD)
+        for current, previous in (
+            ("logs/state-board.json", planner.PREVIOUS_BOARD),
+            (outlines.SAVED, outlines.PREVIOUS),
+        ):
+            if (work / current).is_file():
+                (work / current).replace(work / previous)
         (work / materials.WAVE_CHECKPOINT).unlink(missing_ok=True)
         run.event("大纲", "收到对大纲的意见，续跑时按意见改一次大纲再开写", feedback)
     else:
         run.event("大纲", "大纲已确认，照原大纲开写")
     run.files.update(outline_confirmed=True, outline_feedback=feedback or None)
+
+
+def _apply_tier(run: _Run, job: dict[str, Any], tier: str) -> None:
+    """大纲定下的档位（Auto 时由 AI 选）决定篇幅目标；用户自己给了篇幅就不动。"""
+    if job.get("tier_planned") == tier:
+        return
+    job["tier_planned"] = tier
+    if not job.get("length_given"):
+        job["length"] = length_rules.tier_target(tier, run.deps.config.length)
+    run.files.update(tier_planned=tier, length=job["length"])

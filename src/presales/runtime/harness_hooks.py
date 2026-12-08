@@ -26,8 +26,9 @@ POST_WRITE_HOOKS = (
     "hook_report_style",
     "hook_formula",
 )
-CHAPTER_KEY = re.compile(r"^0[1-4]$")
-DRAFT_NAME = re.compile(r"^0[1-4]_[^/\\]+\.md$")
+# 章号两位数：过渡期最多 9 章（见 scenario/outline.py）
+CHAPTER_KEY = re.compile(r"^0[1-9]$")
+DRAFT_NAME = re.compile(r"^0[1-9]_[^/\\]+\.md$")
 HOOK_TIMEOUT_SECONDS = 65
 
 

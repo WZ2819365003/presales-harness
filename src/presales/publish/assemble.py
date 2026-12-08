@@ -27,7 +27,6 @@ from presales.storage.files import read_json, write_json
 EventFn = Callable[..., None]
 NUMERIC_SLOTS = ("31", "32", "41")
 FINANCE_CHAPTER = 3
-CHAPTER_COUNT = 4
 _CHART_LEAD = "稳定年运营现金支出按项目自用口径单独列示"
 _STAGING_MANIFEST = Path("中间件/待发布/最近装配.json")
 _DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -189,13 +188,15 @@ def finalize(
     )
     finance_text = _finance_chapter(work, parts, job["resources"])
     approved = {}
-    for i in range(1, CHAPTER_COUNT + 1):
-        key = f"{i:02}"
-        draft = parts.project_config["章节"][key]["draft"]
+    for key, chapter in sorted(parts.project_config["章节"].items()):
+        i = int(key)
+        draft = chapter["draft"]
         if i == FINANCE_CHAPTER:
             body = finance_text
         else:
-            body = "\n\n".join(parts.sections[f"{i}{n}"] for n in (1, 2))
+            # 大纲定的节数：按节序拼（节号 = 章号 + 节序，过渡期最多 9 章 9 节）
+            keys = sorted((k for k in parts.sections if k[0] == str(i)), key=lambda k: int(k[1:]))
+            body = "\n\n".join(parts.sections[k] for k in keys)
         (project / "中间件/已审" / draft).write_text(
             repair_tables(move_trailing_table_captions(body)).strip() + "\n"
         )
