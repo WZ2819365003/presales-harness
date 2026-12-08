@@ -180,6 +180,8 @@ function RunTask({ id }: { id: string }) {
   const { meta, state } = board;
   // 每批小节定稿后端都会把节点结果存一次；详情页跟着刷新
   const saved = board.events.filter((e) => e.ag?.name === "wave.done").length;
+  // 每出一张图刷新一次，配图节点的缩略图逐张出现
+  const drawn = board.events.filter((e) => e.ag?.name === "figure").length;
   const reviewing = meta?.status === "outline_review";
   const tone = !meta ? "idle" : reviewing ? "warn" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
   const label = !meta ? "读取中" : reviewing ? "待确认大纲" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
@@ -195,7 +197,7 @@ function RunTask({ id }: { id: string }) {
       tab={tab}
       setTab={setTab}
       board={tree ? <CanvasBoard runId={id} state={tree} sections={state.sections} files={files} detail={detail} /> : flow.link === "missing" ? <RunBoardView id={id} board={board} /> : <Empty>正在读取运行看板……</Empty>}
-      context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}|${saved}`} />}
+      context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}|${saved}|${drawn}`} />}
       result={meta ? <RunResult id={id} state={state} /> : null}
       footer={reviewing
         ? <OutlineAnswer id={id} onSent={() => setRound((r) => r + 1)} />

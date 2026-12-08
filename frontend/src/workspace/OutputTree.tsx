@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type NodeOutput } from "../api";
+import { FigureImage } from "./FigureImage";
 
 /** 看板卡片的节点 ID → Tab 2 编号树里对应的节点（后端按卡片 id 登记在每一行上）。 */
 export function outputFor(nodes: NodeOutput[], focus?: string): string | undefined {
@@ -9,6 +10,11 @@ export function outputFor(nodes: NodeOutput[], focus?: string): string | undefin
   // 阶段容器没有单独一行：落到对应分组；出件步骤落到 Word
   const stages: Record<string, string> = { quality: "4", publish: "5.1", release: "5.1" };
   return stages[focus] ?? (focus.startsWith("step:") ? "5.1" : undefined);
+}
+
+/** 配图节点（来源是 figure-jobs.json#图位）对应的图位。 */
+export function figureSlot(n: NodeOutput): string | undefined {
+  return /figure-jobs\.json#([\w-]+)$/.exec(n.source ?? "")?.[1];
 }
 
 /**
@@ -101,6 +107,7 @@ export function OutputTree({
         {selected.source && (
           <div className="mb-4 font-mono text-xs text-muted-foreground">{selected.source}</div>
         )}
+        {figureSlot(selected) && <FigureImage runId={runId} slot={figureSlot(selected)!} refresh={refresh} />}
         {selected.text ? (
           <div className="whitespace-pre-wrap break-words text-sm leading-7">{selected.text}</div>
         ) : kids.length ? (

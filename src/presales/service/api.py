@@ -711,6 +711,19 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "这轮还没有交付 Word。")
         return FileResponse(word, media_type=_DOCX, filename=word.name)
 
+    @app.get("/api/runs/{run_id}/figures/{slot}")
+    def figure(run_id: str, slot: str, request: Request) -> FileResponse:
+        """一张已生成的图（运行中生成一张就能取一张）；权限同任务可见性。"""
+        if not re.fullmatch(r"[\w-]{1,24}", slot):
+            raise HTTPException(404, "没有这个图位。")
+        folder = seen_dir(request, run_id) / "workspace/project/素材库/AI生图"
+        record = folder / f"fig{slot}.json"
+        name = str(read_json(record).get("filename") or "") if record.is_file() else ""
+        path = folder / name
+        if not name or path.parent != folder or not path.is_file():
+            raise HTTPException(404, "这张图还没生成。")
+        return FileResponse(path, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/runs/{run_id}/diagnosis")
     def diagnosis(run_id: str, request: Request) -> dict[str, str]:
         """运行诊断报告（稿次、退改原因、篇幅对照）：内部复盘用，只给管理员看。"""
