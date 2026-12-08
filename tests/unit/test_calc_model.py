@@ -168,3 +168,18 @@ def test_one_off_investment_item_is_annualised_and_checked_in_yuan(work):
     assert "应为元" in reasons["按电量投资"]
     assert "折旧年限" in next(r for n, r in reasons.items() if n not in ("按电量投资",))
     assert any(row.get("资本性") for row in model["成本项"])
+
+
+def test_wrapped_quote_and_equation_style_derivation_are_accepted():
+    """真实回复的写法：出处写成 原文：“……”，推导写成 62 × 10000 = 620000。"""
+    params = [{"参数ID": "shift_kwh", "标签": "年可迁移电量", "来源层": "L3"},
+              {"参数ID": "system_capex", "标签": "系统建设投资", "来源层": "L3"}]  # fmt: skip
+    line = "原文：“稳定年可迁移电量为 62 万 kWh，系统总投资 115 万元，”"
+    answers = {
+        "shift_kwh": {"取值": 620000, "出处": line, "推导": "62 × 10000 = 620000"},
+        "system_capex": {"取值": 1150000, "出处": line},
+    }
+    taken, missing = calc_rules.check_scale(params, answers, SOURCE)
+    assert not missing and taken["shift_kwh"]["取值"] == 620000
+    fake = {"shift_kwh": {"取值": 6200000, "出处": line, "推导": "62 × 100000 = 6200000"}}
+    assert calc_rules.check_scale(params[:1], fake, SOURCE)[1], "100000 不在原文也非常量"

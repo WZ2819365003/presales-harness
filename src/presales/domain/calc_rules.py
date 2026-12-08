@@ -44,6 +44,16 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
 
 
+_QUOTED = re.compile(r"[“\"「『]([^”\"」』]{4,})[”\"」』]")
+_LEAD = re.compile(r"^\s*(原文|出处|摘录|资料)\s*[:：]\s*")
+
+
+def quote_texts(text: str) -> list[str]:
+    """从“出处”里取出原文摘录：AI 常写成 原文：“……”，引号里的才是要核对的原句。"""
+    inner = _QUOTED.findall(text)
+    return inner or [_LEAD.sub("", text).strip()]
+
+
 def quote_supports(value: float, quote: str, source: str) -> bool:
     """原文引用确实出自本客户资料，且引用里有一个数按常见倍数折算后等于取值。
 
@@ -93,6 +103,7 @@ def derivation_supports(value: float, quotes: Sequence[str], formula: str, sourc
     要么是换算常量；推导结果等于取值。用于汇总（甲站 300 kW + 乙站 500 kW）、单位换算
     （62 万 kWh → 620000）和计算推导（800 kW × 1100 h）。
     """
+    formula = formula.split("=")[0]  # “62 × 10000 = 620000”：只算等号左边
     plain = _plain(source)
     if not quotes or any(len(_plain(q)) < 4 or _plain(q) not in plain for q in quotes):  # noqa: PLR2004
         return False
@@ -141,6 +152,8 @@ def check_scale(
         formula = str(answer.get("推导") or "").strip()
         if quotes and not origin:
             origin = "；".join(quotes)
+        cited = [*quotes, *quote_texts(origin)] if origin else quotes
+        cited = [q for q in cited if len(_plain(q)) >= 4 and _plain(q) in _plain(source)]  # noqa: PLR2004
         if formula:
             origin = f"{origin}（推导：{formula}）"
         reason = ""
@@ -149,9 +162,8 @@ def check_scale(
         elif not origin:
             reason = "没有写出处或假设"
         elif param.get("来源层") == "L3" and not (
-            quote_supports(float(value), origin, source)
-            or any(quote_supports(float(value), q, source) for q in quotes)
-            or (formula and derivation_supports(float(value), quotes, formula, source))
+            any(quote_supports(float(value), q, source) for q in cited)
+            or (formula and derivation_supports(float(value), cited, formula, source))
         ):
             reason = "客户规模量在本客户资料里找不到对应原文，也推导不出"
         if reason:
