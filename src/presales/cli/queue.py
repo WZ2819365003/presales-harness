@@ -37,6 +37,12 @@ def add_parsers(sub: argparse._SubParsersAction) -> None:
     run.add_argument("--strict", action="store_true", help="严格回放：缺调用就报错")
     run.add_argument("--length", type=int)
     run.add_argument("--writer", choices=("deepseek", "doubao"))
+    run.add_argument(
+        "--tier", choices=("auto", "简版", "中版", "详版"), help="档位，默认中版；auto 由 AI 选"
+    )
+    run.add_argument(
+        "--outline-gate", action="store_true", help="写之前停下，等确认大纲（retry 确认或提意见）"
+    )
     run.add_argument("--experiment", help="实验标签，compare --experiment 用")
     run.add_argument(
         "--budget", type=float, help="单轮预算（元），默认取 config 的 budget.per_run_yuan"
@@ -137,7 +143,7 @@ def watch(api_url: str, run_id: str) -> str:
 def run(args: argparse.Namespace, settings: Settings) -> int:
     """提交一轮运行到 API。"""
     body: dict[str, Any] = {"scenario": json.loads(Path(args.scenario).read_text())}
-    for key in ("length", "writer", "experiment"):
+    for key in ("length", "writer", "experiment", "tier", "outline_gate"):
         if getattr(args, key):
             body[key] = getattr(args, key)
     if args.replay:
