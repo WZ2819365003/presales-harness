@@ -77,6 +77,7 @@ SKELETONS: dict[str, str] = {
 }
 """三份档位骨架：只写典型章和用途，不分业务。AI 以此为起点增删、改名、调顺序。"""
 
+JUDGEMENTS = ("启用", "不启用", "缺参数")
 GRADES = ("简版", "中版", "详版")
 DEFAULT_GRADE = "中版"
 SAVED = "logs/outline.json"
@@ -85,12 +86,25 @@ PREVIOUS = "logs/outline.previous.json"
 
 @dataclass(frozen=True)
 class Outline:
-    """一份大纲：档位（AI 实际规划的）、选档理由、章节、来源（ai / 模板）。"""
+    """一份大纲：档位（AI 实际规划的）、选档理由、章节、来源（ai / 模板）、测算项规划。
+
+    测算项规划每行：{"项": 建议项 id 或 AI 新增项名称, "判断": 启用/不启用/缺参数, "理由",
+    "新增": 是否 AI 新增, "类": 收益/成本/投资（新增项才有）}。没有测算章时为空。
+    """
 
     tier: str
     reason: str
     chapters: tuple[Chapter, ...]
     source: str
+    calc: tuple[dict[str, Any], ...] = ()
+
+    def enabled(self) -> list[str]:
+        """启用的建议项 id（不含 AI 新增项）。"""
+        return [r["项"] for r in self.calc if r["判断"] == "启用" and not r.get("新增")]
+
+    def added(self) -> list[dict[str, Any]]:
+        """启用的 AI 新增项想法（公式和参数在取参时补）。"""
+        return [r for r in self.calc if r["判断"] == "启用" and r.get("新增")]
 
     def sections(self) -> dict[str, Unit]:
         """节号（章号 + 节序）→ 节。"""
@@ -149,13 +163,16 @@ def figure_owners(chapters: Sequence[Chapter]) -> dict[str, str]:
     return owners
 
 
-def from_reply(data: Any, requested: str) -> tuple[Outline | None, list[str]]:
+def from_reply(
+    data: Any, requested: str, known: Mapping[str, Sequence[str]] | None = None
+) -> tuple[Outline | None, list[str]]:
     """把大纲代理的 JSON 变成大纲，测算章占位换成固定的测算章。不合格时返回 (None, 问题清单)。
 
     Args:
         data: 解析后的 JSON：{"档位", "理由", "章": [{"标题", "节": [{"标题", "块型", "范围"}]}
             或 {"测算章": true}]}。
         requested: 用户选的档位（auto 时由 AI 定）。
+        known: 建议项 id → 互斥项 id；给了就核对测算项规划（id 存在、互斥项不同时启用）。
     """
     errors: list[str] = []
     if not isinstance(data, Mapping):
@@ -202,10 +219,52 @@ def from_reply(data: Any, requested: str) -> tuple[Outline | None, list[str]]:
             number, ref = KINDS[kind]
             units.append((unit_title, ref, number, scope))
         chapters.append((title, tuple(units)))
+    calc, calc_errors = _calc_plan(data.get("测算项"), finance=bool(marks), known=known)
+    errors += calc_errors
     if errors:
         return None, errors
     reason = str(data.get("理由") or "").strip() or "按用户所选档位"
-    return Outline(tier, reason, tuple(chapters), "ai"), []
+    return Outline(tier, reason, tuple(chapters), "ai", calc), []
+
+
+def _calc_plan(
+    rows: Any, *, finance: bool, known: Mapping[str, Sequence[str]] | None
+) -> tuple[tuple[dict[str, Any], ...], list[str]]:
+    """测算项规划：放了测算章才要；至少启用一项，id 要认得，互斥项不同时启用。"""
+    if not finance:
+        return (), []
+    if not isinstance(rows, list):
+        return (), ["放了测算章就要给“测算项”列表。"]
+    plan, errors = [], []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        new = str(row.get("新增") or "").strip()
+        item = _clean(new) if new else str(row.get("项") or "").strip()
+        judged = str(row.get("判断") or "")
+        if not item or judged not in JUDGEMENTS:
+            errors.append(f"测算项“{item}”缺名称，或判断不是 {'、'.join(JUDGEMENTS)} 之一。")
+            continue
+        if not new and known is not None and item not in known:
+            errors.append(f'测算项“{item}”不在建议项里；要新增请写成 {{"新增": "名称"}}。')
+            continue
+        entry: dict[str, Any] = {
+            "项": item,
+            "判断": judged,
+            "理由": str(row.get("理由") or "").strip(),
+        }
+        if new:
+            kind = row.get("类") if row.get("类") in ("成本", "投资") else "收益"
+            entry.update(新增=True, 类=kind)
+        plan.append(entry)
+    on = {r["项"] for r in plan if r["判断"] == "启用"}
+    if not on and not errors:
+        errors.append("放了测算章就至少启用一个测算项；项目没有可量化收益就不要放测算章。")
+    for item in sorted(on):
+        clash = sorted(on & set((known or {}).get(item, ())))
+        if clash:
+            errors.append(f"测算项 {item} 与 {'、'.join(clash)} 互斥，只能启用一个。")
+    return tuple(plan), errors
 
 
 def to_json(outline: Outline) -> dict[str, Any]:
@@ -218,6 +277,7 @@ def to_json(outline: Outline) -> dict[str, Any]:
             {"标题": title, "节": [list(unit) for unit in units]}
             for title, units in outline.chapters
         ],
+        "测算项": list(outline.calc),
     }
 
 
@@ -227,7 +287,8 @@ def from_json(data: Mapping[str, Any]) -> Outline:
         (str(c["标题"]), tuple((str(u[0]), str(u[1]), int(u[2]), str(u[3])) for u in c["节"]))
         for c in data["章"]
     )
-    return Outline(str(data["档位"]), str(data["理由"]), chapters, str(data["来源"]))
+    calc = tuple(dict(r) for r in data.get("测算项") or ())
+    return Outline(str(data["档位"]), str(data["理由"]), chapters, str(data["来源"]), calc)
 
 
 def save(work: Path, outline: Outline) -> None:
@@ -243,8 +304,11 @@ def load(work: Path, name: str = SAVED) -> Outline | None:
     return from_json(json.loads(path.read_text())) if path.is_file() else None
 
 
-def prompt(brief: str, requested: str, requirements: Sequence[str]) -> str:
-    """给大纲代理的任务：按档位骨架搭大纲（测算章由程序固定插入，不用写）。"""
+def prompt(brief: str, requested: str, requirements: Sequence[str], catalog: str = "") -> str:
+    """给大纲代理的任务：按档位骨架搭大纲，决定测算章放哪、测算哪些项。
+
+    catalog：测算建议项目录（名称、一句话、适用场景）。
+    """
     if requested == "auto":
         grade = (
             "档位由你按客户资料、目标受众、项目阶段和方案用途选一个（简版 / 中版 / 详版），"
@@ -264,11 +328,20 @@ def prompt(brief: str, requested: str, requirements: Sequence[str]) -> str:
 - 测算章：项目有可量化的收益或投资时，在“章”列表里合适的位置放一个 {{"{FINANCE_MARK}": true}}，
   通常放在方案和实施之后、结论建议之前；章名和内容由程序生成，你不用写。
   项目没有可量化的收益（例如纯信息化、纯咨询），就不放。
+- 放了测算章，就在“测算项”里规划测算哪些项。下面的建议项只是参考：适用的直接引用（启用），
+  看着相关但不适用的写“不启用”，适用但资料里明显缺规模数据的写“缺参数”，每项一句理由。
+  项目还有建议项没覆盖的收益、成本或投资，按项目实际自己新增：
+  {{"新增": "名称", "类": "收益、成本或投资", "判断": "启用", "理由": "…"}}
+  （收益、成本按年计；投资是一次性的，按折旧年限摊成年成本）。新增项数量不限，不必迁就建议项。
+  互斥的建议项只能启用一个；有收益项就要有对应的投资和运维成本（建议项或新增都行）。
 - 除测算章外 {MIN_OTHER_CHAPTERS}–{MAX_CHAPTERS - 1} 章，每章 1–{MAX_SECTIONS} 节。
 - 第 1 章第 1 节会拿到资源与现状类事实，适合写现状或背景。
 - 每节给“块型”（只能从下表选）和“范围”（一句话：这节写什么、写到什么程度）。
 块型：
 {kinds}
+
+测算建议项：
+{catalog or "（无）"}
 
 客户要求（每条都要有地方写）：
 {asks}
@@ -279,15 +352,24 @@ def prompt(brief: str, requested: str, requirements: Sequence[str]) -> str:
 输出格式：
 {{"档位": "中版", "理由": "一句话：为什么是这个档位",
  "章": [{{"标题": "…", "节": [{{"标题": "…", "块型": "现状", "范围": "…"}}]}},
-        {{"{FINANCE_MARK}": true}}, {{"标题": "…", "节": [...]}}]}}"""
+        {{"{FINANCE_MARK}": true}}, {{"标题": "…", "节": [...]}}],
+ "测算项": [{{"项": "load_shift", "判断": "启用", "理由": "…"}},
+           {{"新增": "名称", "类": "收益", "判断": "启用", "理由": "…"}}]}}"""
 
 
 def _as_reply(outline: Outline) -> dict[str, Any]:
     """把大纲写回大纲代理的输出格式（测算章写成占位），给它改。"""
     title = finance_chapter()[0]
+    calc = [
+        {"新增": r["项"], "类": r["类"], "判断": r["判断"], "理由": r["理由"]}
+        if r.get("新增")
+        else {"项": r["项"], "判断": r["判断"], "理由": r["理由"]}
+        for r in outline.calc
+    ]
     return {
         "档位": outline.tier,
         "理由": outline.reason,
+        "测算项": calc,
         "章": [
             {FINANCE_MARK: True}
             if name == title

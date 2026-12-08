@@ -19,6 +19,7 @@ def _input_node(key: str, label: str, status: str, text: str, **meta: Any) -> co
 
 
 def _web_input(intake: Mapping[str, Any], *, ready: bool) -> core.Node:
+    # 老整理单还有测算参数（2026-12 起测算参数改由测算取参代理在大纲后取），回放照旧显示
     params = (intake.get("draft") or {}).get("financial", {})
     cited = [name for name, p in params.items() if p.get("origin") == "联网检索"]
     estimated = [name for name, p in params.items() if p.get("origin") == "估算"]
@@ -38,11 +39,11 @@ def _web_input(intake: Mapping[str, Any], *, ready: bool) -> core.Node:
     ]
     outcome = intake.get("parameter_search")
     statuses = {
-        "unneeded": ("skipped", "测算参数齐全，无需补充"),
+        "unneeded": ("skipped", "资料已有资源清单，无需补充"),
         "offline": ("skipped", "模拟或录制回放，跳过联网"),
-        "unconfigured": ("skipped", "联网补参服务未配置"),
-        "failed": ("failed", "联网补参失败"),
-        "searched": ("done", "已检索，未取得可引用的参数"),
+        "unconfigured": ("skipped", "联网补充服务未配置"),
+        "failed": ("failed", "联网补充失败"),
+        "searched": ("done", "已检索，未取得可用的资源清单"),
     }
     status, text = statuses.get(outcome or "", ("skipped", "历史整理单未记录检索过程"))
     if cited or estimated:
@@ -66,7 +67,7 @@ def _web_input(intake: Mapping[str, Any], *, ready: bool) -> core.Node:
         status, text, references = "declared", "等待资料整理", []
         if intake.get("searching"):
             status = "failed" if intake["status"] == "failed" else "running"
-            text = "补充测算参数和公开参考"
+            text = "补充资源清单"
     return _input_node(
         "web",
         "联网补充",

@@ -32,9 +32,16 @@ WHOLE = "整节"
 def section_slots(ctx: RunContext, spec: SectionSpec) -> dict[str, str]:
     """一节第一稿的写作消息槽位。"""
     fill, block = get_contract(ctx.engine, spec.kind)
+    scope = spec.scope
+    summary = ctx.work / "logs/calc-summary.md"
+    if spec.is_finance and summary.is_file():
+        scope += (
+            "\n\n测算口径（程序已按资料和三条底线定好，按此写，不另编数字）：\n"
+            + summary.read_text()
+        )
     return {
         messages.HEAD: f"现在撰写：## {spec.heading}",
-        "小节目标": spec.scope,
+        "小节目标": scope,
         "成稿要求": prompts.instructions(spec, ctx.config.length.lead_chars),
         "经验": ctx.lessons_text,
         "禁用词": banned_phrases(ctx.work),
@@ -356,3 +363,29 @@ def _accept(ctx: RunContext, spec: SectionSpec, body: str, record: dict[str, Any
         ),
     )
     return body
+
+
+def supplement(ctx: RunContext, spec: SectionSpec, body: str, add: int, reason: str) -> str:
+    """档位下限补写：在本节已有内容上扩写约 add 字。补写稿过不了逐节检查就保留原稿。"""
+    attempt = _first_attempt(ctx, spec.key)
+    han = text.prose_han(body)
+    head = (
+        f"补写 ## {spec.heading}。{reason}本节现约 {han} 字，请扩写到约 {han + add} 字："
+        "在现有各单元里补充具体对象、判据、责任方、产物和异常处置，需要时可加一个三级单元；"
+        "不重复已有内容，不凑字，不编资料里没有的数字。"
+        "返回完整小节（含 ## 标题和原有表格、图位标记）。"
+    )
+    ctx.event("补写", f"{spec.key} {spec.heading} 补写约 {add} 字",
+              ag=ag.custom("section.draft", {"section": spec.key, "draft": attempt,
+                                             "rewrite": [WHOLE], "supplement": add}))  # fmt: skip
+    raw, receipt = _ask(ctx, spec, attempt, {messages.HEAD: head})
+    longer = text.clean(raw, spec.heading, spec.titles)
+    problems = check_section(ctx.work, spec, longer, ctx.config.writing)
+    model = MODELS[ctx.job["writer"]].model_id
+    _log_attempt(ctx, spec, attempt, {"body": longer, "receipt": receipt, "problems": problems,
+                                      "supplement": add, "model": model, "advice": None,
+                                      "rewrote": [WHOLE]})  # fmt: skip
+    if problems or text.prose_han(longer) <= han:
+        ctx.event("补写", f"{spec.key} 补写稿未通过检查或没有变长，保留原稿", "\n".join(problems))
+        return body
+    return _accept(ctx, spec, longer, {"receipt": receipt, "attempt": attempt, "supplement": add})

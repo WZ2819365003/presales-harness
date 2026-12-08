@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from presales.agents.context import RunContext
 from presales.agents.planner import PLAN_SESSION, PREVIOUS_BOARD
 from presales.domain import messages
 from presales.domain.plan import load_json
+from presales.scenario import calc_catalog
 from presales.scenario import outline as outlines
 from presales.scenario.outline import Outline
 
@@ -25,11 +28,13 @@ def make_outline(ctx: RunContext, brief: str, requirements: list[str]) -> Outlin
         # 录制回放、以及加档位之前建的老运行（续跑时检查点按四章写的）：沿用四章模板
         grade = requested if requested in outlines.GRADES else outlines.DEFAULT_GRADE
         return _keep(ctx, outlines.template_outline(grade, "沿用四章模板"))
-    head = outlines.prompt(brief, requested, requirements)
+    catalogs = calc_catalog.load()
+    catalog, known = calc_catalog.summary(catalogs), calc_catalog.exclusions(catalogs)
+    head = outlines.prompt(brief, requested, requirements, catalog)
     revision = outlines.revision(ctx.work, ctx.job.get("outline_feedback"))
     if revision:
         ctx.event("大纲", "按用户意见修改大纲", ctx.job.get("outline_feedback"))
-        head = outlines.prompt(brief, "auto", requirements) + "\n\n" + revision
+        head = outlines.prompt(brief, "auto", requirements, catalog) + "\n\n" + revision
         requested = "auto"
         # 意见已经改进了大纲：规划按新大纲重做，不再拿旧规划去改
         (ctx.work / PREVIOUS_BOARD).unlink(missing_ok=True)
@@ -38,7 +43,7 @@ def make_outline(ctx: RunContext, brief: str, requirements: list[str]) -> Outlin
     for attempt in range(1, MAX_ATTEMPTS + 1):
         reply, _ = ctx.sessions.ask(PLAN_SESSION, f"大纲-{attempt}", slots, agent="planner")
         try:
-            value, errors = outlines.from_reply(load_json(reply), requested)
+            value, errors = outlines.from_reply(load_json(reply), requested, known)
         except ValueError:
             value, errors = None, ["回复不是合法 JSON。"]
         if value is not None:
@@ -50,7 +55,8 @@ def make_outline(ctx: RunContext, brief: str, requirements: list[str]) -> Outlin
         }
     fallback = requested if requested in outlines.GRADES else outlines.DEFAULT_GRADE
     ctx.event("大纲", "大纲两次未通过校验，回落到四章模板", "\n".join(errors))
-    return _keep(ctx, outlines.template_outline(fallback, "AI 大纲未通过校验，回落到四章模板"))
+    value = outlines.template_outline(fallback, "AI 大纲未通过校验，回落到四章模板")
+    return _keep(ctx, replace(value, calc=calc_catalog.DEFAULT_PLAN))
 
 
 def _keep(ctx: RunContext, value: Outline) -> Outline:
@@ -61,4 +67,11 @@ def _keep(ctx: RunContext, value: Outline) -> Outline:
         f"{value.tier}（{value.reason}）：{len(value.chapters)} 章 "
         f"{len(value.sections())} 节 — {titles}",
     )
+    if value.calc:
+        picked = "、".join(r["项"] for r in value.calc if r["判断"] == "启用")
+        ctx.event(
+            "测算",
+            f"测算项：启用 {picked}",
+            "\n".join(f"{r['项']}：{r['判断']}（{r['理由']}）" for r in value.calc),
+        )
     return value

@@ -180,13 +180,9 @@ export function NodeContext({
             <Part title="检索结果">
               {node.message?.text}
               {"\n"}
-              {Object.entries(intake.draft?.financial ?? {})
-                .filter(
-                  ([, p]) => p.origin === "联网检索" || p.origin === "估算",
-                )
-                .map(
-                  ([name, p]) => `${name} · ${p.value ?? "—"}（${p.origin}）`,
-                )
+              {(intake.draft?.resources ?? [])
+                .filter((r) => r.origin === "联网检索" || r.origin === "估算")
+                .map((r) => `${r.cells.join(" · ")}（${r.origin}）`)
                 .join("\n")}
             </Part>
           )}

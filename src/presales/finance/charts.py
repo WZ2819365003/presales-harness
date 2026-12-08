@@ -145,3 +145,98 @@ def create(work: Path, payload: dict, names: dict[str, str]) -> list[dict]:
         ax.spines[side].set_visible(False)
     _save(fig, dest / names["41"])
     return data
+
+
+def _bars(payload: dict, *, complete: bool, path: Path) -> None:
+    """稳定年各计入项金额（收益蓝、成本橙），成本齐全时加一根年净收益。"""
+    rows = [(r["名称"], r["金额"] / 10000, BLUE) for r in payload["收益"]]
+    rows += [(r["名称"], r["金额"] / 10000, ORANGE) for r in payload["成本"]]
+    if complete:
+        net = sum(r["金额"] for r in payload["收益"]) - sum(r["金额"] for r in payload["成本"])
+        rows.append(("年净收益", net / 10000, INK))
+    rows.reverse()
+    fig, ax = plt.subplots(figsize=(7.3, 0.9 + 0.42 * len(rows)))
+    values = [v for _, v, _ in rows]
+    bars = ax.barh([n for n, _, _ in rows], values, color=[c for _, _, c in rows], height=0.55)
+    ax.bar_label(bars, labels=[f"{v:.2f}" for v in values], padding=4)
+    ax.set_xlim(min(0, *values) * 1.25, max(values) * 1.25)
+    ax.set_xlabel("稳定年金额（万元）")
+    ax.grid(axis="x", color=GRID)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    _save(fig, path)
+
+
+def _cumulative(payload: dict, path: Path) -> None:
+    """累计净现金流折线，标出静态回收期。"""
+    cf = payload["现金流"]
+    fig, ax = plt.subplots(figsize=(7.3, 3.3))
+    years = cf["年份"]
+    cumulative = [n / 10000 for n in cf["累计净现金流"]]
+    ax.axhline(0, color="#7d8e99", linewidth=1)
+    ax.plot(years, cumulative, marker="o", markersize=4.5, linewidth=2.3, color=BLUE)
+    pay = payload["结论"]["静态回收期"]
+    if pay is not None:
+        ax.scatter([pay], [0], s=46, color=ORANGE, zorder=3)
+        ax.annotate(
+            f"静态回收期 {pay:.2f} 年",
+            xy=(pay, 0),
+            xytext=(pay + 1.2, min(cumulative) * 0.6),
+            color=INK,
+            arrowprops={"color": ORANGE, "arrowstyle": "->"},
+        )
+    ax.set_xlabel("测算年度（年）")
+    ax.set_xticks(years)
+    _style_axes(ax, "累计净现金流（万元）")
+    _save(fig, path)
+
+
+def _tornado(data: list[dict], base: float, path: Path) -> None:
+    """单变量敏感性：每个变量 -20%、+20% 两根横条，竖虚线是基准净现值。"""
+    names = list(dict.fromkeys(row["变量"] for row in data))
+    span = max(abs(x["净现值万元"] - base) for x in data) or 1.0
+    fig, ax = plt.subplots(figsize=(7.3, 3.3))
+    for i, name in enumerate(names):
+        for j, row in enumerate([item for item in data if item["变量"] == name]):
+            value = row["净现值万元"]
+            ax.barh(
+                i + (-0.17, 0.17)[j],
+                value - base,
+                left=base,
+                height=0.27,
+                color=(ORANGE, BLUE)[j],
+                label=("-20%", "+20%")[j] if i == 0 else None,
+            )
+            ax.text(value + (-1 if value < base else 1) * span * 0.04, i + (-0.17, 0.17)[j],
+                    f"{value:.2f}", ha="right" if value < base else "left", va="center",
+                    color=INK)  # fmt: skip
+    ax.axvline(base, color="#486172", linestyle="--", label=f"基准 {base:.2f}")
+    ax.set_yticks(range(len(names)), names)
+    ax.set_ylim(-0.49, len(names) - 0.51)
+    ax.set_xlabel("净现值（万元）")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.20), frameon=False, ncol=3)
+    values = [x["净现值万元"] for x in data]
+    ax.set_xlim(min(values) - span * 0.35, max(values) + span * 0.35)
+    ax.grid(axis="x", color=GRID)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    _save(fig, path)
+
+
+def create_planned(work: Path, payload: dict, names: dict[str, str], record: dict) -> list[dict]:
+    """按测算记录画图：31 稳定年收益与成本构成、32 累计净现金流、41 敏感性（各档按需）。
+
+    Returns:
+        敏感性试算结果（没有图 41 时为空）。
+    """
+    dest = work / "project/素材库/AI生图"
+    if "31" in record["图"]:
+        _bars(payload, complete=record["完整"], path=dest / names["31"])
+    if "32" in record["图"]:
+        _cumulative(payload, dest / names["32"])
+    data = record.get("敏感性") or []
+    if "41" in record["图"] and data:
+        _tornado(data, payload["结论"]["NPV"] / 10000, dest / names["41"])
+    return data

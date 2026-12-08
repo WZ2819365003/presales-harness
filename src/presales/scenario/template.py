@@ -12,6 +12,7 @@ from typing import Any
 from presales.domain.scenario import MODEL_DEFAULTS
 from presales.domain.text import HAN
 from presales.runtime import harness
+from presales.scenario import calc_model
 from presales.storage.files import write_json
 
 ANCHOR = "某综合能源综合能源管理平台"
@@ -191,12 +192,19 @@ def case_profile(work: Path, reference: str) -> dict[str, Any]:
 
 
 def prepare(
-    work: Path, job: Mapping[str, Any], engine: Path, chapters: Sequence[Any] = CHAPTERS
+    work: Path,
+    job: Mapping[str, Any],
+    engine: Path,
+    chapters: Sequence[Any] = CHAPTERS,
+    calc: Mapping[str, Any] | None = None,
 ) -> tuple[dict, dict]:
     """按大纲新建项目（不给就是四章模板）：写入章节、大纲、测算模型与数值台账，跑完 p0 至 p3a。
 
     项目配置里多记一项“图位”（图位 → 放在哪一节）。大纲里没有测算章时不建测算模型，
     测算章.启用=false（引擎的 p3a 跳过），锁定载荷返回空。
+
+    calc 给了（AI 选了测算项并取了参数）就按它建模型，项目配置多记一项“测算”（披露档、
+    计入/未计入、参数出处、测算图）；没给（录制回放、老运行）沿用原移峰模型。
 
     Returns:
         (项目配置, 锁定载荷的默认口径)
@@ -209,6 +217,9 @@ def prepare(
     project = work / "project"
     conf = project / "配置"
     old = json.loads((conf / "项目配置.json").read_text())
+    planned = None
+    if finance and calc is not None:
+        planned = calc_model.build(work, str(job.get("tier_planned") or "中版"), calc)
     old["章节"] = {}
     old["测算章"] = (
         {"启用": True, "理由": "检验收益测算锁定与现金流回填。"}
@@ -216,6 +227,16 @@ def prepare(
         else {"启用": False, "理由": "大纲未安排测算章：项目没有可量化的收益。"}
     )
     old["图位"] = outlines.figure_owners(chapters)
+    if planned is not None:
+        record = planned[1]
+        old["测算"] = record
+        old["图位"] = {
+            k: v
+            for k, v in old["图位"].items()
+            if k not in calc_model.CAPTIONS or k in record["图"]
+        }
+        (work / "logs").mkdir(exist_ok=True)
+        (work / "logs/calc-summary.md").write_text(calc_model.summary(record) + "\n")
     old["参照案例"] = [
         {
             "case_id": ANCHOR,
@@ -273,7 +294,14 @@ def prepare(
             models / "脱敏园区试算.json",
             {"预设名": "脱敏园区试算", "说明": "项目自有示意参数，不继承历史案例取值。"},
         )
-    if finance:
+        write_json(
+            models / f"{calc_model.calc_catalog.EMPTY_PRESET}.json",
+            {"预设名": calc_model.calc_catalog.EMPTY_PRESET, "说明": "条目全在项目模型里。"},
+        )
+    if planned is not None:
+        write_json(conf / "测算模型.json", planned[0])
+        write_json(conf / "数值台账.json", {"校验项": []})
+    elif finance:
         _write_model(conf, job, [c["draft"] for c in old["章节"].values()])
     (project / "预处理/大纲.md").write_text("\n".join(outline) + "\n")
     (conf / "大纲已确认").touch()
@@ -289,7 +317,9 @@ def prepare(
     ]
     for name, args in steps if finance else [x for x in steps if x[0] != "build_cost_model.py"]:
         result = harness.run_gate(work, name, *args)
-        if name == "build_cost_model.py" and not (result.returncode == 0):
+        # 新口径有待补参数时 validate 退出码是 1（提示），照常往下算
+        allowed = (0, 1) if planned is not None else (0,)
+        if name == "build_cost_model.py" and result.returncode not in allowed:
             raise RuntimeError(result.stdout + result.stderr)
         (
             work / "logs" / (name.removesuffix(".py") + "-" + ("-".join(args) or "run") + ".txt")

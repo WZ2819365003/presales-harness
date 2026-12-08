@@ -147,6 +147,25 @@ def _web_search(run_dir: Path) -> Output:
     return Output("1.2", "1", "联网检索", "\n".join(parts).strip(), source)
 
 
+def _calc_table(record: Any) -> list[str]:
+    """测算项与参数表：计入/未计入、每个参数的取值和出处（大纲确认时可据此提意见）。"""
+    if not isinstance(record, dict):
+        return []
+    lines = [f"## 测算项与参数（{record.get('披露', '')}披露）", ""]
+    lines += ["| 测算项 | 结论 | 说明 |", "|---|---|---|"]
+    lines += [f"| {r['名称']} | 计入 | {r['表达式']} |" for r in record.get("计入") or []]
+    lines += [f"| {r['名称']} | 未计入 | {r['原因']} |" for r in record.get("未计入") or []]
+    lines += ["", "| 参数 | 取值 | 单位 | 出处 |", "|---|---|---|---|"]
+    lines += [
+        f"| {p['标签']} | {p['取值']:g} | {p['单位']} | {p['出处']} |"
+        for p in record.get("参数") or []
+    ]
+    lines += [f"| {p['标签']} | 待补 | — | {p['原因']} |" for p in record.get("待补") or []]
+    if not record.get("完整"):
+        lines += ["", "必要成本缺数据：成品不出净收益、净现值和回收期。"]
+    return [*lines, ""]
+
+
 def _plan(run_dir: Path) -> tuple[Output, Output]:
     board = _json(run_dir / "workspace/logs/state-board.json") or {}
     plan = board.get("plan") or {}
@@ -154,6 +173,8 @@ def _plan(run_dir: Path) -> tuple[Output, Output]:
     lines: list[str] = []
     if outline:
         lines += [outline.strip(), ""]
+    config = _json(run_dir / "workspace/project/配置/项目配置.json") or {}
+    lines += _calc_table(config.get("测算"))
     if plan.get("要点"):
         lines.append("## 要点")
         for point in plan["要点"]:

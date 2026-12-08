@@ -1,5 +1,6 @@
 """AI 大纲：校验规则、测算章占位、图位归属、存取、提示词里的档位。"""
 
+from presales.scenario import calc_catalog
 from presales.scenario import outline as outlines
 
 
@@ -8,11 +9,15 @@ def _chapter(title, n, kind="架构"):
                                   for i in range(n)]}  # fmt: skip
 
 
-def _reply(*chapters, tier="详版"):
-    return {"档位": tier, "理由": "要深入技术交流", "章": list(chapters)}
-
-
 FINANCE = {"测算章": True}
+SHIFT = [{"项": "load_shift", "判断": "启用", "理由": "有可迁移负荷"}]
+
+
+def _reply(*chapters, tier="详版", calc=None):
+    data = {"档位": tier, "理由": "要深入技术交流", "章": list(chapters)}
+    if FINANCE in chapters:
+        data["测算项"] = SHIFT if calc is None else calc
+    return data
 
 
 def test_finance_chapter_goes_where_the_ai_put_it():
@@ -101,3 +106,50 @@ def test_revision_shows_finance_chapter_as_placeholder(tmp_path):
     assert text is not None and '{"测算章": true}' in text and "测算边界" not in text
     again, errors = outlines.from_reply(outlines._as_reply(value), "中版")
     assert errors == [] and again == value
+
+
+KNOWN = calc_catalog.exclusions(calc_catalog.load())
+
+
+def test_calc_plan_is_checked_against_catalog():
+    chapters = (_chapter("甲", 1), _chapter("乙", 2), FINANCE)
+    plan = [
+        {"项": "load_shift", "判断": "启用", "理由": "有移峰"},
+        {"项": "system_opex", "判断": "缺参数", "理由": "没给运维费"},
+        {"新增": "蒸汽余热/回收", "类": "收益", "判断": "启用", "理由": "资料提到余热"},
+    ]
+    value, errors = outlines.from_reply(_reply(*chapters, calc=plan), "中版", KNOWN)
+    assert errors == [] and value is not None
+    assert value.enabled() == ["load_shift"]
+    assert value.added() == [
+        {"项": "蒸汽余热回收", "判断": "启用", "理由": "资料提到余热", "新增": True, "类": "收益"}
+    ]
+    again, errors = outlines.from_reply(outlines._as_reply(value), "中版", KNOWN)
+    assert errors == [] and again == value
+
+
+def test_calc_plan_rejects_unknown_clashing_or_empty():
+    chapters = (_chapter("甲", 1), _chapter("乙", 2), FINANCE)
+    unknown = [{"项": "magic", "判断": "启用", "理由": "x"}]
+    _, errors = outlines.from_reply(_reply(*chapters, calc=unknown), "中版", KNOWN)
+    assert any("不在建议项里" in e for e in errors)
+    clash = [{"项": i, "判断": "启用", "理由": "x"} for i in ("demand_response", "dr_agent_share")]
+    _, errors = outlines.from_reply(_reply(*chapters, calc=clash), "中版", KNOWN)
+    assert any("互斥" in e for e in errors)
+    none_on = [{"项": "load_shift", "判断": "不启用", "理由": "医院没有可移峰负荷"}]
+    _, errors = outlines.from_reply(_reply(*chapters, calc=none_on), "中版", KNOWN)
+    assert any("至少启用一个" in e for e in errors)
+    missing = {"档位": "中版", "理由": "x", "章": list(chapters)}
+    _, errors = outlines.from_reply(missing, "中版", KNOWN)
+    assert any("测算项" in e for e in errors)
+
+
+def test_no_finance_chapter_ignores_calc_plan():
+    data = {**_reply(_chapter("甲", 1), _chapter("乙", 1)), "测算项": SHIFT}
+    value, errors = outlines.from_reply(data, "中版", KNOWN)
+    assert errors == [] and value is not None and value.calc == ()
+
+
+def test_prompt_lists_catalog():
+    text = outlines.prompt("交底", "auto", [], calc_catalog.summary(calc_catalog.load()))
+    assert "load_shift" in text and "测算项" in text

@@ -7,23 +7,20 @@ export type Status = "ok" | "待确认" | "用户确认" | "自动采用";
 
 export type Block = { id: string; file: string; locator: string; kind: string; text: string };
 export type Item = { text: string; sources: string[]; status: Status; note: string };
-export type Param = {
-  value: number | null;
+export type ResourceRow = {
+  cells: string[];
   sources: string[];
-  quote: string;
   status: Status;
-  note: string;
-  /** 数值从哪来：资料原文；资料里没有时联网检索或估算（只在确认页显示，不进成品）。 */
+  note?: string;
+  /** 资料里没有资源清单时联网检索或估算补的行（只在确认页显示来源）。 */
   origin?: "资料" | "联网检索" | "估算";
   references?: { title: string; url: string }[];
 };
-export type ResourceRow = { cells: string[]; sources: string[]; status: Status };
 export type Figure = { caption: string; prompt: string };
 export type Draft = {
   name: string;
   customer: string;
   sections: Record<string, Item[]>;
-  financial: Record<string, Param>;
   resources: ResourceRow[];
   images: Record<string, Figure>;
 };
@@ -44,7 +41,6 @@ export type Intake = {
   uncited?: string[];
   simulated?: boolean;
   error?: string | null;
-  financial_references?: { title: string; url: string; summary: string }[];
   run_id?: string;
   /** 整理完直接开写初稿（不等人工确认）。 */
   auto_run?: boolean;

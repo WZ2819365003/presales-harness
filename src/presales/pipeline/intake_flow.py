@@ -41,7 +41,6 @@ from presales.intake.normalize import (
 from presales.llm.gateway import serve_gateway
 from presales.llm.local_ark import known_keys, load_local_ark
 from presales.llm.mini_bridge import MiniBridgeError
-from presales.llm.public_references import financial_references
 from presales.runtime import opencode, replay, sessions
 from presales.settings import Settings
 from presales.storage.files import read_json, write_json
@@ -272,7 +271,6 @@ def _draft(
             result, compiled = normalize(blocks, ask, config.intake.max_context_chars, roles)
         # 整理模型读到的原文原样留档：确认时随运行带走，评分以它为准而不是整理后的交底
         (settings.intakes_dir / state["id"] / CUSTOMER_TEXT).write_text(compiled.text)
-        references = []
         search_outcome = "offline"
         if model.cassette is None and model.simulated_reply is None:
             if param_search.wanted(result):
@@ -283,9 +281,6 @@ def _draft(
             result, search_outcome = _search_missing(result, work)
             if state.get("searching"):
                 _step(state, "web", "finished")
-            missing = {k for k, p in result.financial.items() if p.value is None}
-            if missing:
-                references = financial_references(missing)
         if "finished" not in state.get("steps", {}).get("input", {}):
             _step(state, "input", "finished")
         _step(state, "brief", "started")
@@ -295,7 +290,6 @@ def _draft(
             draft=result.model_dump(),
             context={"layers": compiled.manifest, "chars": compiled.chars},
             simulated=model.simulated_reply is not None,
-            financial_references=references,
             parameter_search=search_outcome,
             searching=False,
         )
@@ -318,7 +312,7 @@ def _draft(
 
 
 def _search_missing(result: Draft, work: Path) -> tuple[Draft, str]:
-    """资料里没有的测算参数和资源清单：联网检索给建议值（仍待用户认可）。搜索失败不影响整理。"""
+    """资料里没有资源清单：联网检索给建议行（仍待用户认可）。搜索失败不影响整理。"""
     if not param_search.wanted(result):
         return result, "unneeded"
     ark = load_local_ark()

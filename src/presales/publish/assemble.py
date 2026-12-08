@@ -18,6 +18,7 @@ from zipfile import BadZipFile, ZipFile
 from presales.domain import run_events
 from presales.domain.text import insert_blocks
 from presales.finance import charts, report
+from presales.gates import minimums
 from presales.gates.sections import scrub
 from presales.runtime import harness, harness_hooks
 from presales.scenario import template
@@ -183,6 +184,9 @@ def finalize(
     if parts.finance is None:
         _place_figures(work, parts)
         return _approve(work, parts, None)
+    record = parts.project_config.get("测算")
+    if record is not None:
+        return _approve(work, parts, _planned_finance(work, parts, record, event))
     if event is not None:
         slots = [{"slot": k, "caption": FIGURE_SLOTS[k][2]} for k in NUMERIC_SLOTS]
         event(
@@ -203,6 +207,51 @@ def finalize(
         "尽调应分别锁定生产班次可调电量及适用价差，再据此复核资金承诺。"
     )
     return _approve(work, parts, _finance_chapter(work, parts, job["resources"]))
+
+
+def _planned_finance(
+    work: Path, parts: Assembly, record: Mapping[str, Any], event: EventFn | None
+) -> str:
+    """AI 测算项规划的测算章：按记录画图、放图，按披露档拼章。"""
+    planned = list(record["图"])
+    names = {key: FIGURE_SLOTS[key][1] for key in planned}
+    if event is not None and planned:
+        slots = [{"slot": k, "caption": record["图题"][k]} for k in planned]
+        declared = run_events.custom("figures.declared", {"kind": "calc", "slots": slots})
+        event("测算图", f"绘制测算图 {len(slots)} 张", ag=declared)
+    scenarios = charts.create_planned(work, dict(parts.locked), names, dict(record))
+    write_json(work / "logs/locked-scenarios.json", scenarios)
+    for key in planned:
+        parts.figures[key] = {
+            "filename": names[key],
+            "caption": record["图题"][key],
+            "model": "Harness 锁定测算引擎",
+        }
+        if event is not None:
+            event("测算图", f"{key} 由锁定测算引擎绘制",
+                  ag=run_events.custom("figure", {"slot": key, "kind": "calc",
+                                                  "caption": record["图题"][key]}))  # fmt: skip
+    _place_figures(work, parts)
+    if scenarios:
+        low = min(row["净现值万元"] for row in scenarios)
+        high = max(row["净现值万元"] for row in scenarios)
+        names_text = "或".join(dict.fromkeys(row["变量"] for row in scenarios))
+        parts.sections[parts.owners["41"]] += (
+            f"\n\n{names_text}分别变动 20% 时，试算净现值区间为 {low:.2f} 至 {high:.2f} 万元。"
+            "尽调应优先核定这几个参数，再据此复核资金承诺。"
+        )
+    chart = ""
+    if "31" in planned:
+        chart = (
+            f"{record['图题']['31']}如下图所示。\n"
+            f"[IMAGE_ASSET: 素材库/AI生图/{names['31']} | {record['图题']['31']}]\n\n"
+            "蓝色为收益项，橙色为成本项，各项金额与下表一致。"
+        )
+    first, second = (f"{parts.finance}1", f"{parts.finance}2")
+    return report.compose_planned(
+        parts.sections[first], parts.sections[second], parts.locked, record,
+        template.cost_fragments(work), chart,
+    )  # fmt: skip
 
 
 def _approve(work: Path, parts: Assembly, finance_text: str | None) -> dict[str, dict[str, str]]:
@@ -332,14 +381,18 @@ def _step_name(args: tuple[str, ...]) -> str:
     return args[-1].lstrip("-")
 
 
-def publish(
+def publish(  # noqa: PLR0913
     work: Path,
     project_config: Mapping[str, Any],
     approved: Mapping[str, Mapping[str, str]],
     figures: Mapping[str, Mapping[str, Any]],
     event: EventFn,
+    tier: str | None = None,
 ) -> dict[str, Any]:
     """落盘四章（五个写后钩子）、登记配图留痕、收尾预检、Harness 出件，把 Word 放进 交付/。
+
+    给了档位就在暂存 Word 上实测三项下限（正文字、页数、有效图），结果记进
+    logs/minimums.json 和返回值。不达标不降档：照原档交付，缺口和原因留在运行记录里。
 
     Raises:
         PublishError: 钩子没放行或没有生成 Word。
@@ -357,6 +410,7 @@ def publish(
     event("发布", f"出件 {len(steps)} 步：{'、'.join(steps)}",
           ag=run_events.custom("publish.planned", {"steps": steps}))  # fmt: skip
     floor = read_json(work / "logs/figure-floor.json")["floor"]
+    measured: dict[str, Any] | None = None
     project = work / "project"
     manifest = project / _STAGING_MANIFEST
     for script, args in _RELEASE_STEPS:
@@ -367,17 +421,19 @@ def publish(
             f"{_step_name(args)} 开始",
             ag=run_events.custom("publish.step", {"step": _step_name(args), "phase": "started"}),
         )
-        result = harness.run_gate(work, script, *args)
+        ran = harness.run_gate(work, script, *args)
         if args == ("--stage-only",):
             if not manifest.is_file():
                 raise PublishError("装配未生成 Word 暂存清单。")
             _check_word_figures(project / read_json(manifest)["docx"], floor)
+            if tier in minimums.MINIMUMS:
+                measured = _measure(work, project / read_json(manifest)["docx"], tier, event)
         event(
             "发布",
-            f"{args[-1]} 已完成，退出码 {result.returncode}",
+            f"{args[-1]} 已完成，退出码 {ran.returncode}",
             ag=run_events.custom(
                 "publish.step",
-                {"step": _step_name(args), "phase": "done", "exit": result.returncode},
+                {"step": _step_name(args), "phase": "done", "exit": ran.returncode},
             ),  # fmt: skip
         )
     output = work / "project/输出" / project_config["单文件输出名"]
@@ -389,4 +445,31 @@ def publish(
     deliver.mkdir(exist_ok=True)
     shutil.copy2(output, deliver / output.name)
     # “Word 可下载”由调用方在写好下载所需的文件名之后再宣布
-    return {"filename": output.name, "material_path": "workspace", "figure_count": count}
+    result: dict[str, Any] = {
+        "filename": output.name,
+        "material_path": "workspace",
+        "figure_count": count,
+    }
+    if measured is not None:
+        result["minimums"] = {
+            k: measured[k] for k in ("档位", "实测", "缺口", "达标", "页数未核实")
+        }
+    if tier:
+        result["tier_delivered"] = tier  # 不降档：交付档位就是规划档位
+    return result
+
+
+def _measure(work: Path, word: Path, tier: str, event: EventFn) -> dict[str, Any]:
+    """暂存 Word 实测三项下限，和写作阶段的补写记录合在一起存档。"""
+    measured = minimums.record(minimums.measure(word), tier)
+    log = work / "logs/minimums.json"
+    earlier = read_json(log) if log.is_file() else {}
+    write_json(log, {**earlier, "暂存Word": measured})
+    reasons = earlier.get("原因") or []
+    detail = "\n".join(str(r) for r in reasons[:8])
+    if measured["实测"]["render_error"]:
+        detail = f"页数未核实：{measured['实测']['render_error']}\n" + detail
+    event("下限", minimums.summary(measured), detail,
+          ag=run_events.custom("minimums", {"tier": tier, "passed": measured["达标"],
+                                            "gaps": measured["缺口"]}))  # fmt: skip
+    return measured

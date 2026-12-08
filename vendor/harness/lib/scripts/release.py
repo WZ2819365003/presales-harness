@@ -311,6 +311,12 @@ def main() -> int:
         ("页数预算", "check_page_budget.py", []),
     ]
     calc = next(project_dir("草稿").glob("*成本与收益测算*.md"), None)
+    # 售前方案 harness（2026-12）：测算章按档位披露，只有详版且成本齐全时才要十层骨架。
+    # 项目配置里没有“测算”记录的老项目照旧过形态闸。
+    plan = json.loads((project_dir("配置") / "项目配置.json").read_text()).get("测算")
+    if plan is not None and not (plan.get("披露") == "详版" and plan.get("完整")):
+        print("  ⏭  测算章形态　（按档位披露的简版、中版或成本不齐，不要求十层骨架）")
+        calc = None
     if calc:
         src_gates.append(("测算章形态", "check_chapter_shape.py", [str(calc)]))
     baseline = project_dir("配置") / "测算基准.json"

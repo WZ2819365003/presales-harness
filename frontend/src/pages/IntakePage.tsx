@@ -6,7 +6,6 @@ import {
   type Draft,
   type Intake,
   type Item,
-  type Param,
   type ResourceRow,
   type RunOptions,
 } from "../api";
@@ -18,15 +17,6 @@ import { go } from "../router";
 import { numbersIn } from "../trace";
 
 const SECTIONS = ["现状", "目标", "边界", "待确认事项"];
-const UNITS: Record<string, string> = {
-  年迁移电量: "kWh",
-  综合价差: "元/kWh",
-  系统建设投资: "元",
-  固定年运营费: "元",
-  系统折旧年限: "年",
-  折现率: "%",
-  测算期: "年",
-};
 const SLOTS: Record<string, string> = { "11": "站区接入示意", "21": "平台总体架构", "22": "试点推进流程" };
 const DEFAULTS: RunOptions = { length: 20000, writer: "doubao", images: "cache-first", budget_yuan: null };
 const NO_FOCUS: Focus = { ids: [], values: [] };
@@ -131,7 +121,7 @@ function StartDraft(props: {
           rows={6}
           value={simulated}
           onChange={(e) => setSimulated(e.target.value)}
-          placeholder='{"name": "...", "sections": {...}, "financial": {...}}'
+          placeholder='{"name": "...", "sections": {...}, "resources": [...]}'
           style={{ marginTop: 8 }}
         />
       </details>
@@ -170,11 +160,6 @@ function Review(props: {
     if (!old) return;
     items[index] = { ...old, ...patch, status: "用户确认", note: "" };
     change({ ...draft, sections: { ...draft.sections, [section]: items } });
-  };
-  const setParam = (name: string, patch: Partial<Param>) => {
-    const old = draft.financial[name];
-    if (!old) return;
-    change({ ...draft, financial: { ...draft.financial, [name]: { ...old, ...patch, status: "用户确认", note: "" } } });
   };
   const setRow = (index: number, patch: Partial<ResourceRow>) => {
     const rows = [...draft.resources];
@@ -230,81 +215,7 @@ function Review(props: {
 
           <section>
             <h2>测算参数</h2>
-            <p className="hint">数值换算成基本单位填写。每个数都要能在原文里找到（点出处编号就能看到）；原文里没有的，系统会联网查公开资料给出建议值（查不到就按行业经验估算），标“待确认”，认可或改填后才能开跑。</p>
-            {!!intake.financial_references?.length && (
-              <details>
-                <summary>公开测算参考</summary>
-                <ul>
-                  {intake.financial_references.map((source) => (
-                    <li key={source.url}>
-                      <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
-                      <div className="hint">{source.summary}</div>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-            <table className="params">
-              <thead>
-                <tr>
-                  <th scope="col">参数</th>
-                  <th scope="col">数值</th>
-                  <th scope="col">原文写法与出处</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Object.entries(draft.financial).map(([name, p]) => (
-                  <tr key={name} className={p.status === "待确认" ? "pending" : undefined}>
-                    <td>
-                      {name}
-                      <div>
-                        <Badge status={p.status} />
-                      </div>
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        aria-label={`${name}（${UNITS[name]}）`}
-                        disabled={locked}
-                        value={p.value ?? ""}
-                        onChange={(e) =>
-                          // 手改了数值，原文写法就不再对应它：清空，交底里改用手填的数值和单位
-                          setParam(name, { value: e.target.value === "" ? null : Number(e.target.value), quote: "" })
-                        }
-                      />
-                      <span className="unit">{UNITS[name]}</span>
-                    </td>
-                    <td>
-                      <div>
-                        {p.quote ||
-                          (p.status === "用户确认" ? (
-                            <span className="hint">人工填写，交底里写作“{p.value ?? "—"} {UNITS[name]}”</span>
-                          ) : (
-                            <span className="hint">（原文里没找到）</span>
-                          ))}
-                      </div>
-                      <div className="entry-meta" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-                        <SourceChips ids={p.sources} values={p.value === null ? [] : [p.value]} focus={focus} onFocus={setFocus} />
-                      </div>
-                      {p.note && <div className="hint" style={{ color: "var(--peak)" }}>{p.note}</div>}
-                      {p.origin && p.origin !== "资料" && (
-                        <div className="hint">
-                          {p.origin === "联网检索" ? "公开资料：" : "行业经验估算，没有可直接引用的公开资料"}
-                          {p.references?.map((r) => (
-                            <a key={r.url} href={r.url} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>
-                              {r.title}
-                            </a>
-                          ))}
-                        </div>
-                      )}
-                      {p.status === "待确认" && !locked && p.value !== null && (
-                        <AcceptButton what={`${p.value} ${UNITS[name]}`} onAccept={() => setParam(name, {})} />
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <p className="hint">这里不用填。开写后 AI 先定大纲和要测算的项，再从资料里逐项取数并写明出处；客户规模量必须能在资料原文里找到，找不到就留空、相关项不计入。取到的参数表在任务页“统稿规划”里看，开了大纲确认可以提意见修改。</p>
           </section>
 
           {SECTIONS.map((section) => (

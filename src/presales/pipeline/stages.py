@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy.orm import sessionmaker
 
 from presales import observability
-from presales.agents import corrections, library, outliner, planner, viking_shelf
+from presales.agents import calc_planner, corrections, library, outliner, planner, viking_shelf
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -391,7 +391,12 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         asks = [str(row.get("text") or "") for row in ctx.requirements or []]
         chosen = outliner.make_outline(ctx, brief, [a for a in asks if a])
         _apply_tier(run, job, chosen.tier)
-        prepared = materials.prepare(work, job, run.event, paths.engine, chosen.chapters)
+        answer = calc_planner.plan(ctx, chosen)
+        calc = None
+        if answer is not None:
+            source = customer_text or str(job.get("brief") or "")
+            calc = {"rows": chosen.calc, "answer": answer, "source": source}
+        prepared = materials.prepare(work, job, run.event, paths.engine, chosen.chapters, calc)
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
         work / _CHECKPOINT,
@@ -413,7 +418,10 @@ def _stage_publish(run: _Run) -> dict[str, Any]:
         saved["project_config"], saved["locked"], saved["sections"], saved["figures"]
     )
     approved = assemble.finalize(work, job, parts, run.event)
-    result = assemble.publish(work, saved["project_config"], approved, saved["figures"], run.event)
+    result = assemble.publish(
+        work, saved["project_config"], approved, saved["figures"], run.event,
+        tier=job.get("tier_planned"),
+    )  # fmt: skip
     # 下载接口靠 status.json 里的文件名：先写好，再宣布“Word 可下载”
     run.files.update(**result)
     run.event(
@@ -838,6 +846,7 @@ def _confirm_outline(run: _Run, feedback: str) -> None:
             if (work / current).is_file():
                 (work / current).replace(work / previous)
         (work / materials.WAVE_CHECKPOINT).unlink(missing_ok=True)
+        (work / calc_planner.SAVED).unlink(missing_ok=True)
         run.event("大纲", "收到对大纲的意见，续跑时按意见改一次大纲再开写", feedback)
     else:
         run.event("大纲", "大纲已确认，照原大纲开写")

@@ -20,6 +20,7 @@ from presales.domain.evidence import SectionEvidence, compile_sections
 from presales.domain.scenario import FINANCIAL_FIELDS, MODEL_DEFAULTS, stated_values
 from presales.figures import images, placement
 from presales.finance import report
+from presales.gates import minimums
 from presales.llm import openviking
 from presales.publish import assemble
 from presales.runtime import harness, opencode, sessions
@@ -124,14 +125,36 @@ def figure_mode(value: Any) -> str:
 
 
 def validate_payload(payload: Mapping[str, Any], config: AppConfig) -> dict[str, Any]:
-    """校验情景里的测算参数、技术图位、资源表、篇幅与配图模式，返回规整后的字段。
+    """校验情景里的技术图位、资源表、篇幅与配图模式（老情景还有测算参数），返回规整后的字段。
+
+    新运行不带测算参数：大纲定了测算项之后由测算取参代理从资料里取。录制回放和老情景
+    仍带五个固定参数，照旧校验，走原来的移峰测算。
 
     Raises:
         InvalidPayloadError: 不完整或超出范围（篇幅越界时是 InvalidTargetError）。
     """
+    checked = {
+        "images": payload.get("images"),
+        "resources": payload.get("resources"),
+    }
+    _check_images(checked["images"], set(config.figures.technical_slots))
+    _check_resources(checked["resources"])
+    result = {
+        **checked,
+        **_size(payload, config),
+        "figure_mode": figure_mode(payload.get("figure_mode")),
+        "outline_gate": _check_flag(payload.get("outline_gate"), "outline_gate"),
+    }
+    if payload.get("financial") is None:
+        return result
+    return {"financial": _legacy_financial(payload), **result}
+
+
+def _legacy_financial(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """老情景的五个固定测算参数（录制回放用）。"""
     financial = payload.get("financial")
     if not isinstance(financial, dict):
-        raise InvalidPayloadError("请填写完整的试算参数。")
+        raise InvalidPayloadError("测算参数格式不对。")
     financial = dict(financial)
     for name in MODEL_DEFAULTS.keys() - financial.keys():
         candidates = stated_values(name, str(payload.get("brief", "")))
@@ -141,16 +164,7 @@ def validate_payload(payload: Mapping[str, Any], config: AppConfig) -> dict[str,
             value = candidates.pop()
             financial[name] = int(value) if value.is_integer() else value
     _check_financial(financial)
-    _check_images(payload.get("images"), set(config.figures.technical_slots))
-    _check_resources(payload.get("resources"))
-    return {
-        "financial": financial,
-        "images": payload["images"],
-        "resources": payload["resources"],
-        **_size(payload, config),
-        "figure_mode": figure_mode(payload.get("figure_mode")),
-        "outline_gate": _check_flag(payload.get("outline_gate"), "outline_gate"),
-    }
+    return financial
 
 
 def _size(payload: Mapping[str, Any], config: AppConfig) -> dict[str, Any]:
@@ -204,10 +218,14 @@ def _declare_figures(outline: Path, owned: set[str]) -> None:
 
 
 def setup_project(
-    work: Path, job: Mapping[str, Any], engine: Path, chapters: Sequence[Any] = template.CHAPTERS
+    work: Path,
+    job: Mapping[str, Any],
+    engine: Path,
+    chapters: Sequence[Any] = template.CHAPTERS,
+    calc: Mapping[str, Any] | None = None,
 ) -> tuple[dict, dict]:
-    """按大纲建项目并跑完 p0 至 p3a，返回 (项目配置, 锁定载荷)。"""
-    project_config, locked = template.prepare(work, job, engine, chapters)
+    """按大纲建项目并跑完 p0 至 p3a，返回 (项目配置, 锁定载荷)。calc 见 template.prepare。"""
+    project_config, locked = template.prepare(work, job, engine, chapters, calc)
     project = work / "project"
     for folder in ("素材库/AI生图", "中间件/模型包", "中间件/已审"):
         (project / folder).mkdir(exist_ok=True, parents=True)
@@ -401,7 +419,78 @@ def write_waves(
                 f"第 {order} 批 {len(jobs)} 节定稿，摘要卡与检查点已保存",
                 ag=ag.custom("wave.done", {"wave": order, "sections": list(jobs)}),
             )
+    specs = {
+        key: _section_spec(key, materials[key], value, budget, need.get(key, 0))
+        for key in materials
+    }
+    if _supplement(ctx, specs, bodies):
+        _save_waves(ctx, value, (bodies, cards), finished_waves, complete=True)
     return bodies
+
+
+SUPPLEMENT_SHARE = 0.6
+"""一节最多补写到原篇幅的 1.6 倍：再多就是凑字。"""
+
+
+def _supplement(ctx: RunContext, specs: Mapping[str, SectionSpec], bodies: dict[str, str]) -> bool:
+    """档位下限核对：正文字不到下限时先找原因，再补写最薄的几节一次。不降档。
+
+    原因按节列出：哪些节离自己的目标最远（规划给的篇幅没写满）。补写挑这些节，
+    每节最多补到原篇幅的 1.6 倍；资料撑不起的部分不硬凑，交给发布时的实测记录。
+
+    Returns:
+        有没有改动正文（改了要重存检查点）。
+    """
+    tier = ctx.job.get("tier_planned")
+    if tier not in minimums.MINIMUMS:
+        return False  # 录制回放、老运行：没有档位
+    floor = minimums.MINIMUMS[tier][0]
+    need = int(floor * minimums.MARGIN)
+    counts = {key: minimums.markdown_chars(body) for key, body in bodies.items()}
+    total = sum(counts.values())
+    log = ctx.logs / "minimums.json"
+    record: dict[str, Any] = {"档位": tier, "正文字下限": floor, "写作后估算": total, "补写": []}
+    if total >= need:
+        write_json(log, record)
+        ctx.event("下限", f"{tier}正文约 {total} 字，达到下限 {floor} 字")
+        return False
+    narrative = [k for k in bodies if specs[k].target and not specs[k].is_finance]
+    # 原因：规划给的篇幅没写满的节，按写满程度从低到高
+    thin = sorted(narrative, key=lambda k: counts[k] / (specs[k].target or 1))
+    record["原因"] = [
+        {"节": k, "标题": specs[k].heading, "实写": counts[k], "目标": specs[k].target}
+        for k in thin
+        if counts[k] < (specs[k].target or 0)
+    ] or [{"说明": "各节都写满了规划篇幅：规划给的总篇幅低于档位下限"}]
+    gap = need - total
+    chosen: list[tuple[str, int]] = []
+    for key in thin:
+        if gap <= 0:
+            break
+        add = min(gap, max(200, int(counts[key] * SUPPLEMENT_SHARE)))
+        chosen.append((key, add))
+        gap -= add
+    ctx.event(
+        "下限",
+        f"{tier}正文约 {total} 字，低于下限 {floor} 字；补写 {len(chosen)} 节："
+        + "、".join(f"{k}（+{a}）" for k, a in chosen),
+        "\n".join(str(r) for r in record["原因"][:8]),
+    )
+    reason = f"全文正文需达到{tier}下限约 {floor} 字，目前约 {total} 字。"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(chosen))) as pool:
+        jobs = {
+            key: pool.submit(writer.supplement, ctx, specs[key], bodies[key], add, reason)
+            for key, add in chosen
+        }
+        for key, job in jobs.items():
+            before = counts[key]
+            bodies[key] = job.result()
+            counts[key] = minimums.markdown_chars(bodies[key])
+            record["补写"].append({"节": key, "补写前": before, "补写后": counts[key]})
+    record["补写后估算"] = sum(counts.values())
+    write_json(log, record)
+    ctx.event("下限", f"补写后正文约 {record['补写后估算']} 字（下限 {floor} 字）")
+    return True
 
 
 def _section_evidence(
@@ -559,16 +648,26 @@ class Prepared:
     materials: dict[str, SectionMaterial]
 
 
-def prepare(
+def prepare(  # noqa: PLR0913
     work: Path,
     job: Mapping[str, Any],
     event: EventFn,
     engine: Path,
     chapters: Sequence[Any] = template.CHAPTERS,
+    calc: Mapping[str, Any] | None = None,
 ) -> Prepared:
     """按大纲建项目、跑前置闸门、为每节取材。"""
     event("建档", "启动多章售前流程。", ag=ag.step_started(ag.MATERIAL))
-    project_config, locked = setup_project(work, job, engine, chapters)
+    project_config, locked = setup_project(work, job, engine, chapters, calc)
+    record = project_config.get("测算")
+    if record:
+        counted = "、".join(r["名称"] for r in record["计入"]) or "无"
+        event(
+            "测算",
+            f"测算计入 {counted}；未计入 {len(record['未计入'])} 项，待补参数 "
+            f"{len(record['待补'])} 个"
+            + ("" if record["完整"] else "；必要成本缺数据，不出净收益"),
+        )
     materials = collect_materials(work, chapters)
     total = sum(m.retrieval["样板数"] for m in materials.values())
     event(

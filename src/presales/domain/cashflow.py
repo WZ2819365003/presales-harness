@@ -81,3 +81,35 @@ def verify(
     if not math.isclose(npv, locked["结论"]["NPV"] / 10000, rel_tol=0, abs_tol=NPV_TOLERANCE_WAN):
         raise CashflowMismatchError("净现值与独立复算不一致。")
     return len(rows) * COLUMNS, npv
+
+
+def verify_locked(
+    table_rows: Sequence[Sequence[str]], locked: Mapping[str, Any]
+) -> tuple[int, float]:
+    """按测算项规划建模的运行：逐年核对 Word 现金流表与锁定现金流，并独立复算净现值。
+
+    收益项由 AI 按项目挑选，没有固定公式可以从参数重算；这里核的是 Word 没有抄错、
+    净现值与逐年净现金流自洽。
+
+    Raises:
+        CashflowMismatchError: 年数不符、某年数字不符或净现值不符。
+    """
+    cf = locked["现金流"]
+    rows = [r for r in table_rows if _YEAR.search(r[0])]
+    if len(rows) != cf["测算期"]:
+        raise CashflowMismatchError("Word 现金流日期行数与测算期不符。")
+    keys = ("收益", "运营成本", "投资支出", "净现金流", "累计净现金流")
+    for year, row in enumerate(rows):
+        expected = [cf[key][year] for key in keys]
+        observed = [_number(cell) for cell in row[1:]]
+        matches = len(observed) == COLUMNS and all(
+            math.isclose(x * 10000, y, rel_tol=0, abs_tol=YUAN_TOLERANCE)
+            for x, y in zip(observed, expected, strict=True)
+        )
+        if not matches:
+            raise CashflowMismatchError(f"Word 第 {year + 1} 年现金流与锁定结果不一致。")
+    discount = locked["结论"]["折现率"]
+    npv = sum(v / (1 + discount) ** (i + 1) for i, v in enumerate(cf["净现金流"])) / 10000
+    if not math.isclose(npv, locked["结论"]["NPV"] / 10000, abs_tol=NPV_TOLERANCE_WAN):
+        raise CashflowMismatchError("净现值与逐年净现金流复算不一致。")
+    return len(rows) * COLUMNS, npv

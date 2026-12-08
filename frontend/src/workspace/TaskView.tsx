@@ -385,7 +385,7 @@ function IntakeTask({ id, launch }: { id: string; launch: IntakeLaunch | null })
       }
       context={
         intake.canvas_tree ? <NodeContext tree={intake.canvas_tree} runId={id} intake={intake}
-          selected={selected} select={setSelected} sources={<Section title="公开参考"><SourceLinks links={[...Object.values(intake.draft?.financial ?? {}).flatMap(p=>p.references ?? []), ...intake.financial_references ?? []]} /></Section>} /> :
+          selected={selected} select={setSelected} sources={<Section title="公开参考"><SourceLinks links={(intake.draft?.resources ?? []).flatMap(r=>r.references ?? [])} /></Section>} /> :
         facts.length ? (
           <Section title={`整理出的事实（${facts.length} 条）`}>
             <ul className="space-y-1.5 text-[13px] leading-6">

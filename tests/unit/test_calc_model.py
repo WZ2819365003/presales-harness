@@ -1,0 +1,170 @@
+"""测算项规划建模：三条底线、缺参跳项、成本不齐不出净收益、披露档与测算图。"""
+
+import pytest
+
+from presales.domain import calc_rules
+from presales.scenario import calc_catalog, calc_model
+from presales.settings import PROJECT_ROOT
+
+SOURCE = (
+    "园区屋顶可装光伏 800 kW，自发自用比例约 70%。储能规模待定。"
+    "平台接入与运维年费 18 万元。稳定年可迁移电量为 62 万 kWh，系统总投资 115 万元，"
+    "固定年运营费 9.6 万元。"
+)
+
+
+@pytest.fixture
+def work(tmp_path):
+    """只铺测算引擎的工作区。"""
+    (tmp_path / "lib").symlink_to(PROJECT_ROOT / "vendor/harness/lib")
+    return tmp_path
+
+
+def _on(*ids):
+    return tuple({"项": i, "判断": "启用", "理由": "测试"} for i in ids)
+
+
+def _quote(value, text):
+    return {"取值": value, "出处": text}
+
+
+def _assume(value):
+    return {"取值": value, "出处": "假设：行业常见口径"}
+
+
+VPP = _on(
+    "pv_self_use", "storage_arbitrage", "pv_capex_annual", "storage_capex_annual", "fixed_opex"
+)
+PV_VALUES = {
+    "pv_installed_kw": _quote(800, "园区屋顶可装光伏 800 kW"),
+    "pv_self_use_ratio": _quote(0.7, "自发自用比例约 70%"),
+    "pv_annual_generation_hours": _assume(1100),
+    "pv_system_efficiency": _assume(0.8),
+    "pv_self_use_tariff": _assume(0.75),
+    "pv_capex_yuan_per_w": _assume(3.2),
+    "pv_lifetime_years": _assume(25),
+    "storage_capacity_kwh": {"取值": None, "出处": ""},
+    "storage_annual_operating_days": _assume(330),
+    "storage_daily_cycles": _assume(1),
+    "peak_valley_spread": _assume(0.7),
+    "storage_arbitrage_capture_rate": _assume(0.9),
+    "storage_round_trip_efficiency": _assume(0.88),
+    "storage_usable_capacity_ratio": _assume(0.9),
+    "storage_capex_yuan_per_kwh": _assume(1200),
+    "storage_lifetime_years": _assume(10),
+}
+
+
+def _build(work, rows, values, tier="中版", added=()):
+    answer = {"参数": values, "新增项": list(added), "收益爬坡": [0.5, 0.85, 1], "爬坡依据": "试点"}
+    return calc_model.build(work, tier, {"rows": rows, "answer": answer, "source": SOURCE})
+
+
+def test_vpp_missing_storage_scale_skips_only_storage_and_missing_opex_blocks_net(work):
+    """必过例子 ②：缺储能规模只跳过储能两项；缺必要成本（固定运维）就不出净收益。"""
+    _, record = _build(work, VPP, PV_VALUES)
+    counted = {r["id"] for r in record["计入"]}
+    assert counted == {"pv_self_use", "pv_capex_annual"}
+    skipped = {r["id"]: r["原因"] for r in record["未计入"]}
+    assert set(skipped) == {"storage_arbitrage", "storage_capex_annual", "fixed_opex"}
+    assert "储能" in skipped["storage_arbitrage"] and "缺参数" in skipped["storage_arbitrage"]
+    assert record["完整"] is False and record["图"] == ["31"]  # 只画构成，不画回收
+
+
+def test_complete_costs_unlock_cash_flow_and_tier_decides_charts(work):
+    values = {**PV_VALUES, "annual_fixed_opex_yuan": _quote(180000, "平台接入与运维年费 18 万元")}
+    rows = _on("pv_self_use", "pv_capex_annual", "fixed_opex")
+    model, record = _build(work, rows, values, tier="详版")
+    assert record["完整"] is True and record["图"] == ["31", "32", "41"]
+    assert len({r["变量"] for r in record["敏感性"]}) == 2
+    assert model["预设引用"] == calc_catalog.EMPTY_PRESET
+    _, brief = _build(work, rows, values, tier="简版")
+    assert brief["披露"] == "简版" and brief["图"] == record["图"], "图数跟数据走，不按档位定死"
+
+
+def test_scale_without_customer_quote_is_left_blank(work):
+    values = {**PV_VALUES, "pv_installed_kw": _quote(5000, "园区屋顶可装光伏 5000 kW")}
+    _, record = _build(work, _on("pv_self_use"), values)
+    assert [r["参数ID"] for r in record["待补"]] == ["pv_installed_kw"]
+    assert record["计入"] == [] and record["图"] == []
+
+
+def test_added_items_need_parameters_and_yuan_per_year(work):
+    bare = {"名称": "余热回收", "类": "收益", "expr": "steam_t * 180",
+            "参数": [{"参数ID": "steam_t", "标签": "蒸汽量", "单位": "t/年", "来源层": "L3",
+                      "取值": 6000, "出处": "x"}]}  # fmt: skip
+    wrong_unit = {"名称": "节电量", "类": "收益", "expr": "saved_kwh",
+                  "参数": [{"参数ID": "saved_kwh", "标签": "节电量", "单位": "kWh/年",
+                            "来源层": "L2", "取值": 1000, "出处": "假设：估算"}]}  # fmt: skip
+    rows = _on("load_shift")
+    values = {
+        "shift_kwh": _quote(620000, "稳定年可迁移电量为 62 万 kWh"),
+        "shift_spread": _assume(0.7),
+    }
+    _, record = _build(work, rows, values, added=[bare, wrong_unit])
+    reasons = {r["名称"]: r["原因"] for r in record["未计入"]}
+    assert "直接写了数字 180" in reasons["余热回收"]
+    assert "元/年" in reasons["节电量"]
+    assert [r["id"] for r in record["计入"]] == ["load_shift"]
+
+
+def test_hospital_without_revenue_item_draws_no_revenue_chart(work):
+    """必过例子 ① 的测算部分：医院不启用移峰收益，测算里没有收益项、也没有收益图。"""
+    values = {
+        "system_capex": _quote(1150000, "系统总投资 115 万元"),
+        "system_lifetime_years": _assume(10),
+    }
+    _, record = _build(work, _on("system_capex_annual"), values)
+    assert not any(r["类"] == "收益" for r in record["计入"])
+    assert record["图"] == [] and record["完整"] is False
+
+
+def test_bottom_line_helpers():
+    assert calc_rules.bare_numbers("a * 365 / 1000 + b * 0.35") == [0.35]
+    assert calc_rules.quote_supports(620000, "可迁移电量为 62 万 kWh", SOURCE)
+    assert not calc_rules.quote_supports(620000, "可迁移电量为 62 万 kWh", "别的客户")
+    payload = {"收益": [{"id": "a", "名称": "甲", "单位": "kWh/年"}], "成本": []}
+    assert calc_rules.check_items(payload)[0]["id"] == "a"
+
+
+def test_scale_can_be_summed_converted_or_derived_from_quotes():
+    """有依据的汇总、换算、推导都算有原文依据；推导里混进原文没有的数就不算。"""
+    params = [{"参数ID": "pv_kwh", "标签": "光伏年发电量", "来源层": "L3"}]
+    quotes = ["园区屋顶可装光伏 800 kW"]
+    good = {"pv_kwh": {"取值": 880000, "原文": quotes, "推导": "800 × 1100"}}
+    taken, _ = calc_rules.check_scale(params, good, SOURCE)
+    assert "pv_kwh" not in taken, "1100 不在原文里"
+    source = SOURCE + "当地年等效利用小时数 1100 h。"
+    both = {"pv_kwh": {"取值": 880000, "原文": [*quotes, "年等效利用小时数 1100 h"],
+                       "推导": "800 × 1100"}}  # fmt: skip
+    taken, missing = calc_rules.check_scale(params, both, source)
+    assert taken["pv_kwh"]["取值"] == 880000 and not missing
+    assert "推导" in taken["pv_kwh"]["出处"]
+    total = {"pv_kwh": {"取值": 1_150_000 + 96_000, "原文": ["系统总投资 115 万元",
+             "固定年运营费 9.6 万元"], "推导": "1150000 + 96000"}}  # fmt: skip
+    assert "pv_kwh" in calc_rules.check_scale(params, total, SOURCE)[0]
+
+
+def test_one_off_investment_item_is_annualised_and_checked_in_yuan(work):
+    """AI 自己新增一次性投资：总额单位是元才计入，按折旧年限年化，计入总投资。"""
+    meters = {"名称": "电表改造", "类": "投资", "expr": "meter_count * meter_price",
+              "折旧年限参数": "meter_life",
+              "参数": [{"参数ID": "meter_count", "标签": "电表数", "单位": "个", "来源层": "L2",
+                        "取值": 200, "出处": "假设：每台主要设备一块"},
+                       {"参数ID": "meter_price", "标签": "电表单价", "单位": "元/个",
+                        "来源层": "L1", "取值": 1500, "出处": "假设：市场常见价"},
+                       {"参数ID": "meter_life", "标签": "电表寿命", "单位": "年", "来源层": "L2",
+                        "取值": 10, "出处": "假设：常见寿命"}]}  # fmt: skip
+    wrong = {**meters, "名称": "按电量投资", "expr": "meter_count * meter_life"}
+    no_life = {key: v for key, v in meters.items() if key != "折旧年限参数"}
+    values = {
+        "shift_kwh": _quote(620000, "稳定年可迁移电量为 62 万 kWh"),
+        "shift_spread": _assume(0.7),
+    }
+    model, record = _build(work, _on("load_shift"), values, added=[meters, wrong, no_life])
+    counted = {r["名称"]: r for r in record["计入"]}
+    assert counted["电表改造"]["金额"] == 30000 and counted["电表改造"]["类"] == "成本"
+    reasons = {r["名称"]: r["原因"] for r in record["未计入"]}
+    assert "应为元" in reasons["按电量投资"]
+    assert "折旧年限" in next(r for n, r in reasons.items() if n not in ("按电量投资",))
+    assert any(row.get("资本性") for row in model["成本项"])

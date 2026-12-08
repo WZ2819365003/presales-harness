@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from presales.domain.text import insert_blocks
 from presales.storage.files import write_json
 
 
@@ -216,3 +218,229 @@ def numeric_material(payload: Mapping[str, Any], fragments: Mapping[str, str]) -
         "投资、收益爬坡、运营支出和累计净现金流的关系如下表所示。\n" + output + "\n\n" + conclusion
     )
     return parameter_table, cash_table
+
+
+# ── 按 AI 测算项规划拼测算章（项目配置里有“测算”记录的运行） ─────────────────────
+
+
+def _num(value: float) -> str:
+    """参数取值的写法：整数加千分位，小数最多保留四位有效位。"""
+    if float(value).is_integer():
+        return f"{value:,.0f}"
+    return f"{value:,.2f}" if abs(value) >= 1000 else f"{value:.4g}"  # noqa: PLR2004
+
+
+def _labelled(expr: str, labels: Mapping[str, str]) -> str:
+    """公式里的参数 ID 换成中文标签，运算符换成 ×、÷。"""
+    text = re.sub(r"[A-Za-z_][A-Za-z0-9_]*", lambda m: labels.get(m[0], m[0]), expr)
+    return text.replace("*", "×").replace("/", "÷")
+
+
+def _table(title: str, lead: str, columns: Sequence[str], rows: Sequence[Sequence[Any]],
+           close: str) -> str:  # fmt: skip
+    return paragraph_and_table(title, lead, columns, rows, close)
+
+
+def _decisions(record: Mapping[str, Any], labels: Mapping[str, str]) -> str:
+    rows = [
+        (r["名称"], r["类"], "计入", _labelled(r["表达式"], labels)) for r in record["计入"]
+    ] + [(r["名称"], "—", "未计入", r["原因"]) for r in record["未计入"]]
+    return _table(
+        "测算项取舍",
+        "各收益和成本项是否可以量化，按项目资料逐项判断。各测算项的取舍及理由如下表所示。",
+        ("测算项", "类别", "结论", "计算方式或未计入原因"),
+        rows or [("—", "—", "—", "—")],
+        "未计入的项不进入任何合计，资料补齐并经核定后再按同一模型复算。",
+    )
+
+
+def _summary_table(locked: Mapping[str, Any], *, complete: bool) -> str:
+    rows = [(r["名称"], "收益", wan(r["金额"])) for r in locked["收益"]]
+    rows += [(r["名称"], "成本", wan(r["金额"])) for r in locked["成本"]]
+    if complete:
+        net = sum(r["金额"] for r in locked["收益"]) - sum(r["金额"] for r in locked["成本"])
+        rows.append(("年净收益", "合计", wan(net)))
+    return _table(
+        "稳定年收益与成本汇总",
+        "稳定运营年各计入项的金额如下表所示。",
+        ("项目", "类别", "金额（万元/年）"),
+        rows,
+        "成本中的建设投资按折旧年限年化列示，现金流里投资在发生年一次计入。",
+    )
+
+
+def _parameters(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:
+    params = _table(
+        "测算参数与取值依据",
+        "测算用到的参数、取值和依据如下表所示，客户规模量均摘自本项目资料原文。",
+        ("参数", "取值", "单位", "取值依据"),
+        [(p["标签"], f"{_num(p['取值'])}", p["单位"], p["出处"]) for p in record["参数"]]
+        or [("—", "—", "—", "—")],
+        "标注为假设的取值按行业常见口径取保守值，尽调时逐项替换为项目实测或合同口径。",
+    )
+    ramp = "、".join(f"{x:.0%}" for x in record["收益爬坡"])
+    timing = _table(
+        "测算期与时序参数",
+        "现金流测算采用的期限、折现率和收益爬坡如下表所示。",
+        ("参数", "取值", "取值依据"),
+        (
+            ("测算期", f"{locked['现金流']['测算期']} 年", "按系统设计使用年限的常用测算期"),
+            ("折现率", f"{locked['结论']['折现率'] * 100:g}%", "按项目常用基准收益率"),
+            ("收益爬坡", ramp, record["爬坡依据"]),
+        ),
+        "爬坡比例只作用于收益，运营支出从投运当年起全额发生。",
+    )
+    return params + "\n\n" + timing
+
+
+def _detail_layers(record: Mapping[str, Any], locked: Mapping[str, Any], labels: Mapping[str, str]
+                   ) -> list[str]:  # fmt: skip
+    """详版才有的四层：资源盘点、派生量计算、参数与来源、建设投资明细。"""
+    scale = [p for p in record["参数"] if p["来源层"] == "L3"]
+    resources = _table(
+        "项目资源盘点",
+        "纳入测算的客户规模量取自项目资料原文，资源及规模如下表所示。",
+        ("资源", "规模", "确认依据"),
+        [(p["标签"], f"{_num(p['取值'])} {p['单位']}", p["出处"]) for p in scale]
+        or [("—", "—", "资料未给出规模量")],
+        "规模量不做折算推断，资料没有写明的量列为待补参数，不进入测算。",
+    )
+    income = sum(r["金额"] for r in locked["收益"])
+    spend = sum(r["金额"] for r in locked["成本"])
+    steps = [
+        (f"计算{r['名称']}", r["代入式"].replace("*", "×").replace("/", "÷"),
+         _labelled(r["表达式"], labels), f"{wan(r['金额'])} 万元/年")
+        for r in record["计入"]
+    ]  # fmt: skip
+    steps += [
+        ("汇总年收益", "各收益项", "逐项相加", f"{wan(income)} 万元/年"),
+        ("汇总年成本", "各成本项", "逐项相加", f"{wan(spend)} 万元/年"),
+        ("核定年净收益", "年收益、年成本", "年收益减年成本", f"{wan(income - spend)} 万元/年"),
+        ("确认建设投资", "投资参数", "第 1 年一次支付", f"{wan(locked['结论']['总投资'])} 万元"),
+        ("确认测算期", "测算期参数", "逐年展开现金流", f"{locked['现金流']['测算期']} 年"),
+    ]
+    derived = _table(
+        "测算推导过程",
+        "推导按参数代入、逐项求值、汇总三步进行，每一步的基准量和输出如下表所示。",
+        ("步骤", "基准量", "折算方式", "输出"),
+        steps,
+        "每步只用上一步或参数表的结果，同一笔收益不在两个测算项里重复计算。",
+    )
+    investment = _table(
+        "建设投资明细",
+        "建设投资取自参数表，测算方式如下表所示。",
+        ("投资项", "金额（万元）", "测算方式"),
+        (("建设投资合计", wan(locked["结论"]["总投资"]), "按参数表投资额，第 1 年一次支付"),),
+        "分项报价尚未取得，定标前按设备、软件和服务边界核对分项金额。",
+    )
+    return [
+        "### 资源盘点", resources, "### 派生量计算", derived,
+        "### 参数与来源", _parameters(record, locked), "### 建设投资明细", investment,
+    ]  # fmt: skip
+
+
+def _revenue_layers(record: Mapping[str, Any], locked: Mapping[str, Any],
+                    labels: Mapping[str, str], chart: str) -> list[str]:  # fmt: skip
+    """中版、详版的收益测算与收益/支出/净收益三表。"""
+    formulas = _table(
+        "收益项计算",
+        "各收益项按下表的计算式和代入值求得稳定年金额。",
+        ("收益项", "计算式", "代入", "金额（万元/年）"),
+        [
+            (
+                r["名称"],
+                _labelled(r["表达式"], labels),
+                r["代入式"].replace("*", "×").replace("/", "÷"),
+                wan(r["金额"]),
+            )
+            for r in locked["收益"]
+        ],  # fmt: skip
+        "代入值全部取自参数表，计算结果见表后的收益汇总。",
+    )
+    income = [(r["名称"], wan(r["金额"])) for r in locked["收益"]]
+    costs = [(r["名称"], wan(r["金额"])) for r in locked["成本"]]
+    tables = [
+        _table("稳定年收益", "计入的收益项按稳定运营年列示，金额如下表所示。",
+               ("收益项", "金额（万元/年）"), income, "收益不含未计入项和任何补贴。"),
+        _table("稳定年成本", "计入的成本项按稳定运营年列示，金额如下表所示。",
+               ("成本项", "金额（万元/年）"), costs or [("—", "—")],
+               "建设投资按折旧年限年化，运营费用按年发生。"),
+    ]  # fmt: skip
+    if record["完整"]:
+        net = sum(r["金额"] for r in locked["收益"]) - sum(r["金额"] for r in locked["成本"])
+        tables.append(
+            _table("稳定年净收益", "年收益扣除年成本后的净额如下表所示。",
+                   ("项目", "金额（万元/年）"), (("年净收益", wan(net)),),
+                   "净额取自计算结果，现金流测算另按投资发生年计入建设支出。")
+        )  # fmt: skip
+    return ["### 收益测算", formulas, "### 运营成本与年净收益", chart, *tables]
+
+
+def _conclusion(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:
+    missing = "、".join(r["标签"] for r in record["待补"])
+    if not record["完整"]:
+        text = (
+            "必要成本缺少数据，本方案不给出净收益、净现值和投资回收期，只列示已能量化的收益和成本。"
+        )
+    else:
+        c, cf = locked["结论"], locked["现金流"]
+        pay = c["静态回收期"]
+        payback = f"静态投资回收期为 {pay:.2f} 年" if pay is not None else "测算期内未收回投资"
+        stable = c["年收益合计"] - cf["运营成本"][-1]
+        text = (
+            f"按计入项测算，稳定运营年收益为 {wan(c['年收益合计'])} 万元，运营现金支出为 "
+            f"{wan(cf['运营成本'][-1])} 万元，年度净现金流为 {wan(stable)} 万元；"
+            f"建设投资 {wan(c['总投资'])} 万元，{payback}，净现值为 {wan(c['NPV'])} 万元。"
+        )
+    if missing:
+        text += f"资料尚未给出{missing}，相关项暂不计入，尽调补齐后按同一模型复算。"
+    return text + "投资决策以财务签认的实测量、价格口径和分项预算为条件。"
+
+
+def compose_planned(  # noqa: PLR0913
+    first: str, second: str, locked: Mapping[str, Any], record: Mapping[str, Any],
+    fragments: Mapping[str, str], chart: str,
+) -> str:  # fmt: skip
+    """按测算记录拼测算章，披露多少看档位。
+
+    简版给取舍、汇总和结论；中版加收益测算、三表和现金流；详版再加资源盘点、推导、
+    参数来源和投资明细（满足测算章形态闸）。
+
+    Args:
+        first: 写作代理写的第一节（测算口径）。
+        second: 写作代理写的第二节（风险与待确认事项），测算图 32 已插好。
+        locked: 锁定载荷的默认口径。
+        record: 项目配置里的“测算”记录。
+        fragments: 引擎渲染片段（用到 8：逐年现金流表）。
+        chart: 图 31 的引出句和图片标记（没有这张图时为空）。
+    """
+    labels = {p["参数ID"]: p["标签"] for p in record["参数"]} | {
+        p["参数ID"]: p["标签"] for p in record["待补"]
+    }
+    tier, complete = record["披露"], record["完整"]
+    title, prose = first.strip().split("\n", 1)
+    head = [
+        title,
+        "测算只计入下表列明的收益和成本项，不含未列明的收益品种、补贴和税费影响，"
+        "所有数字取自同一份锁定测算结果。",
+        "### 测算口径与依据",
+        prose.strip(),
+        _decisions(record, labels),
+    ]
+    if tier == "详版":
+        head += _detail_layers(record, locked, labels)
+    if tier == "简版" or not locked["收益"]:
+        head += ["### 收益与成本汇总", chart, _summary_table(locked, complete=complete)]
+    else:
+        head += _revenue_layers(record, locked, labels, chart)
+    cash = ""
+    if complete and tier != "简版":
+        table = fragments["8"].replace("默认口径逐年现金流测算", "逐年现金流测算")
+        cash = (
+            "### 现金流与投资回收\n\n逐年投资、收益、运营支出和累计净现金流如下表所示。\n" + table
+        )
+    body2 = insert_blocks(second, cash, "") if cash else second
+    if cash and cash not in body2:
+        body2 = body2.strip() + "\n\n" + cash
+    parts = [*head, body2.strip(), "### 经济效益结论", _conclusion(record, locked)]
+    return "\n\n".join(p for p in parts if p)

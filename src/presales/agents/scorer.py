@@ -192,7 +192,14 @@ def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> E
     output = work / "project/输出" / job["filename"]
     lock = work / "project/配置/锁定载荷.json"
     content = read_word(output)
-    if lock.is_file():
+    plan = json.loads((work / "project/配置/项目配置.json").read_text()).get("测算")
+    if lock.is_file() and plan is not None and not content.cash_rows:
+        recheck = f"独立复算：{plan['披露']}测算章不列逐年现金流，不核现金流。"
+    elif lock.is_file() and plan is not None:
+        locked = json.loads(lock.read_text())["默认"]
+        checked, npv = cashflow.verify_locked(content.cash_rows, locked)
+        recheck = f"复核：Word 的 {checked} 个现金流单元格与锁定结果一致，净现值为 {npv:.2f} 万元。"
+    elif lock.is_file():
         locked = json.loads(lock.read_text())["默认"]
         checked, npv = cashflow.verify(content.cash_rows, locked, job.get("financial"))
         recheck = f"独立复算：Word 的 {checked} 个现金流单元格一致，净现值为 {npv:.2f} 万元。"

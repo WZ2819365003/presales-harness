@@ -196,7 +196,7 @@ def test_intake_upload_draft_edit_confirm_becomes_a_run(tmp_path, monkeypatch):
         worker.join()
         drafted = client.get(f"/api/intakes/{intake['id']}").json()
         assert drafted["status"] == "drafted" and drafted["simulated"] is True
-        assert len(drafted["open_items"]) == 4
+        assert len(drafted["open_items"]) == 1
         assert drafted["context"]["layers"]["交底.docx"] == "L2"
 
         refused = client.post(f"/api/intakes/{intake['id']}/confirm", json={})
@@ -281,11 +281,10 @@ def test_auto_run_writes_a_first_draft_without_waiting_for_confirmation(
         assert client.get(f"/api/runs/{state['run_id']}").json()["status"] == "delivered"
         saved = json.loads((deps.settings.projects_dir / state["run_id"] / "input/intake.json")
                            .read_text())  # fmt: skip
-        statuses = [p["status"] for p in saved["draft"]["financial"].values()]
+        items = [i for rows in saved["draft"]["sections"].values() for i in rows]
+        statuses = [i["status"] for i in items]
         assert "待确认" not in statuses and "自动采用" in statuses
-        notes = [
-            p["note"] for p in saved["draft"]["financial"].values() if p["status"] == "自动采用"
-        ]
+        notes = [i["note"] for i in items if i["status"] == "自动采用"]
         assert all(notes), "核对说明留在机制层，供修改轮参考"
     finally:
         worker.stop()

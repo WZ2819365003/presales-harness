@@ -1,0 +1,88 @@
+"""测算取参代理：大纲定了测算哪些项之后，从本客户资料里逐个取参数，每个都写出处。
+
+与大纲、规划共用一个会话（PLAN_SESSION），它已经读过客户资料。回答存在 logs/calc-plan.json，
+续跑直接复用；对大纲提了意见时由流程删掉它，按新大纲重取。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from presales.agents.context import RunContext
+from presales.agents.planner import PLAN_SESSION
+from presales.domain import messages
+from presales.domain.plan import load_json
+from presales.scenario import calc_catalog
+from presales.scenario.outline import Outline
+from presales.storage.files import read_json, write_json
+
+SAVED = "logs/calc-plan.json"
+MAX_ATTEMPTS = 2
+
+_TASK = """测算章已定，下面是要测算的项。请从本客户资料里给每个参数取值，并写出处。
+
+{detail}
+{added}
+取值规则：
+- 来源层 L3（客户规模：电量、容量、面积、投资额等）：要有本客户资料的依据。
+  资料直接写了这个数：“出处”逐字摘录含这个数的一句话。
+  要汇总、换单位或计算才得到（如两站容量相加、800 kW × 年利用 1100 h）：
+  “原文”列出用到的每句原文（逐字摘录），“推导”写只含数字和 + - × ÷ 的算式，算出来等于取值。
+  资料里没有依据就给 null，不要估。
+- 来源层 L1、L2（价格、系数、年限等）：资料里有就用资料的并摘原文；没有可以按行业常见口径
+  取一个保守值，“出处”写“假设：……依据”。
+- 单位按参数后面括号里的单位换算好再填，例如资料写 60 万 kWh、参数单位是 kWh/年，就填 600000。
+- 新增项要写成公式：{{"名称", "类": "收益、成本或投资", "expr": "参数ID 之间的四则运算",
+  "参数": [{{"参数ID": "英文小写下划线", "标签", "单位", "来源层", "取值", "出处"}}]}}。
+  公式里除了单位换算常数（如 12、365、1000、10000），不能直接写数字。
+  结果单位按性质：收益、成本是年度金额（元/年）；投资是一次性总额（元），
+  另给 "折旧年限参数": 某个单位为“年”的参数ID。
+- 收益爬坡：投运后逐年达到稳定收益的比例，例如 [0.5, 0.85, 1]，最后一年是 1，写一句依据。
+
+只输出 JSON：
+{{"参数": {{"参数ID": {{"取值": 数字或 null, "出处": "…",
+            "原文": ["推导时才写"], "推导": "推导时才写"}}}},
+ "新增项": [],
+ "收益爬坡": [0.5, 0.85, 1], "爬坡依据": "…"}}"""
+
+
+def _added_text(outline: Outline) -> str:
+    ideas = outline.added()
+    if not ideas:
+        return ""
+    lines = ["大纲里提出的新增项（请写成公式，放进“新增项”）："]
+    lines += [f"- {r['项']}（{r['类']}）：{r['理由']}" for r in ideas]
+    return "\n".join(lines) + "\n"
+
+
+def plan(ctx: RunContext, outline: Outline) -> dict[str, Any] | None:
+    """取测算参数。没有启用的测算项（没有测算章、或回放沿用老模板）返回 None。"""
+    if not outline.enabled() and not outline.added():
+        return None
+    saved = ctx.work / SAVED
+    if saved.is_file():
+        return read_json(saved)
+    catalogs = calc_catalog.load()
+    detail = calc_catalog.detail(catalogs, outline.enabled())
+    slots = {messages.HEAD: _TASK.format(detail=detail, added=_added_text(outline))}
+    answer: dict[str, Any] = {}
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        reply, _ = ctx.sessions.ask(PLAN_SESSION, f"测算取参-{attempt}", slots, agent="planner")
+        try:
+            value = load_json(reply)
+        except ValueError:
+            value = None
+        if isinstance(value, dict) and isinstance(value.get("参数"), dict):
+            answer = value
+            break
+        ctx.event("测算", f"第 {attempt} 次取参回复不是要求的 JSON")
+        slots = {messages.HEAD: "上一次回复不是要求的 JSON，请只输出 JSON。"}
+    taken = sum(
+        isinstance(v, dict) and v.get("取值") is not None
+        for v in (answer.get("参数") or {}).values()
+    )
+    ctx.event(
+        "测算", f"取参完成：{taken} 个参数有取值，新增项 {len(answer.get('新增项') or [])} 个"
+    )
+    write_json(saved, answer)
+    return answer

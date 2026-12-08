@@ -8,7 +8,6 @@ from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
 
 from presales.config import load_config
 from presales.domain.numbers import numbers_in, traceable, untraceable_numbers
-from presales.domain.scenario import FINANCIAL_UNITS
 from presales.intake.extract import ExtractError, Limits, extract_all
 from presales.intake.layers import ContextTooLargeError, compile_context, group_sources, guess_role
 from presales.intake.models import Block, Draft
@@ -18,6 +17,11 @@ from presales.pipeline.materials import validate_payload
 LIMITS = Limits(10, 20 * 1024 * 1024, 20000)
 TEXT = "这是全虚构售前情景，工期待尽调核定。\n\n客户：海沄冷链园区运营组（虚构）。"
 MD = "# 边界\n\n收益仅考虑园区自用时段迁移的电费节约。\n".encode()
+
+
+LEGACY = {"年迁移电量": 480000, "综合价差": 0.68, "系统建设投资": 840000, "固定年运营费": 75000,
+          "系统折旧年限": 10}  # fmt: skip
+"""录制回放和老情景的五个固定测算参数。"""
 
 
 @pytest.fixture
@@ -89,49 +93,13 @@ def test_message_marks_attachments_as_data(blocks):
 
 def test_code_flags_every_untrustworthy_value(blocks):
     draft, compiled = normalize(blocks, lambda label, message: reply(blocks), 40000)
-    fin = draft.financial
-    assert fin["年迁移电量"].status == "ok"
-    assert (fin["综合价差"].status, "对不上" in fin["综合价差"].note) == ("待确认", True)
-    assert (fin["系统建设投资"].status, "备注" in fin["系统建设投资"].note) == ("待确认", True)
-    assert (fin["固定年运营费"].status, "没找到" in fin["固定年运营费"].note) == ("待确认", True)
+    assert not hasattr(draft, "financial"), "测算参数不在整理时取"
     assert draft.sections["目标"][0].status == "待确认", "编出来的“6 年”被拦下"
     assert "S999" not in draft.sections["边界"][0].sources
-    assert len(draft.open_items()) == 4
+    assert len(draft.open_items()) == 1
     assert compiled.manifest["参数.xlsx"] == "L2"
     with pytest.raises(IntakeError, match="待确认"):
         to_scenario(draft)
-
-
-def test_unit_suffixes_preserve_all_verified_financial_values(blocks):
-    raw = reply(blocks, correct=True)
-    for name, unit in FINANCIAL_UNITS.items():
-        raw = raw.replace(f'"{name}":', f'" {name}（{unit}） ":')
-    normalized, _ = normalize(blocks, lambda *_: raw, 40000)
-    expected, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
-    assert normalized.financial == expected.financial
-    assert normalized.open_items() == []
-    assert to_scenario(normalized)["financial"] == to_scenario(expected)["financial"]
-
-
-def test_model_cannot_self_confirm_wrong_unit_or_wrong_financial_field(blocks):
-    source = Block(
-        id="S900",
-        file="补充.md",
-        locator="参数",
-        kind="table",
-        text="年迁移电量 | 480000 | kW\n综合价差 | 0.68 | 元/kWh\n"
-        "系统建设投资 | 75000 | 元\n固定年运营费 | 840000 | 元",
-    )
-    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
-    financial = dict(draft.financial)
-    for name in ("年迁移电量", "系统建设投资"):
-        financial[name] = financial[name].model_copy(
-            update={"sources": ["S900"], "status": "用户确认"}
-        )
-    answer = draft.model_copy(update={"financial": financial}).model_dump_json()
-    verified, _ = normalize([*blocks, source], lambda *_: answer, 40000)
-    assert verified.financial["年迁移电量"].status == "待确认"
-    assert verified.financial["系统建设投资"].status == "待确认"
 
 
 def test_unparseable_reply_is_retried_once(blocks):
@@ -150,26 +118,17 @@ def test_unparseable_reply_is_retried_once(blocks):
 
 def test_user_confirmed_values_are_kept_and_scenario_is_valid(blocks):
     draft, _ = normalize(blocks, lambda label, message: reply(blocks), 40000)
-    fixes = {
-        "综合价差": (0.68, "0.68 元/kWh"),
-        "系统建设投资": (840000, "84 万元"),
-        "固定年运营费": (75000, "7.5 万元"),
-    }
-    financial = dict(draft.financial)
-    for name, (value, quote) in fixes.items():
-        financial[name] = financial[name].model_copy(
-            update={"value": value, "quote": quote, "status": "用户确认"}
-        )
-    goal = draft.sections["目标"][0].model_copy(update={"text": "验证可迁移电量。"})
+    goal = draft.sections["目标"][0].model_copy(
+        update={"text": "验证可迁移电量。", "status": "用户确认"}
+    )
     sections = {**draft.sections, "目标": [goal]}
-    edited = verify(draft.model_copy(update={"financial": financial, "sections": sections}), blocks)
+    edited = verify(draft.model_copy(update={"sections": sections}), blocks)
 
     scenario = to_scenario(edited)
 
-    assert scenario["financial"]["系统建设投资"] == 840000
-    assert "48 万 kWh" in scenario["brief"] and "0.68 元/kWh" in scenario["brief"]
+    assert "验证可迁移电量" in scenario["brief"] and "financial" not in scenario
     checked = validate_payload({**scenario, "length": 12000}, load_config())
-    assert checked["financial"] == scenario["financial"]
+    assert "financial" not in checked, "新运行不带固定测算参数，大纲后由测算取参代理取"
 
 
 def test_draft_round_trips_through_json(blocks):
@@ -217,16 +176,8 @@ def test_customer_assumptions_reach_cashflow_and_report(tmp_path, blocks, years,
     from presales.scenario import template
     from presales.settings import PROJECT_ROOT
 
-    source = Block(
-        id="S901",
-        file="财务说明.md",
-        locator="正文",
-        kind="text",
-        text=f"折现率取{rate}%，测算期为{years}年。",
-    )
-    draft, _ = normalize([*blocks, source], lambda *_: reply(blocks, correct=True), 40000)
-    assert draft.financial["折现率"].sources == ["S901"] and not draft.open_items()
-    job = to_scenario(draft)
+    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
+    job = {**to_scenario(draft), "financial": {**LEGACY, "折现率": rate, "测算期": years}}
     inputs = validate_payload(job, load_config())["financial"]
     assert (inputs["折现率"], inputs["测算期"], inputs["系统折旧年限"]) == (rate, years, 10)
     _, locked = materials.setup_project(tmp_path, job, PROJECT_ROOT / "vendor/harness")
@@ -245,10 +196,11 @@ def test_customer_assumptions_reach_cashflow_and_report(tmp_path, blocks, years,
 
 
 def test_old_financial_inputs_keep_defaults_and_invalid_overrides_are_rejected(blocks):
+    """录制回放和老情景仍带五个固定参数：照旧校验。"""
     from presales.pipeline.materials import InvalidPayloadError
 
     draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
-    scenario = to_scenario(draft)
+    scenario = {**to_scenario(draft), "financial": dict(LEGACY)}
     original = scenario["financial"]
     assert "折现率" not in original and "测算期" not in original
     assert validate_payload(scenario, load_config())["financial"] == original
@@ -259,21 +211,10 @@ def test_old_financial_inputs_keep_defaults_and_invalid_overrides_are_rejected(b
 
 def test_legacy_brief_can_set_model_assumptions_without_changing_input(blocks):
     draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
-    job = {**to_scenario(draft), "brief": "折现率取 6%，测算期为 7 年。"}
+    job = {**to_scenario(draft), "brief": "折现率取 6%，测算期为 7 年。", "financial": dict(LEGACY)}
     values = validate_payload(job, load_config())["financial"]
     assert values == {**job["financial"], "折现率": 6, "测算期": 7}
     assert "折现率" not in job["financial"]
-
-
-def test_model_rate_in_wrong_unit_is_corrected_from_customer_source(blocks):
-    from presales.intake.models import Param
-
-    source = Block(id="S901", file="财务说明.md", locator="参数", kind="text", text="折现率为6%。")
-    draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)
-    draft.financial["折现率"] = Param(value=0.06, sources=[source.id])
-    verified, _ = normalize([*blocks, source], lambda *_: draft.model_dump_json(), 40000)
-    assert verified.financial["折现率"].value == 6
-    assert to_scenario(verified)["financial"]["折现率"] == 6
 
 
 def test_topic_only_reply_can_have_null_customer_and_unknown_resource_sizes():
@@ -311,14 +252,13 @@ def test_topic_only_draft_runs_without_customer_name(blocks):
     ):
         job = to_scenario(draft.model_copy(update={"name": name, "customer": "", "resources": []}))
         assert job["customer"] == subject
-        assert job["resources"] == [[subject, "按测算参数估算", "待客户确认"]]
+        assert job["resources"] == [[subject, "规模待资料补充", "待客户确认"]]
     with pytest.raises(IntakeError, match="项目名称"):
         to_scenario(draft.model_copy(update={"name": " ", "customer": ""}))
 
 
 def test_empty_model_name_falls_back_to_user_sentence(blocks):
     """模型没给项目名（拿不准错别字时常见）：从用户那句话取名，不让自动开写卡住。"""
-    from presales.intake.models import Block
     from presales.intake.normalize import _topic_name
 
     draft, _ = normalize(blocks, lambda *_: reply(blocks, correct=True), 40000)

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from tests.integration.test_stages_replay import CASSETTE, RUN_ID, SCENARIO
 from tests.support.runs import make_deps
 
-from presales.pipeline import stages
+from presales.pipeline import materials, stages
 from presales.service.api import Services, create_app
 from presales.service.bus import MemoryBus
 from presales.service.worker import default_deps
@@ -43,6 +43,8 @@ def _contents(run_dir: Path):
 def test_switch_preserves_word_and_each_draft(tmp_path, monkeypatch, source):
     if source == LOCAL and not LOCAL.is_dir():
         pytest.skip("本机原始任务不可用；可移植录制和脱敏回放样本独立运行")
+    if source == LOCAL:  # 归档任务早于“不达下限先补写”，录制里没有补写调用；这里只核对回放一致
+        monkeypatch.setattr(materials, "_supplement", lambda *_: False)
     scenario = (
         json.loads((source / "status.json").read_text())
         if source == LOCAL

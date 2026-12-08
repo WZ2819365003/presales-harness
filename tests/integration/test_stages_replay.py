@@ -12,6 +12,7 @@ from presales.domain.run_id import new_run_id
 from presales.pipeline import stages
 from presales.settings import PROJECT_ROOT
 from presales.storage import stage_store
+from presales.storage.files import write_json
 from presales.storage.ledger_db import ModelCall, Run
 
 pytestmark = pytest.mark.replay
@@ -262,8 +263,15 @@ def _stub_writing(monkeypatch):
         ]
         return f"## {name}\n\n" + "\n\n".join(paras[:2] + marks + paras[2:])
 
+    def supplement(ctx, spec, body, add, reason):
+        supplemented.append((spec.key, add))
+        return body + "\n\n" + "补写段落说明计量边界、责任分工与异常处置的具体做法。" * 3
+
+    supplemented = []
     monkeypatch.setattr(planner, "make_plan", plan)
     monkeypatch.setattr(writer, "write_section", write)
+    monkeypatch.setattr(writer, "supplement", supplement)
+    return supplemented
 
 
 _CHAPTERS = [
@@ -277,15 +285,26 @@ _CHAPTERS = [
 ]  # fmt: skip
 
 
-def _run_outline(tmp_path, monkeypatch, name, chapters):
-    """先存一份 AI 大纲，再跑写作和出 Word，返回 (写作检查点, Word 正文 XML, 运行目录)。"""
+def _run_outline(tmp_path, monkeypatch, name, chapters, calc=(), tier="中版"):  # noqa: PLR0913
+    """先存一份 AI 大纲（和取参回答），再跑写作和出 Word。
+
+    Returns:
+        (写作检查点, Word 正文 XML, 运行目录)
+    """
+    from presales.agents import calc_planner
     from presales.scenario import outline as outlines
 
     _stub_writing(monkeypatch)
     deps, run_id, run_dir = _replayed_run(tmp_path, name)
-    value, errors = outlines.from_reply({"档位": "中版", "理由": "测试", "章": chapters}, "中版")
+    reply = {"档位": tier, "理由": "测试", "章": chapters}
+    if calc:
+        reply["测算项"] = [{"项": i, "判断": "启用", "理由": "测试"} for i in calc[0]]
+    value, errors = outlines.from_reply(reply, tier)
     assert value is not None, errors
     outlines.save(run_dir / "workspace", value)
+    if calc:
+        (run_dir / "workspace/logs").mkdir(parents=True, exist_ok=True)
+        write_json(run_dir / "workspace" / calc_planner.SAVED, calc[1])
     assert stages.run_next_stage(deps, run_id, run_dir) == "publish"
     saved = json.loads((run_dir / "workspace/logs/checkpoint-write.json").read_text())
     assert stages.run_next_stage(deps, run_id, run_dir) == "diagnose"
@@ -295,10 +314,33 @@ def _run_outline(tmp_path, monkeypatch, name, chapters):
     return saved, xml, run_dir
 
 
+_SALES = (
+    ("load_shift", "platform_capex_annual", "system_opex"),
+    {
+        "参数": {
+            "shift_kwh": {"取值": 620000, "出处": "本案稳定年可迁移电量为 62 万 kWh"},
+            "shift_spread": {"取值": 0.72, "出处": "有效峰谷价差为 0.72 元/kWh"},
+            "platform_total_capex": {"取值": 1150000, "出处": "系统总投资 115 万元"},
+            "platform_lifetime_years": {"取值": 10, "出处": "测算期及折旧期 10 年"},
+            "system_opex": {"取值": 96000, "出处": "固定年运营费 9.6 万元"},
+        },
+        "新增项": [],
+        "收益爬坡": [0.5, 0.85, 1],
+        "爬坡依据": "收益兑现率依次为 50%、85%、100%",
+    },
+)
+"""售电公司平台：移峰收益 + 售电平台投资（与通用系统投资互斥）+ 固定运营费，取值都摘自交底。"""
+
+
 def test_finance_chapter_moved_to_fifth_carries_numbers_figures_and_gates(tmp_path, monkeypatch):
-    """测算章换到第 5 章：测算图、敏感性结论、数值登记、章闸都跟着走（必过例子 ③ 的结构部分）。"""
+    """必过例子 ③：售电项目测算章换到第 5 章，数字、测算图、敏感性结论、章闸都跟着走。
+
+    详版且成本齐全：十层骨架齐、过测算章形态闸，Word 现金流与锁定结果一致。
+    """
     chapters = [*_CHAPTERS[:4], {"测算章": True}, _CHAPTERS[4]]
-    saved, xml, run_dir = _run_outline(tmp_path, monkeypatch, "moved", chapters)
+    saved, xml, run_dir = _run_outline(
+        tmp_path, monkeypatch, "moved", chapters, calc=_SALES, tier="详版"
+    )
     assert sorted(saved["sections"]) == ["11", "21", "22", "23", "31", "41", "51", "52", "61"]
     config = saved["project_config"]
     assert [c["标题"] for _, c in sorted(config["章节"].items())][4] == "成本与收益测算"
@@ -320,6 +362,37 @@ def test_finance_chapter_moved_to_fifth_carries_numbers_figures_and_gates(tmp_pa
     advice = (work / "project/草稿/06_结论与建议.md").read_text()
     assert "fig04_1.png" in advice and "试算净现值区间" in advice
     assert "成本与收益测算" in xml and "结论与建议" in xml
+    record = config["测算"]
+    assert record["披露"] == "详版" and record["完整"] is True
+    assert {r["id"] for r in record["计入"]} == set(_SALES[0])
+    for layer in (
+        "测算口径与依据",
+        "资源盘点",
+        "派生量计算",
+        "参数与来源",
+        "建设投资明细",
+        "收益测算",
+        "运营成本与年净收益",
+        "现金流与投资回收",
+        "经济效益结论",
+    ):
+        assert f"### {layer}" in calc, layer  # fmt: skip
+    assert "62 万 kWh" in calc and "净现值为" in calc
+
+
+def test_middle_tier_without_cost_data_gives_no_net_conclusion(tmp_path, monkeypatch):
+    """必过例子 ② 的成本部分：缺固定运营费（必要成本）时测算章不出净收益、净现值、回收期。"""
+    rows, answer = _SALES
+    blank = {**answer, "参数": {**answer["参数"], "system_opex": {"取值": None, "出处": ""}}}
+    chapters = [*_CHAPTERS[:2], {"测算章": True}, *_CHAPTERS[2:]]
+    saved, xml, run_dir = _run_outline(tmp_path, monkeypatch, "nocost", chapters, (rows, blank))
+    record = saved["project_config"]["测算"]
+    assert record["完整"] is False and record["图"] == ["31"]
+    calc = (run_dir / "workspace/project/草稿/03_成本与收益测算.md").read_text()
+    assert "不给出净收益、净现值和投资回收期" in calc
+    assert "静态投资回收期为" not in calc and "逐年现金流" not in calc
+    figures = json.loads((run_dir / "workspace/logs/figures.json").read_text())
+    assert set(figures) & {"31", "32", "41"} == {"31"}
 
 
 def test_outline_without_finance_chapter_runs_to_word(tmp_path, monkeypatch):
@@ -337,3 +410,16 @@ def test_outline_without_finance_chapter_runs_to_word(tmp_path, monkeypatch):
     figures = json.loads((work / "logs/figures.json").read_text())
     assert not set(figures) & {"31", "32", "41"}
     assert "成本与收益测算" not in xml and "净现值" not in xml and "运营模式" in xml
+
+
+def test_short_draft_is_supplemented_and_measured_not_downgraded(tmp_path, monkeypatch):
+    """下限不足：先列原因、补写最薄的几节一次；暂存 Word 实测后照原档交付，缺口记录在案。"""
+    _, _, run_dir = _run_outline(tmp_path, monkeypatch, "short", _CHAPTERS)
+    log = json.loads((run_dir / "workspace/logs/minimums.json").read_text())
+    assert log["档位"] == "中版" and log["写作后估算"] < log["正文字下限"]
+    assert log["原因"] and log["补写"], "先找原因再补写"
+    job = stages.RunFiles(run_dir).load()
+    assert job["tier_delivered"] == job["tier_planned"] == "中版", "不降档"
+    staged = log["暂存Word"]
+    assert staged["档位"] == "中版" and staged["实测"]["chars"] > 0
+    assert staged["达标"] is False and any(g["项"] == "正文字" for g in staged["缺口"])

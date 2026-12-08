@@ -7,7 +7,7 @@ import pytest
 from presales.config import load_config
 from presales.domain.evidence import Evidence, Fact, compile_sections
 from presales.domain.messages import FactInputTooLongError, compose
-from presales.intake.models import Draft, Item, Param, ResourceRow
+from presales.intake.models import Draft, Item, ResourceRow
 from presales.intake.normalize import build_evidence
 
 TOPICS = {
@@ -113,16 +113,11 @@ def test_confirmed_draft_freezes_into_numbered_facts():
             "现状": [Item(text="甲站有总表", sources=["S004"], status="ok")],
             "边界": [Item(text="只读采集", sources=["S010"], status="用户确认")],
         },
-        financial={
-            "年迁移电量": Param(value=480000, sources=["S007"], quote="48 万 kWh", status="ok")
-        },
         resources=[ResourceRow(cells=["东站", "核定", "总表"], sources=["S012"], status="ok")],
     )
     evidence = build_evidence(draft)
-    assert [f.id for f in evidence.facts] == ["F001", "F002", "F003", "F004"]
-    assert [f.kind for f in evidence.facts] == ["现状", "边界", "测算", "资源"]
-    finance = evidence.facts[2]
-    assert (finance.value, finance.unit, finance.quote) == (480000, "kWh", "48 万 kWh")
+    assert [f.id for f in evidence.facts] == ["F001", "F002", "F003"]
+    assert [f.kind for f in evidence.facts] == ["现状", "边界", "资源"]
     assert evidence.facts[1].confirmed_by_user and not evidence.facts[0].confirmed_by_user
     assert Evidence.model_validate(json.loads(evidence.model_dump_json())) == evidence
 
