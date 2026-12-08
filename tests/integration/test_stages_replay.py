@@ -155,3 +155,65 @@ def test_replayed_run_emits_valid_ag_ui_events(tmp_path):
         keep = ("label", "message", "seq", "ag", "time")
         sample = [{k: e[k] for k in keep if k in e} for e in events]
         Path(target).write_text(json.dumps(sample, ensure_ascii=False, indent=1))
+
+
+def _gated_run(tmp_path, name):
+    deps = make_deps(tmp_path / name)
+    run_id = new_run_id(datetime.now().astimezone(), name.encode().ljust(10, b"_")[:10])
+    scenario = {**json.loads(SCENARIO.read_text()), "length": 20000, "outline_gate": True}
+    stages.create_run(deps, stages.NewRun(scenario, run_id, stages.ReplaySource(CASSETTE)), {})
+    return deps, run_id, deps.settings.projects_dir / run_id
+
+
+def test_outline_gate_stops_before_writing_and_resumes_on_confirm(tmp_path, monkeypatch):
+    from presales.agents import writer
+    from presales.figures import placement
+
+    deps, run_id, run_dir = _gated_run(tmp_path, "gate")
+    written, drawn = [], []
+    real_write, real_draw = writer.write_section, placement.render_technical
+
+    def write(ctx, spec, *a, **k):
+        written.append(spec.key)
+        return real_write(ctx, spec, *a, **k)
+
+    def draw(work, slot, *a, **k):
+        drawn.append(slot)
+        return real_draw(work, slot, *a, **k)
+
+    monkeypatch.setattr(writer, "write_section", write)
+    monkeypatch.setattr(placement, "render_technical", draw)
+
+    with pytest.raises(stages.StageFailedError):
+        stages.run_next_stage(deps, run_id, run_dir)
+    job = stages.RunFiles(run_dir).load()
+    assert job["status"] == stages.OUTLINE_REVIEW
+    assert written == [] and drawn == [], "确认前不写正文、不配图"
+    saved = json.loads((run_dir / "workspace/logs/checkpoint-waves.json").read_text())
+    assert saved["waves_done"] == [] and saved["plan"]
+    # 停住之后 Worker 再取到这一轮也不动
+    assert stages.run_next_stage(deps, run_id, run_dir) is None
+
+    stages.requeue_failed(deps, run_id, run_dir)
+    assert stages.RunFiles(run_dir).load()["outline_confirmed"] is True
+    with pytest.raises(ValueError):
+        stages.requeue_failed(deps, run_id, run_dir)  # 重复确认只认第一次
+    assert stages.run_next_stage(deps, run_id, run_dir) == "publish"
+    assert written and drawn
+    events = [e.get("ag", {}).get("name") for e in stages.RunFiles(run_dir).load()["events"]]
+    assert "plan.reused" in events, "确认后沿用存好的大纲，不重新规划"
+
+
+def test_outline_feedback_replans_once(tmp_path):
+    deps, run_id, run_dir = _gated_run(tmp_path, "feedback")
+    with pytest.raises(stages.StageFailedError):
+        stages.run_next_stage(deps, run_id, run_dir)
+    stages.requeue_failed(deps, run_id, run_dir, feedback="第二章多写一点实施步骤")
+    work = run_dir / "workspace"
+    assert not (work / "logs/checkpoint-waves.json").exists()
+    assert (work / "logs/state-board.previous.json").is_file()
+    assert stages.run_next_stage(deps, run_id, run_dir) == "publish"
+    job = stages.RunFiles(run_dir).load()
+    assert job["outline_feedback"] == "第二章多写一点实施步骤"
+    assert any("按用户意见修改大纲" in e["message"]
+               for e in job["events"]), "规划代理收到了意见"  # fmt: skip

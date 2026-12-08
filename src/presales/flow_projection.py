@@ -155,6 +155,8 @@ def project(state: core.State, event: Mapping[str, Any], writer: str | None) -> 
     elif kind == "RUN_FINISHED":
         ops += [status(FINISH, "done", message("run.finished", "已完成并归档")),
                 core.run_status("done")]  # fmt: skip
+    elif kind == "RUN_ERROR" and event.get("code") == "outline_review":
+        ops += _outline_review(nodes, str(event.get("message") or ""))
     elif kind == "RUN_ERROR":
         code = event.get("code")
         text = "预算暂停：" if code == "budget" else ""
@@ -363,8 +365,11 @@ def _custom(  # noqa: PLR0911, PLR0912 - 每种业务事件一个分支，平铺
     if name == "model.call":
         return _model_call(nodes, value)
     if name == "plan.reused":
-        return [] if nodes[PLAN]["status"] in core.FINISHED else [
-            status(PLAN, "reused", message("plan.reused", "复用检查点里的规划"))]  # fmt: skip
+        if nodes[PLAN]["status"] in core.FINISHED:
+            return []
+        # 等大纲确认时规划节点停在“失败”（红色待确认）：确认后先重新开始，再记为复用
+        restart = [status(PLAN, "running")] if nodes[PLAN]["status"] == "failed" else []
+        return [*restart, status(PLAN, "reused", message("plan.reused", "复用检查点里的规划"))]
     if name in ("section.draft", "section.checked", "section.reused"):
         return _section(nodes, name, value)
     if name == "wave.done":
@@ -405,6 +410,18 @@ def _custom(  # noqa: PLR0911, PLR0912 - 每种业务事件一个分支，平铺
     if name == "delivered":
         return [status(WORD, "done", message("word.ready", str(value.get("filename") or "")))]
     return []
+
+
+def _outline_review(nodes: Mapping[str, Any], text: str) -> list[core.Op]:
+    """大纲确认闸：规划节点标成待确认（消息码 plan.review，看板显示成红色），整轮停住。"""
+    restart = [status(PLAN, "running")] if nodes[PLAN]["status"] not in core.LIVE else []
+    review = message("plan.review", "待确认：点开看大纲，在下方输入框同意或提意见")
+    return [
+        *restart,
+        status(PLAN, "failed", review),
+        core.interrupt(message("run.paused", text[:120])),
+        core.run_status("failed"),
+    ]
 
 
 def _work_planned(value: Mapping[str, Any]) -> list[core.Op]:

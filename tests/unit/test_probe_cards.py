@@ -156,3 +156,20 @@ def test_figure_container_finishes_with_its_images_not_the_whole_stage():
     nodes["fig:technical"]["status"] = "running"
     _settle_by_children(nodes, "fig:technical")
     assert nodes["fig:technical"]["status"] == "running", "还有图在出就不算完成"
+
+
+def test_outline_review_turns_plan_red_then_resumes():
+    plan = flow_projection.PLAN
+    started = ag.step_started(ag.PLAN, sections=["11"])
+    finished = ag.step_finished(ag.PLAN, points=3, units={"11": 2})
+    paused = ag.run_error("大纲待确认", "outline_review")
+    nodes = _run([(1000, started), (2000, finished), (3000, paused)])
+    assert nodes[plan]["status"] == "failed"
+    assert nodes[plan]["message"]["code"] == "plan.review"
+    # 确认后续跑：沿用存好的规划
+    nodes = _run([(1000, started), (2000, finished), (3000, paused),
+                  (4000, ag.custom("plan.reused", {}))])  # fmt: skip
+    assert nodes[plan]["status"] == "reused"
+    # 提了意见：重新规划
+    nodes = _run([(1000, started), (2000, finished), (3000, paused), (4000, started)])
+    assert nodes[plan]["status"] == "running"

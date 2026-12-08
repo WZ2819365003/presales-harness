@@ -25,6 +25,7 @@ const RUN_STATUS: Record<string, [string, Tone]> = {
   ready: ["已交付", "ok"],
   failed: ["已暂停", "error"],
   budget_halted: ["预算暂停", "warn"],
+  outline_review: ["待确认大纲", "warn"],
 };
 
 const INTAKE_STATUS: Record<string, [string, Tone]> = {

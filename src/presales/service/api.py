@@ -93,6 +93,8 @@ class RunIn(BaseModel):
 
     scenario: dict[str, Any]
     length: int | None = None
+    tier: Literal["auto", "简版", "中版", "详版"] | None = None
+    outline_gate: bool | None = None
     writer: Literal["doubao", "deepseek"] | None = None
     images: Literal["cache-first", "cache-only", "generate", "placeholder"] | None = None
     experiment: str | None = Field(default=None, max_length=80)
@@ -117,6 +119,10 @@ class DraftIn(BaseModel):
     simulated_reply: str | None = Field(default=None, max_length=200_000)
     auto_run: bool = False
     """整理完直接开写初稿（待确认的条目按原样采用），不停下来等人工确认。"""
+    tier: Literal["auto", "简版", "中版", "详版"] | None = None
+    """自动开写时的档位；不给就是中版。"""
+    outline_gate: bool = False
+    """自动开写时，规划完先停下等用户确认大纲。"""
 
 
 class RolesIn(BaseModel):
@@ -129,6 +135,8 @@ class ConfirmIn(BaseModel):
     """确认草稿并开跑。"""
 
     length: int | None = None
+    tier: Literal["auto", "简版", "中版", "详版"] | None = None
+    outline_gate: bool | None = None
     writer: Literal["doubao", "deepseek"] | None = None
     images: Literal["cache-first", "cache-only", "generate", "placeholder"] | None = None
     experiment: str | None = Field(default=None, max_length=80)
@@ -140,6 +148,8 @@ class RetryIn(BaseModel):
     """续跑；因预算暂停时要给更高的 budget_yuan。"""
 
     budget_yuan: float | None = Field(default=None, gt=0, le=1000)
+    feedback: str | None = Field(default=None, max_length=4000)
+    """等大纲确认时：对大纲的意见；空 = 照原大纲开写。"""
 
 
 def _replay_source(services: Services, replay: ReplayIn) -> ReplaySource:
@@ -359,7 +369,10 @@ def create_app(services: Services) -> FastAPI:
         user: User | None = None,
     ) -> dict[str, Any]:
         scenario = dict(body.scenario)
-        for key, value in (("length", body.length), ("writer", body.writer)):
+        for key, value in (
+            ("length", body.length), ("writer", body.writer),
+            ("tier", body.tier), ("outline_gate", body.outline_gate),
+        ):  # fmt: skip
             if value is not None:
                 scenario[key] = value
         if body.images is not None:
@@ -546,9 +559,10 @@ def create_app(services: Services) -> FastAPI:
     @app.post("/api/runs/{run_id}/retry", status_code=202)
     def retry(run_id: str, request: Request, body: RetryIn | None = None) -> dict[str, Any]:
         budget = body.budget_yuan if body else None
+        feedback = body.feedback if body else None
         run_dir = seen_dir(request, run_id, edit=True)
         try:
-            job = requeue_failed(deps, run_id, run_dir, budget)
+            job = requeue_failed(deps, run_id, run_dir, budget, feedback)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         services.enqueue(run_id)
@@ -641,6 +655,7 @@ def create_app(services: Services) -> FastAPI:
                 raise HTTPException(400, "录制文件须在项目目录内且存在。")
         model = {"writer": body.writer, "cassette": str(cassette) if cassette else None,
                  "simulated_reply": body.simulated_reply, "auto_run": body.auto_run,
+                 "run_options": {"tier": body.tier, "outline_gate": body.outline_gate},
                  "owner": user.username, "llm_conf": chosen_for(deps.db, user)}  # fmt: skip
         try:
             state = intake_flow.begin_drafting(

@@ -45,6 +45,7 @@ class LengthConfig(BaseModel):
     tolerance: float
     lead_chars: int
     advice_ratio: float
+    grade_targets: dict[str, int]
     tiers: list[Tier]
 
 

@@ -138,9 +138,32 @@ function TaskFrame({
   );
 }
 
+/** 大纲确认闸停住时的输入框：同意直接开写；写了意见就按意见改一次大纲再开写。 */
+function OutlineAnswer({ id, onSent }: { id: string; onSent: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const answer = (text: string) => {
+    setBusy(true);
+    setError("");
+    api.retry(id, null, text).then(onSent, (e: Error) => { setError(e.message); setBusy(false); });
+  };
+  return (
+    <>
+      {error && <p role="alert" className="mb-2 text-sm text-destructive">没有提交：{error}</p>}
+      <Composer
+        busy={busy}
+        placeholder="大纲待确认：点看板上红色的“统稿规划”看大纲。有意见写在这里，不填直接开写"
+        approve={{ label: "同意并开写", onClick: () => answer("") }}
+        onSend={(text) => answer(text)}
+      />
+    </>
+  );
+}
+
 function RunTask({ id }: { id: string }) {
-  const board = useRunBoard(id);
-  const flow = useFlowTree(id, "business");
+  const [round, setRound] = useState(0);
+  const board = useRunBoard(id, round);
+  const flow = useFlowTree(id, "business", round);
   const tree = flow.replica.state;
   const [tab, setTab] = useState<Tab>("board");
   const [selected, setSelected] = useState("intake");
@@ -157,8 +180,9 @@ function RunTask({ id }: { id: string }) {
   const { meta, state } = board;
   // 每批小节定稿后端都会把节点结果存一次；详情页跟着刷新
   const saved = board.events.filter((e) => e.ag?.name === "wave.done").length;
-  const tone = !meta ? "idle" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
-  const label = !meta ? "读取中" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
+  const reviewing = meta?.status === "outline_review";
+  const tone = !meta ? "idle" : reviewing ? "warn" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
+  const label = !meta ? "读取中" : reviewing ? "待确认大纲" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
   return (
     <TaskFrame
       toolbar={board.terminal && meta?.events.some(e => e.ag) && tab === "board" && (
@@ -173,7 +197,9 @@ function RunTask({ id }: { id: string }) {
       board={tree ? <CanvasBoard runId={id} state={tree} sections={state.sections} files={files} detail={detail} /> : flow.link === "missing" ? <RunBoardView id={id} board={board} /> : <Empty>正在读取运行看板……</Empty>}
       context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}|${saved}`} />}
       result={meta ? <RunResult id={id} state={state} /> : null}
-      footer={<Composer disabledNote="修改要求（比如“第三章写保守一点”）在第一版之后开放" />}
+      footer={reviewing
+        ? <OutlineAnswer id={id} onSent={() => setRound((r) => r + 1)} />
+        : <Composer disabledNote="修改要求（比如“第三章写保守一点”）在第一版之后开放" />}
     />
   );
 }

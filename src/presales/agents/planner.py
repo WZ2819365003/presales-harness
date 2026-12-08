@@ -27,6 +27,25 @@ class PlanningFailedError(RuntimeError):
     """规划连续多次没通过校验。"""
 
 
+PREVIOUS_BOARD = "logs/state-board.previous.json"
+"""用户对大纲提了意见时，原规划挪到这里，规划代理据此按意见改。"""
+
+
+def _revision(work: Path, feedback: str | None) -> str | None:
+    """有意见、且原规划还在时，给规划代理的改大纲要求；其余情况返回 None。"""
+    previous = work / PREVIOUS_BOARD
+    if not feedback or not previous.is_file():
+        return None
+    old = json.loads(previous.read_text()).get("plan")
+    return (
+        "下面是上一版规划（JSON）和用户对它的意见。按意见修改，意见没提到的部分保持不变，"
+        "输出完整 JSON。\n\n上一版规划：\n"
+        + json.dumps(old, ensure_ascii=False)
+        + "\n\n用户意见：\n"
+        + feedback
+    )
+
+
 def _board_path(work: Path) -> Path:
     return work / "logs/state-board.json"
 
@@ -182,7 +201,12 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
         return saved
     ctx.event("规划", "统稿规划开始", ag=ag.step_started(ag.PLAN, sections=keys))
     # 规划只管全文分工；资料里的具体要求等规划定稿后单独分配（见 assign_requirements）
-    slots = {messages.HEAD: plan.plan_prompt(brief, sections, budget)}
+    head = plan.plan_prompt(brief, sections, budget)
+    revision = _revision(ctx.work, ctx.job.get("outline_feedback"))
+    if revision:
+        ctx.event("规划", "按用户意见修改大纲", ctx.job.get("outline_feedback"))
+        head += "\n\n" + revision
+    slots = {messages.HEAD: head}
     errors: list[str] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
         reply, _ = ctx.sessions.ask(PLAN_SESSION, f"规划-{attempt}", slots, agent="planner")

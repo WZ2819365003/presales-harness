@@ -116,6 +116,10 @@ export type RunRow = {
   experiment: string | null;
 };
 
+/** 三档颗粒度加 Auto；中版是默认。 */
+export type Grade = "auto" | "简版" | "中版" | "详版";
+export type WriteChoice = { tier: Grade; outline_gate: boolean };
+
 export type RunOptions = {
   length: number;
   writer: "doubao" | "deepseek";
@@ -220,11 +224,11 @@ export const api = {
   intake: (id: string) => call<Intake>(`/api/intakes/${id}`),
   setRoles: (id: string, roles: Record<string, string>) =>
     call<Intake>(`/api/intakes/${id}/roles`, json("PUT", { roles })),
-  /** autoRun：整理完直接开写初稿（待确认的条目按原样采用），不停下来等人工确认。 */
-  startDraft: (id: string, writer: string, simulated?: string, autoRun = false) =>
+  /** autoRun：整理完直接开写初稿（待确认的条目按原样采用），不停下来等人工确认；choice 是档位和大纲确认闸。 */
+  startDraft: (id: string, writer: string, simulated?: string, autoRun = false, choice?: WriteChoice) =>
     call<{ status: string }>(
       `/api/intakes/${id}/draft`,
-      json("POST", { writer, simulated_reply: simulated || null, auto_run: autoRun }),
+      json("POST", { writer, simulated_reply: simulated || null, auto_run: autoRun, ...choice }),
     ),
   saveDraft: (id: string, draft: Draft) => call<Intake>(`/api/intakes/${id}/draft`, json("PUT", draft)),
   confirm: (id: string, o?: RunOptions, replay?: string) =>
@@ -240,8 +244,9 @@ export const api = {
   outputs: (id: string) => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`),
   run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
   diagnosis: (id: string) => call<{ markdown: string }>(`/api/runs/${encodeURIComponent(id)}/diagnosis`),
-  retry: (id: string, budget: number | null) =>
-    call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget })),
+  /** 续跑。等大纲确认时 feedback 是对大纲的意见，空 = 照原大纲开写。 */
+  retry: (id: string, budget: number | null, feedback?: string) =>
+    call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget, feedback: feedback || null })),
 };
 
 // 每个整理单提交时选的篇幅、模型等，确认开跑时要用；存在浏览器里（读写失败就用默认值）。

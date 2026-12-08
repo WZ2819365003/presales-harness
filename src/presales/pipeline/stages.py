@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy.orm import sessionmaker
 
 from presales import observability
-from presales.agents import corrections, library, viking_shelf
+from presales.agents import corrections, library, planner, viking_shelf
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -61,12 +61,13 @@ from presales.storage.run_sync import sync_model_calls, sync_run
 
 STAGES = ("write", "publish", "diagnose")
 BUDGET_HALTED = "budget_halted"
+OUTLINE_REVIEW = "outline_review"
 STAGE_STATUS = {"write": "writing", "publish": "publishing", "diagnose": "diagnosing"}
 QUEUED, DELIVERED, FAILED = "queued", "delivered", "failed"
-TERMINAL = (DELIVERED, FAILED, BUDGET_HALTED)
+TERMINAL = (DELIVERED, FAILED, BUDGET_HALTED, OUTLINE_REVIEW)
 CONTEXT_MODES = ("auto", "library", "full", "openviking")
 """资料用法：auto 资料超过整理上限才建资料库；library 总建；full 不建，整份客户原文。"""
-RETRYABLE = (FAILED, BUDGET_HALTED)
+RETRYABLE = (FAILED, BUDGET_HALTED, OUTLINE_REVIEW)
 END_LABEL = "结束"
 REPLAY_CASSETTE = "replay-cassette.jsonl"
 _CHECKPOINT = "logs/checkpoint-write.json"
@@ -491,6 +492,18 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         # 已被新的尝试接管：什么都不写（不记失败、不改状态），交给 Worker 安静退出
         observability.log.warning("stale_attempt_stopped", stage=stage, attempt=attempt)
         raise
+    except materials.OutlineReviewError as error:
+        message = "大纲待确认：看过大纲后，同意或写下修改意见再开写。"
+        with deps.db.begin() as session:
+            stage_store.end_stage(
+                session, run_id, stage, _now(), {"error": message, "outline_review": True}, attempt
+            )
+        _sync_paused_calls(run)
+        run.terminal(
+            OUTLINE_REVIEW, END_LABEL, message,
+            ag=ag.run_error(message, "outline_review"), error=message, retry_phase=stage,
+        )  # fmt: skip
+        raise StageFailedError(message) from error
     except BudgetExceededError as error:
         message = str(error)
         observability.log.warning("budget_halted", reason=message)
@@ -774,23 +787,31 @@ def _register_run(deps: StageDeps, run_dir: Path) -> None:
 
 
 def requeue_failed(
-    deps: StageDeps, run_id: str, run_dir: Path, budget_yuan: float | None = None
+    deps: StageDeps,
+    run_id: str,
+    run_dir: Path,
+    budget_yuan: float | None = None,
+    feedback: str | None = None,
 ) -> dict[str, Any]:
-    """把失败或因预算暂停的运行重新排队（从未完成的阶段续跑）。
+    """把失败、因预算暂停或等大纲确认的运行重新排队（从未完成的阶段续跑）。
 
     Args:
         deps: 外部依赖。
         run_id: 运行编号。
         run_dir: 运行目录。
         budget_yuan: 新的单轮预算；因预算暂停的运行要提高它才能接着跑。
+        feedback: 对大纲的意见（只在等大纲确认时有用）；空 = 照原大纲开写。
 
     Raises:
         ValueError: 运行不在可续跑的状态。
     """
     files = RunFiles(run_dir)
-    if files.load()["status"] not in RETRYABLE:
-        raise ValueError("只有失败或因预算暂停的运行可以续跑。")
+    status = files.load()["status"]
+    if status not in RETRYABLE:
+        raise ValueError("只有失败、因预算暂停或等大纲确认的运行可以续跑。")
     run = _Run(run_id, files, deps)
+    if status == OUTLINE_REVIEW:
+        _confirm_outline(run, (feedback or "").strip())
     if budget_yuan is not None:
         files.update(budget_yuan=budget_yuan)
         run.event("预算", f"单轮预算调整为 {budget_yuan:.2f} 元")
@@ -798,3 +819,17 @@ def requeue_failed(
     pending = pending_stages(deps, run_id)
     run.event("续跑", f"重新排队，从{pending[0] if pending else '收尾'}阶段继续。")
     return files.load()
+
+
+def _confirm_outline(run: _Run, feedback: str) -> None:
+    """确认大纲。有意见时把原规划挪成“上一版”、丢掉写作检查点，续跑时规划代理按意见改一次。"""
+    work = run.files.work
+    if feedback:
+        board = work / "logs/state-board.json"
+        if board.is_file():
+            board.replace(work / planner.PREVIOUS_BOARD)
+        (work / materials.WAVE_CHECKPOINT).unlink(missing_ok=True)
+        run.event("大纲", "收到对大纲的意见，续跑时按意见改一次大纲再开写", feedback)
+    else:
+        run.event("大纲", "大纲已确认，照原大纲开写")
+    run.files.update(outline_confirmed=True, outline_feedback=feedback or None)

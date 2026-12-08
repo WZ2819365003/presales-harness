@@ -201,7 +201,8 @@ def make_intake_actor(broker: Broker, deps: StageDeps) -> dramatiq.Actor:
                 def prepare(
                     scenario: dict[str, Any], run_id: str, attach: Callable[[Path], None]
                 ) -> None:
-                    new = NewRun(scenario, run_id, owner=owner, llm_conf=conf_id)
+                    options = {k: v for k, v in (model.get("run_options") or {}).items() if v}
+                    new = NewRun({**scenario, **options}, run_id, owner=owner, llm_conf=conf_id)
                     create_run(deps, new, stamp(deps.config), prepare_input=attach)
 
                 intake_flow.adopt_and_confirm(deps.settings, intake_id, prepare, start_run)

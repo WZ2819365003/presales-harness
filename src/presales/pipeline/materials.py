@@ -39,6 +39,15 @@ class InvalidPayloadError(ValueError):
     """提交的情景不完整或超出范围。"""
 
 
+class OutlineReviewError(RuntimeError):
+    """打开了大纲确认闸：规划已存进写作检查点，停下等用户确认（不配图、不写正文）。"""
+
+
+def outline_pending(job: Mapping[str, Any]) -> bool:
+    """这一轮是否还要停下等用户确认大纲。"""
+    return bool(job.get("outline_gate")) and not job.get("outline_confirmed")
+
+
 @dataclass(frozen=True)
 class Paths:
     """流水线用到的目录：Harness 快照、篇幅标尺、图片缓存、经验库。"""
@@ -137,9 +146,26 @@ def validate_payload(payload: Mapping[str, Any], config: AppConfig) -> dict[str,
         "financial": financial,
         "images": payload["images"],
         "resources": payload["resources"],
-        "length": length_rules.validate_target(payload.get("length"), config.length),
+        **_size(payload, config),
         "figure_mode": figure_mode(payload.get("figure_mode")),
+        "outline_gate": _check_flag(payload.get("outline_gate"), "outline_gate"),
     }
+
+
+def _size(payload: Mapping[str, Any], config: AppConfig) -> dict[str, Any]:
+    """档位与篇幅目标：没给篇幅就按档位取。越界报成提交错误（接口回 400）。"""
+    try:
+        tier = length_rules.validate_tier(payload.get("tier"))
+        length = payload.get("length") or length_rules.tier_target(tier, config.length)
+        return {"tier": tier, "length": length_rules.validate_target(length, config.length)}
+    except length_rules.InvalidTargetError as error:
+        raise InvalidPayloadError(str(error)) from error
+
+
+def _check_flag(value: Any, name: str) -> bool:
+    if value in (None, False, True):
+        return bool(value)
+    raise InvalidPayloadError(f"{name} 须为 true 或 false。")
 
 
 def _declare_figures(outline: Path) -> None:
@@ -260,9 +286,16 @@ def _figure_need(
 
 
 def write_waves(
-    ctx: RunContext, materials: Mapping[str, SectionMaterial], ruler: Mapping[str, Any]
+    ctx: RunContext,
+    materials: Mapping[str, SectionMaterial],
+    ruler: Mapping[str, Any],
+    *,
+    review: bool = False,
 ) -> dict[str, str]:
-    """先规划分工与篇幅，再分两批写：第一批写各章第一节，第二批带着第一批的摘要卡写各章其余小节。"""
+    """先规划分工与篇幅，再分两批写：第一批写各章第一节，第二批带着第一批的摘要卡写各章其余小节。
+
+    review 为真（大纲确认闸）：规划存进写作检查点后抛 OutlineReviewError，一节也不写。
+    """
     sections = {key: m.unit for key, m in materials.items()}
     headings = {key: u[0] for key, u in sections.items()}
     target = ctx.job.get("length") or ctx.config.length.default_target
@@ -278,6 +311,11 @@ def write_waves(
     if resume:
         ctx.event("规划", "复用检查点里的规划", ag=ag.custom("plan.reused", {}))
     value = resume["plan"] if resume else planner.make_plan(ctx, sections, budget)
+    if review:
+        # 存成“还没写任何一批”的检查点：确认后续跑直接从第一批写起，不再规划
+        _save_waves(ctx, value, ({}, {}), [])
+        ctx.event("大纲", "大纲待确认：确认或提意见后才开始写作和配图")
+        raise OutlineReviewError("大纲待确认")
     evidence = _section_evidence(ctx, value, headings, resume)
     need = _figure_need(ctx, floor, value, budget)
     waves: dict[int, list[str]] = {}
@@ -517,6 +555,8 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
     """注入经验 → 技术图位与两批写作并行 → 插图（就地把标记换成图片行）。"""
     inject_lessons(ctx, store)
     ruler = read_json(paths.ruler)
+    if outline_pending(ctx.job):
+        write_waves(ctx, prepared.materials, ruler, review=True)
     slots = sorted(ctx.config.figures.technical_slots)
     ctx.event(
         "配图",

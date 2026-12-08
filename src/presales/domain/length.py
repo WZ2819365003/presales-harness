@@ -26,6 +26,25 @@ class InvalidTargetError(ValueError):
     """篇幅目标不是整数或超出范围。"""
 
 
+GRADES = ("auto", "简版", "中版", "详版")
+"""三档颗粒度加 Auto；没给就是中版。"""
+DEFAULT_GRADE = "中版"
+
+
+def validate_tier(value: Any) -> str:
+    """校验档位；空值取中版。"""
+    if value in (None, ""):
+        return DEFAULT_GRADE
+    if value not in GRADES:
+        raise InvalidTargetError("档位须为 auto、简版、中版或详版。")
+    return str(value)
+
+
+def tier_target(tier: str, length: LengthConfig) -> int:
+    """档位暂用的篇幅目标；Auto 在 AI 大纲接入前按中版。"""
+    return length.grade_targets.get(tier, length.grade_targets[DEFAULT_GRADE])
+
+
 def figure_density(ruler: Ruler) -> float:
     """归档完整方案（≥7000 字、有图、非汇报稿）每千字图数的中位数。"""
     rows = [

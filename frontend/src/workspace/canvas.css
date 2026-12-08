@@ -96,6 +96,14 @@
 .canvas-card[data-status="failed"] {
   border-color: var(--warning);
 }
+.canvas-card[data-review] {
+  border-color: var(--destructive);
+  box-shadow: 0 0 0 1px var(--destructive), 0 0 18px -4px var(--destructive);
+}
+.canvas-card[data-review] .canvas-mark,
+.canvas-card[data-review] .canvas-status {
+  color: var(--destructive);
+}
 .canvas-label {
   display: flex;
   gap: 5px;

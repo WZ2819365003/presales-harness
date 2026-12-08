@@ -14,7 +14,8 @@ export type FlowTree = {
  * 订阅一棵容器树：/api/flows/<id>/stream。每次连上服务端先发整棵树，再按 seq 推增量。
  * 收到重复的丢掉；缺号或基线不符就断开重连（重连必然先拿到快照）；网络断了浏览器自动重连。
  */
-export function useFlowTree(id: string | null, view: "execution" | "business" = "execution"): FlowTree {
+/** round 变了就重连（运行停住后又续跑时用：停住时服务端已发 complete、关了流）。 */
+export function useFlowTree(id: string | null, view: "execution" | "business" = "execution", round = 0): FlowTree {
   const [replica, setReplica] = useState<Replica>(emptyReplica);
   const [link, setLink] = useState<FlowLink>("connecting");
   const [counters, setCounters] = useState({ applied: 0, duplicate: 0, resync: 0, reconnect: 0 });
@@ -86,7 +87,7 @@ export function useFlowTree(id: string | null, view: "execution" | "business" = 
       window.clearTimeout(retry);
       source?.close();
     };
-  }, [id, view]);
+  }, [id, view, round]);
 
   return { replica, link, counters };
 }

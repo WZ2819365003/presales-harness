@@ -3,24 +3,24 @@ import { api, type RunDetail, type RunEvent } from "../api";
 import { useReplay } from "../demo/useReplay";
 import { eventTime, liveState } from "./live";
 
-export const TERMINAL = ["delivered", "failed", "budget_halted"];
+export const TERMINAL = ["delivered", "failed", "budget_halted", "outline_review"];
 
 /**
  * 一轮运行的看板数据：先收历史事件再接实时；进行中实时跟随，已结束停在终点、可回放。
  * 独立看板页和任务工作台的“运行看板”标签共用。
  */
-export function useRunBoard(id: string) {
+export function useRunBoard(id: string, round = 0) {
   const [meta, setMeta] = useState<RunDetail | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const refresh = useCallback(() => api.run(id).then(setMeta).catch((e: Error) => setError(e.message)), [id]);
+  useEffect(() => setMeta(null), [id]);
   useEffect(() => {
-    setMeta(null);
     setError(null);
     void refresh();
-  }, [refresh]);
+  }, [refresh, round]);
 
   // 先收历史，再接实时；运行结束时服务端发 complete
   useEffect(() => {
@@ -35,7 +35,7 @@ export function useRunBoard(id: string) {
       void refresh();
     });
     return () => source.close();
-  }, [id, refresh]);
+  }, [id, refresh, round]);
 
   const terminal = meta ? TERMINAL.includes(meta.status) : false;
   useEffect(() => {

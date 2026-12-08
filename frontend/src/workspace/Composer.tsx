@@ -26,6 +26,8 @@ export function Composer({
   busy,
   locked,
   onSend,
+  placeholder,
+  approve,
 }: {
   large?: boolean;
   disabledNote?: string;
@@ -33,6 +35,9 @@ export function Composer({
   /** 没登录：输入框锁住，点一下弹登录框。 */
   locked?: boolean;
   onSend?: (text: string, files: File[]) => void;
+  placeholder?: string;
+  /** 有这个就多一个“不填直接同意”的按钮（大纲确认闸），不收附件。 */
+  approve?: { label: string; onClick: () => void };
 }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -160,7 +165,7 @@ export function Composer({
           type="button"
           aria-label="添加附件"
           title="添加附件（也可以把文件拖到框里）"
-          disabled={disabled}
+          disabled={disabled || Boolean(approve)}
           onClick={() => picker.current?.click()}
           className="mb-0.5 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
         >
@@ -175,9 +180,19 @@ export function Composer({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
           disabled={disabled}
-          placeholder={disabledNote ?? "粘贴客户交底，或把资料文件拖进来"}
+          placeholder={disabledNote ?? placeholder ?? "粘贴客户交底，或把资料文件拖进来"}
           className="min-h-9 flex-1 resize-none border-0 bg-transparent py-1.5 text-[15px] leading-6 text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
+        {approve && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={approve.onClick}
+            className="mb-0.5 shrink-0 rounded-full bg-primary px-3.5 py-1.5 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {approve.label}
+          </button>
+        )}
         <button
           type="button"
           aria-label="发送"

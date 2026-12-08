@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BorderBeam } from "@/components/ui/border-beam";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { api, ApiError, type Intake } from "../api";
+import { api, ApiError, type Grade, type Intake, type WriteChoice } from "../api";
 import { useAuth } from "../auth";
 import { AccountCorner } from "./AccountCorner";
 import "./effects.css";
@@ -107,9 +107,54 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
   );
 }
 
+const GRADES: { value: Grade; label: string; hint: string }[] = [
+  { value: "auto", label: "Auto", hint: "按资料、受众、阶段和用途自动选，判断不了用中版" },
+  { value: "简版", label: "简版", hint: "给领导决策：值不值、做什么、花多少、赚多少" },
+  { value: "中版", label: "中版", hint: "推进沟通：怎么做、分几步、客户配合什么" },
+  { value: "详版", label: "详版", hint: "技术交流：为什么这么做、依据是什么、能否落地" },
+];
+
+/** 档位和“写之前先确认大纲”开关。 */
+function WriteOptions({ value, onChange }: { value: WriteChoice; onChange: (v: WriteChoice) => void }) {
+  const current = GRADES.find((g) => g.value === value.tier);
+  return (
+    <div className="fx-reveal mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px]">
+      <div role="radiogroup" aria-label="档位" className="flex rounded-full border border-white/[0.08] bg-white/[0.03] p-0.5">
+        {GRADES.map((g) => (
+          <button
+            key={g.value}
+            type="button"
+            role="radio"
+            aria-checked={value.tier === g.value}
+            title={g.hint}
+            onClick={() => onChange({ ...value, tier: g.value })}
+            className={cn(
+              "rounded-full px-3 py-1 transition-colors",
+              value.tier === g.value ? "bg-white/[0.12] text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {g.label}
+          </button>
+        ))}
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground">
+        <input
+          type="checkbox"
+          checked={value.outline_gate}
+          onChange={(e) => onChange({ ...value, outline_gate: e.target.checked })}
+          className="size-3.5 accent-[var(--primary)]"
+        />
+        写之前先让我确认大纲
+      </label>
+      {current && <span className="basis-full text-xs text-muted-foreground">{current.hint}</span>}
+    </div>
+  );
+}
+
 /** 新建任务：输入框放大放在中间。发送 → 建整理单 → 开始整理 → 打开这个任务。 */
-function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
+function NewTask({ onCreated }: { onCreated: (intake: Intake, choice: WriteChoice) => void }) {
   const { user } = useAuth();
+  const [choice, setChoice] = useState<WriteChoice>({ tier: "中版", outline_gate: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -119,7 +164,7 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
     setHint(null);
     try {
       const intake = await api.createIntake(text, files);
-      onCreated(intake);
+      onCreated(intake, choice);
     } catch (e) {
       // 422 = 输入把关没通过（闲聊、太短）：只提示，内容留在输入框里改
       if (e instanceof ApiError && e.status === 422) setHint(e.message);
@@ -148,6 +193,7 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake) => void }) {
             )}
           </div>
         </div>
+        {user && <WriteOptions value={choice} onChange={setChoice} />}
         {hint && (
           <p role="status" className="mt-3 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm leading-6 text-warning">
             {hint}
@@ -176,13 +222,13 @@ export function Workspace({ taskId, replay }: { taskId: string | null; replay?: 
     return () => window.clearInterval(timer);
   }, [load, viewer]);
 
-  function openIntake(intake: Intake) {
+  function openIntake(intake: Intake, choice: WriteChoice) {
     setLaunch({ intake, pending: true });
     window.location.hash = `#/tasks/${intake.id}`;
     load();
     const settle = (error?: string) =>
       setLaunch((current) => current?.intake.id === intake.id ? { intake, pending: false, error } : current);
-    api.startDraft(intake.id, "doubao", undefined, true)
+    api.startDraft(intake.id, "doubao", undefined, true, choice)
       .then(() => settle(), (e: Error) => settle(e.message));
   }
 

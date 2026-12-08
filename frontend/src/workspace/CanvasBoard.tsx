@@ -61,8 +61,11 @@ function NodeCard({
     typeof node.meta?.outputLabel === "string"
       ? node.meta.outputLabel
       : undefined;
-  const status =
-    typeof node.meta?.statusLabel === "string"
+  // 大纲确认闸：规划节点停在“待确认”，红色提醒
+  const review = node.message?.code === "plan.review";
+  const status = review
+    ? "待确认"
+    : typeof node.meta?.statusLabel === "string"
       ? node.meta.statusLabel
       : stateText[node.status];
   return (
@@ -71,6 +74,7 @@ function NodeCard({
         type="button"
         data-node={node.id}
         data-status={node.status}
+        data-review={review || undefined}
         className={"canvas-card" + (compact ? " compact" : "")}
         onClick={() => detail(node)}
         onKeyDown={(e) => {
