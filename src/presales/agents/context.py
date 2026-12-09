@@ -46,6 +46,10 @@ class RunContext:
     """资料多时整理出的三层资料库：规划看各资料概览，写作看总览并按需翻查（替代整份客户原文）。"""
     requirements: list[dict[str, str]] | None = None
     """资料里的具体要求（R1、R2……）：规划逐条分到小节，写作逐条落实。资料多少都有。"""
+    web_ask: Callable[[str], Mapping[str, Any]] | None = None
+    """联网搜索（豆包自带）：大纲后补公开参考用。回放和没配豆包时为 None。"""
+    web_refs: str = ""
+    """联网检索到的公开参考清单（行业公开数据，不是本客户数据）：取参和写作都看。"""
 
     @property
     def logs(self) -> Path:

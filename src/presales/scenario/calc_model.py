@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import importlib
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -119,7 +119,9 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
         测算记录写进项目配置的“测算”：披露档、完整与否、计入/未计入/待补、参数出处、图。
     """
     catalogs = calc_catalog.load()
-    model, record = calc_catalog.assemble(catalogs, calc["rows"], calc["answer"], calc["source"])
+    model, record = calc_catalog.assemble(
+        catalogs, calc["rows"], calc["answer"], calc["source"], calc.get("reference", "")
+    )
     compute = engine(work)
     model, payload, broken = _safe(model, record, compute)
     totals = {
@@ -138,6 +140,7 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
          "类": "成本", "原因": f"大纲判断缺参数：{r.get('理由') or ''}".rstrip("：")}
         for r in calc["rows"]
         if r["判断"] == "缺参数"
+        and not _formulated(str(r["项"]), record["新增项"])
         and ((r["项"] in kinds and kinds[r["项"]]["类"] == "成本")
              or (r.get("新增") and r.get("类") in ("成本", "投资")))
     ]  # fmt: skip
@@ -222,3 +225,10 @@ def summary(record: Mapping[str, Any]) -> str:
             "此后每年净现金流 = 年收益 − 运营费用，回收期和净现值都按现金流算。"
         )
     return "\n".join(lines)
+
+
+def _formulated(name: str, added: Sequence[Mapping[str, Any]]) -> bool:
+    """大纲判了缺参数的项，取参时凭公开参考写成了公式（名称照抄或互相包含）。"""
+    key = calc_rules.plain(name)
+    names = [calc_rules.plain(str(a.get("名称") or "")) for a in added]
+    return any(key and n and (key in n or n in key) for n in names)

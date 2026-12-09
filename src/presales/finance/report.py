@@ -280,7 +280,13 @@ def _parameters(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:
         ("参数", "取值", "单位", "取值依据"),
         [(p["标签"], f"{_num(p['取值'])}", p["单位"], p["出处"]) for p in record["参数"]]
         or [("—", "—", "—", "—")],
-        "标注为假设的取值按行业常见口径取保守值，尽调时逐项替换为项目实测或合同口径。",
+        "标注为假设的取值按行业常见口径取保守值，"
+        + (
+            "标注为公开参考的取值来自行业公开资料或同类项目，不是本项目实际数据，"
+            if any(str(p["出处"]).startswith("公开参考") for p in record["参数"])
+            else ""
+        )
+        + "尽调时逐项替换为项目实测或合同口径。",
     )
     ramp = "、".join(f"{x:.0%}" for x in record["收益爬坡"])
     timing = _table(

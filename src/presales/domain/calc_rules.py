@@ -145,15 +145,33 @@ def derivation_supports(value: float, quotes: Sequence[str], formula: str, sourc
     return sourced and abs(result - value) <= _TOLERANCE * max(1.0, abs(value))
 
 
+def _uses(quotes: Sequence[str], formula: str) -> bool:
+    """推导式里至少有一个数出自这些原文（客户规模不能全由公开参考和常量拼出来）。"""
+    quoted = [n for q in quotes for n in _numbers(q)]
+    return any(
+        abs(q * scale - f) <= 1e-9 * max(1.0, abs(f))
+        for f in _numbers(formula.split("=")[0])
+        for q in quoted
+        for scale in _SCALES
+    )
+
+
 def check_scale(
-    params: Sequence[Mapping[str, Any]], answers: Mapping[str, Mapping[str, Any]], source: str
+    params: Sequence[Mapping[str, Any]],
+    answers: Mapping[str, Mapping[str, Any]],
+    source: str,
+    reference: str = "",
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, str]]]:
     """底线 1：逐个参数收下取值。L3 要有本客户原文；L1、L2 写明出处或假设即可。
+
+    公开参考（联网检索到的行业数据）不是本客户数据：L3 不能直接取它，只能在推导里当单价用，
+    且推导至少用到一句本客户原文（如 60 台 × 公开单价）。用到公开参考的取值，出处前标“公开参考”。
 
     Args:
         params: 要取的参数（参数ID、标签、单位、来源层）。
         answers: 取参代理的回答：参数ID → {"取值", "出处"}。
         source: 本客户资料原文（交底或客户原文）。
+        reference: 公开参考清单（可无）。
 
     Returns:
         (收下的取值：参数ID → {"取值", "出处"}, 待补：[{参数ID, 标签, 原因}])
@@ -172,7 +190,9 @@ def check_scale(
         if quotes and not origin:
             origin = "；".join(quotes)
         cited = [*quotes, *quote_texts(origin)] if origin else quotes
-        cited = [q for q in cited if len(_plain(q)) >= 4 and _plain(q) in _plain(source)]  # noqa: PLR2004
+        cited = [q for q in cited if len(_plain(q)) >= 4]  # noqa: PLR2004
+        own = [q for q in cited if _plain(q) in _plain(source)]
+        public = [q for q in cited if q not in own and reference and _plain(q) in _plain(reference)]
         if formula:
             origin = f"{origin}（推导：{formula}）"
         reason = ""
@@ -181,13 +201,16 @@ def check_scale(
         elif not origin:
             reason = "没有写出处或假设"
         elif param.get("来源层") == "L3" and not (
-            any(quote_supports(float(value), q, source) for q in cited)
-            or (formula and derivation_supports(float(value), cited, formula, source))
-        ):
+            any(quote_supports(float(value), q, source) for q in own)
+            or (formula and _uses(own, formula) and derivation_supports(
+                float(value), own + public, formula, source + "\n" + reference))
+        ):  # fmt: skip
             reason = "客户规模量在本客户资料里找不到对应原文，也推导不出"
         if reason:
             missing.append({"参数ID": pid, "标签": str(param.get("标签") or pid), "原因": reason})
         else:
+            if public and not origin.startswith("公开参考"):
+                origin = f"公开参考：{origin}"
             taken[pid] = {"取值": value, "出处": origin}
     return taken, missing
 

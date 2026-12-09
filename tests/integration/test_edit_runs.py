@@ -153,7 +153,7 @@ def test_two_edits_in_a_row_keep_unticked_sections_and_relock_numbers(tmp_path, 
     _stub_editor(monkeypatch, _NUMBERS, seen)
     answer = json.loads(json.dumps(_SALES[1]))
     answer["参数"]["platform_total_capex"] = {"取值": 1000000, "出处": "原文：“投资改成 100 万”"}
-    monkeypatch.setattr(calc_planner, "plan", lambda ctx, outline: answer)
+    monkeypatch.setattr(calc_planner, "plan", lambda ctx, outline, refs=None: answer)
     job, v2, v2_dir = _edit(deps, v1, "numbers", "投资改成 100 万")
     assert job["version"] == 2 and job["parent_run"] == v1
     plan = json.loads((v2_dir / "workspace" / edits.SAVED).read_text())

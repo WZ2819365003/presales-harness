@@ -127,6 +127,29 @@ def _pretty(text: Any) -> str:
 
 
 def _web_search(run_dir: Path) -> Output:
+    first = _intake_search(run_dir)
+    refs = _json(run_dir / "workspace/logs/web-refs.json")
+    if not isinstance(refs, dict):
+        return first
+    lines = ["## 大纲后补充检索（公开参考，不是客户数据）", ""]
+    lines += ["| 指标 | 数值 | 适用条件 | 来源 |", "|---|---|---|---|"]
+    lines += [
+        f"| {r['指标']} | {r['数值']}{r['单位']} | {r['适用条件']} | {r['来源']} |"
+        for r in refs.get("参考") or []
+    ] or ["| — | 没有查到有来源的数 | — | — |"]
+    ideas = refs.get("建议测算项") or []
+    if ideas:
+        lines += ["", "检索建议补充的测算项：", *(f"- {i['项']}：{i['测算方法']}" for i in ideas)]
+    failed = [t for t, a in (refs.get("检索") or {}).items() if isinstance(a, str)]
+    if failed:
+        lines += ["", f"检索失败的方向：{'、'.join(failed)}"]
+    text = "\n".join(lines)
+    if first.text:
+        text = f"{first.text}\n\n{text}"
+    return Output("1.2", "1", "联网检索", text, "workspace/logs/web-refs.json")
+
+
+def _intake_search(run_dir: Path) -> Output:
     log, source = _search_log(run_dir)
     if not isinstance(log, dict):
         return Output("1.2", "1", "联网检索", None)

@@ -391,6 +391,7 @@ def assemble(
     rows: Sequence[Mapping[str, Any]],
     answer: Mapping[str, Any],
     source: str,
+    reference: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """按大纲的测算项规划和取参回答拼模型，同时过底线 1（客户规模要有本客户原文）。
 
@@ -400,6 +401,7 @@ def assemble(
         answer: 取参代理的回答：{"参数": {参数ID: {"取值", "出处"}}, "新增项": [...],
             "收益爬坡": [...], "爬坡依据": "...", "测算期"/"折现率": {"取值", "出处"}（可无）}。
         source: 本客户资料原文（核对 L3 引用）。
+        reference: 联网检索到的公开参考清单（可无；只能作单价、系数，不能当客户规模）。
 
     Returns:
         (测算模型, 记录)。记录：启用的建议项、新增项、未计入的项及原因、参数取值与出处、
@@ -438,7 +440,7 @@ def assemble(
                     str(p["参数ID"]), {k: p.get(k) for k in ("取值", "出处", "原文", "推导")}
                 )
     wanted = params + [p for item in added for p in item["参数"]]
-    taken, missing = calc_rules.check_scale(wanted, values, source)
+    taken, missing = calc_rules.check_scale(wanted, values, source, reference)
     added, repeated = _repeats(catalogs, ids, added, taken)  # 不进“未计入”：读者看不到重复项
     wanted = params + [p for item in added for p in item["参数"]]
     used = {p["参数ID"] for p in wanted}

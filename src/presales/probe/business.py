@@ -353,13 +353,36 @@ class BusinessView:
     def __init__(self, run_dir: Path) -> None:
         archived = run_dir / "input/intake.json"
         self.inputs = input_nodes(read_json(archived) if archived.is_file() else None)
+        self.refs: Path | None = run_dir / "workspace/logs/web-refs.json"
         self.raw = core.Replica()
         self.previous: core.State | None = None
+
+    def _merge_refs(self) -> None:
+        """大纲后补充检索做完了：联网补充卡改成“已检索”，写上采用了几条公开参考。"""
+        if self.refs is None or not self.refs.is_file():
+            return
+        saved = read_json(self.refs)
+        self.refs = None
+        count, ideas = len(saved.get("参考") or []), len(saved.get("建议测算项") or [])
+        text = f"大纲后检索：公开参考 {count} 条" + (f" · 建议测算项 {ideas} 个" if ideas else "")
+        self.inputs = [
+            _input_node(
+                "web",
+                "联网补充",
+                "done",
+                text,
+                **{k: v for k, v in (node.get("meta") or {}).items() if k != "statusLabel"},
+            )
+            if node["id"] == "web"
+            else node
+            for node in self.inputs
+        ]
 
     def render(self, envelope: dict[str, Any]) -> dict[str, Any]:
         """将执行快照或增量转换为同序号的业务快照或增量。"""
         if self.raw.receive(envelope) != "applied" or self.raw.state is None:
             raise core.FlowError("执行业务树的事件序号不连续")
+        self._merge_refs()
         tree = business_tree(self.raw.state, self.inputs)
         if self.previous is None or envelope["event"]["type"] == "STATE_SNAPSHOT":
             event = {"type": "STATE_SNAPSHOT", "snapshot": tree}

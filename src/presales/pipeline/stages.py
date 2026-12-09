@@ -15,7 +15,7 @@ import itertools
 import statistics
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -33,6 +33,7 @@ from presales.agents import (
     outliner,
     planner,
     viking_shelf,
+    web_refs,
 )
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
@@ -350,6 +351,46 @@ def _metered(generator: Any, ledger: sessions.Ledger, meter: BudgetMeter) -> Any
     return generate
 
 
+def _web_ask(run: _Run, job: Mapping[str, Any]) -> Any:
+    """大纲后补公开参考用的联网搜索，每次调用按写作模型单价记账。
+
+    回放、没配豆包、或本轮关掉（job["web_refs"] 为 False）时返回 None。
+    """
+    if job.get("replay") is not None or job["writer"] != "doubao" or not job.get("web_refs", True):
+        return None
+    try:
+        ark = load_local_ark()
+    except ValueError:
+        return None
+    if ark is None:
+        return None
+    work = run.files.work
+    meter = _meter(run, dict(job))
+    ledger = sessions.Ledger(work, meter)
+    counter = itertools.count(ledger.count(role="web") + 1)
+    lock = threading.Lock()
+
+    def ask(prompt: str) -> Mapping[str, Any]:
+        started = time.time()
+        answer = ark.web_answer(prompt, max_keyword=4)
+        usage = answer.get("usage") or {}
+        tokens = {"input": int(usage.get("input_tokens") or 0),
+                  "output": int(usage.get("output_tokens") or 0)}  # fmt: skip
+        with lock:
+            number = next(counter)
+        try:
+            ledger.record(
+                call=f"联网补充-{number}", role="web", chapter=None, session=None,
+                continued=False, slots={}, message_chars=len(prompt), tokens=tokens, tools=[],
+                seconds=round(time.time() - started, 1), exit=0, replayed=False,
+            )  # fmt: skip
+        except BudgetExceededError:
+            observability.log.warning("budget_crossed_by_web_search")
+        return answer
+
+    return ask
+
+
 def _stage_write(run: _Run) -> dict[str, Any]:
     job = run.files.load()
     work, config = run.files.work, run.deps.config
@@ -379,6 +420,7 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         ctx = RunContext(
             work, job, _saving_event(run), pool, config, paths.engine,
             image_generator=generator, evidence=evidence, customer_text=customer_text,
+            web_ask=_web_ask(run, job),
         )  # fmt: skip
         roles = (
             read_json(run.files.run_dir / "input/intake.json").get("roles") or {} if blocks else {}
@@ -403,12 +445,16 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         if job.get("edit"):
             chosen = _edit(run, ctx, chosen, job)
         _apply_tier(run, job, chosen.tier)
-        answer = calc_planner.plan(ctx, chosen)
+        # 大纲定了测算项和缺口：联网补公开参考（单价、系数、客户点名要的行业资料），再取参
+        refs = web_refs.search(ctx, chosen, brief, [a for a in asks if a], ctx.web_ask)
+        ctx.web_refs = web_refs.text(refs or {})
+        answer = calc_planner.plan(ctx, chosen, refs)
         calc = None
         if answer is not None:
             source = customer_text or str(job.get("brief") or "")
             source = calc_planner.with_notes(source, job)  # 历次测算意见也算出处
-            calc = {"rows": chosen.calc, "answer": answer, "source": source}
+            calc = {"rows": chosen.calc, "answer": answer, "source": source,
+                    "reference": ctx.web_refs}  # fmt: skip
         prepared = materials.prepare(work, job, run.event, paths.engine, chosen.chapters, calc)
         if (job.get("edit") or {}).get("calc_added"):  # 本轮改了测算：核对意见落到了参数上
             record = prepared.project_config.get("测算") or {}

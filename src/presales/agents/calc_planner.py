@@ -10,6 +10,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from presales.agents import web_refs
 from presales.agents.context import RunContext
 from presales.agents.planner import PLAN_SESSION
 from presales.domain import calc_rules, messages
@@ -96,16 +97,55 @@ def _added_text(outline: Outline) -> str:
     return "\n".join(lines) + "\n"
 
 
-def plan(ctx: RunContext, outline: Outline) -> dict[str, Any] | None:
-    """取测算参数。没有启用的测算项（没有测算章、或回放沿用老模板）返回 None。"""
-    if not outline.enabled() and not outline.added():
+_REFERENCE = """
+联网检索到的公开参考（行业公开资料，不是本客户数据）：
+{rows}
+
+用公开参考的规则：
+- 单价、损失率、故障降幅、费用比例、单台费用这类 L1、L2 参数，可以取上面的数，
+  “出处”逐字摘录对应的整行（含来源和适用条件）；适用条件和本项目差得远的不要用。
+- 客户规模（L3：台数、产量、工时，以及客户自己的投资总额、费用总额）仍只能取自本客户资料，
+  不能把公开参考的数当成客户的数。客户的总额资料里没有时，可以推导：
+  “原文”同时摘本客户资料里的规模句和公开参考的单价行，“推导”写 客户规模 × 公开单价。
+- 公开参考也找不到依据的，照样给 null，缺口留着，不要为了算出结果去估。
+{gaps}"""
+
+
+def _reference_text(outline: Outline, refs: Mapping[str, Any] | None) -> str:
+    """有公开参考时：参考清单、用法，以及大纲判了缺参数的项和检索建议的测算项（有依据才写）。"""
+    rows = web_refs.text(refs or {})
+    if not rows:
+        return ""
+    lacking = [r for r in outline.calc if r["判断"] == "缺参数"]
+    extra = [f"- {r['项']}（{r.get('类') or '建议项'}）：{r['理由']}" for r in lacking]
+    ideas = web_refs.ideas_text(refs or {})
+    gaps = ""
+    if extra or ideas:
+        gaps = (
+            "\n下面这些项大纲因缺数据没有启用，或是检索建议补充的测算项：确属本项目、"
+            "且本客户资料加公开参考足以支撑的，写成公式放进“新增项”（“名称”照抄）；"
+            "支撑不了的不写。\n" + "\n".join([*extra, *ideas.splitlines()])
+        )
+    return _REFERENCE.format(rows=rows, gaps=gaps)
+
+
+def plan(
+    ctx: RunContext, outline: Outline, refs: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """取测算参数。没有启用的测算项（没有测算章、或回放沿用老模板）返回 None。
+
+    refs 是大纲后联网检索到的公开参考（见 web_refs）：可作单价、系数，并让大纲判了缺参数的项
+    有机会写成公式。
+    """
+    reference = _reference_text(outline, refs)
+    if not outline.calc or (not outline.enabled() and not outline.added() and not reference):
         return None
     saved = ctx.work / SAVED
     if saved.is_file():
         return read_json(saved)
     catalogs = calc_catalog.load()
     detail = calc_catalog.detail(catalogs, outline.enabled())
-    head = _TASK.format(detail=detail, added=_added_text(outline))
+    head = _TASK.format(detail=detail, added=_added_text(outline)) + reference
     notes = calc_notes(ctx.job)
     if notes:  # 改稿轮：按用户历次测算意见重新取参，意见优先于原资料，新意见覆盖旧意见
         head += (

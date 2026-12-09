@@ -92,7 +92,7 @@ def _resources(rows: Any, cited: Sequence[str]) -> tuple[list[ResourceRow], str]
             for c in cells
         ):
             continue
-        links = _cited_links(row.get("来源") or [], cited)
+        links = cited_links(row.get("来源") or [], cited)
         origin = "联网检索" if links else "估算"
         basis = str(row.get("依据") or "").strip().rstrip("。.；;")
         lead = (
@@ -114,15 +114,16 @@ def _resources(rows: Any, cited: Sequence[str]) -> tuple[list[ResourceRow], str]
     return found, f"采用 {len(found)} 行"
 
 
-def _host(url: str) -> str:
-    host = (urlsplit(url).hostname or "").lower()
-    return host.removeprefix("www.")
+def host(url: str) -> str:
+    """网址的站点名（去掉 www.）。"""
+    name = (urlsplit(url).hostname or "").lower()
+    return name.removeprefix("www.")
 
 
-def _cited_links(listed: Any, cited: Sequence[str]) -> list[str]:
+def cited_links(listed: Any, cited: Sequence[str]) -> list[str]:
     """模型列的来源常被截成网站首页：按网站对上搜索实际引用的网页，返回那些完整链接。"""
-    hosts = {_host(str(u)) for u in listed if isinstance(listed, list)} - {""}
-    return [u for u in cited if _host(u) in hosts]
+    hosts = {host(str(u)) for u in listed if isinstance(listed, list)} - {""}
+    return [u for u in cited if host(u) in hosts]
 
 
 def fill(draft: Draft, ask: WebAsk) -> tuple[Draft, dict[str, Any] | None]:
