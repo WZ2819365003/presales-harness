@@ -69,11 +69,20 @@ class UnitBudget:
     min_inline_figures: int = 0
 
 
+DEPTH = {
+    "简版": "本档给决策者看：方法点到名称和判断依据即可，每节一两句讲清怎么做。",
+    "中版": "本档给推进沟通：方法写清步骤和关键指标。",
+    "详版": "本档给技术交流：方法写到计算方法、数据要求、验证方式和可参考的标准规范。",
+}
+"""三档都写方法，区别是颗粒度。"""
+
+
 def plan_prompt(
     brief: str,
     sections: Mapping[str, Sequence[Any]],
     budget: UnitBudget,
     requirements: Sequence[Mapping[str, str]] = (),
+    tier: str | None = None,
 ) -> str:
     """规划代理的提示词。
 
@@ -83,6 +92,7 @@ def plan_prompt(
         budget: 篇幅目标、各叙述节单元体量与参数。
         requirements: 不再使用（具体要求改在规划之后单独分配，见 assignment_prompt），
             保留参数兼容旧调用。
+        tier: 大纲定下的档位；决定方法写到多细，不决定写不写方法。
     """
     rules, sizes, target = budget.rules, budget.sizes, budget.target
     rows = "\n".join(f"- {key}《{u[0]}》：{u[3]}" for key, u in sections.items())
@@ -94,6 +104,7 @@ def plan_prompt(
         if budget.min_inline_figures
         else ""
     )
+    depth = DEPTH.get(tier or "", DEPTH["中版"])
     return f"""客户交底：
 {brief}
 
@@ -110,7 +121,12 @@ def plan_prompt(
 内容重、决策关键的小节多分单元。只有 1 个单元的小节不加三级标题，单元列表只写 1 项。
 测算小节不列单元。
 {figure_note}要求：要点 8 至 16 个；每个要点只有一个主述小节；每个小节至少主述一个要点；
-须展开写到对象、判据、责任方、产物或异常处置这一层，不写空泛原则；
+交底里贯穿全文的约束（安全边界、控制权、使用限制、暂停条件之类）也列成要点，由最相关的一个小节写全，
+其他小节需要时一句带过；各节须展开写本节独有的信息，相邻小节不重复同一组事实。
+须展开至少一条写到方法层：这件事具体怎么做（数据怎么采、基线怎么算、窗口或对象怎么识别、效果怎么核验、看哪些指标），
+方法可用行业通行做法，项目参数只用交底里的。{depth}
+单元标题是客户读到的三级标题：用行业说法点明这一单元讲什么，不用内部过程词堆砌，
+如写“数据采集与校核方法”，不写“数据采集放行口径”。
 内容里出现的数字必须在交底原文中出现过。字符串内不用英文双引号。"""  # noqa: E501
 
 

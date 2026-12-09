@@ -141,3 +141,14 @@ def test_readable_swaps_section_keys_for_titles_but_keeps_numbers():
     assert plan.readable("由 21 说明点表", heads) == "由“现状”说明点表"
     assert plan.readable("见 21 节", heads) == "见“现状”"
     assert plan.readable("由 51 个站点分摊 62 万 kWh", heads) == "由 51 个站点分摊 62 万 kWh"
+
+
+def test_every_tier_asks_for_method_depth_at_its_own_grain():
+    budget = plan.UnitBudget(20000, {"11": 900}, __import__("presales.config", fromlist=["x"])
+                             .load_config().length)  # fmt: skip
+    prompts = {t: plan.plan_prompt("交底", {"11": ("现状", "", 1, "写现状")}, budget, tier=t)
+               for t in ("简版", "中版", "详版")}  # fmt: skip
+    for tier, text in prompts.items():
+        assert "方法层" in text, tier
+        assert plan.DEPTH[tier] in text
+    assert len({plan.DEPTH[t] for t in prompts}) == 3

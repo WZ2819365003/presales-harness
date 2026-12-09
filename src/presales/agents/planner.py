@@ -208,7 +208,7 @@ def make_plan(ctx: RunContext, sections: Mapping[str, Sequence[Any]], budget: Un
         return saved
     ctx.event("规划", "统稿规划开始", ag=ag.step_started(ag.PLAN, sections=keys))
     # 规划只管全文分工；资料里的具体要求等规划定稿后单独分配（见 assign_requirements）
-    head = plan.plan_prompt(brief, sections, budget)
+    head = plan.plan_prompt(brief, sections, budget, tier=ctx.job.get("tier_planned"))
     revision = _revision(ctx.work, ctx.job.get("outline_feedback"))
     if revision:
         ctx.event("规划", "按用户意见修改大纲", ctx.job.get("outline_feedback"))
