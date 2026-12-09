@@ -2,7 +2,7 @@ import { Download, History, LoaderCircle, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { api, type Intake, type RunDetail } from "../api";
+import { api, type EditPlan, type Intake, type RunDetail } from "../api";
 import { clock } from "../demo/replay";
 import { liveState, type LiveState } from "../run/live";
 import { filesAtCursor, replayFrames } from "../flowtree/boardReplay";
@@ -160,6 +160,109 @@ function OutlineAnswer({ id, onSent }: { id: string; onSent: () => void }) {
   );
 }
 
+/** 已交付的一版：写修改意见，开一轮改稿（AI 先拟修改单，确认后才改）。 */
+function EditFeedback({ id }: { id: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const send = (text: string) => {
+    if (!text.trim()) return;
+    setBusy(true);
+    setError("");
+    api.edit(id, text.trim()).then(
+      (r) => { window.location.hash = `#/tasks/${r.id}`; },
+      (e: Error) => { setError(e.message); setBusy(false); },
+    );
+  };
+  return (
+    <>
+      {error && <p role="alert" className="mb-2 text-sm text-destructive">没有提交：{error}</p>}
+      <Composer
+        busy={busy}
+        placeholder="写修改意见，比如“投资改成 100 万”“第三章写保守一点”“加一节安全防护”。AI 先列出要改的节给你确认"
+        onSend={(text) => send(text)}
+      />
+    </>
+  );
+}
+
+/** 修改单待确认：列出要改的节，用户可以取消勾选（必做项除外），确认后开始改稿。 */
+function EditAnswer({ id, onSent }: { id: string; onSent: () => void }) {
+  const [plan, setPlan] = useState<EditPlan | null>(null);
+  const [dropped, setDropped] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.editPlan(id).then(setPlan, (e: Error) => setError(e.message));
+  }, [id]);
+  const toggle = (key: string) =>
+    setDropped((d) => (d.includes(key) ? d.filter((k) => k !== key) : [...d, key]));
+  const confirm = () => {
+    setBusy(true);
+    setError("");
+    api.retry(id, null, undefined, dropped).then(onSent, (e: Error) => { setError(e.message); setBusy(false); });
+  };
+  const kept = plan ? plan.改动.filter((i) => i.必做 || !dropped.includes(i.节)).length : 0;
+  return (
+    <div className="rounded-2xl border border-border bg-card/95 p-5 shadow-lg backdrop-blur">
+      <div className="mb-3 flex items-baseline justify-between gap-4">
+        <h2 className="text-sm font-medium">修改单</h2>
+        {plan && <span className="text-xs text-muted-foreground">要改 {kept} 节{plan.删除.length > 0 && `，删去 ${plan.删除.join("、")}`}</span>}
+      </div>
+      {!plan && !error && <p className="text-sm text-muted-foreground">正在读取修改单……</p>}
+      {plan && (
+        <>
+          <p className="text-sm">{plan.摘要 || plan.意见}</p>
+          {plan.覆盖 && <p className="mt-1 text-xs text-muted-foreground">与之前的意见冲突处按这次的为准：{plan.覆盖}</p>}
+          {plan.测算 && <p className="mt-1 text-xs text-muted-foreground">测算口径按意见重算：{plan.测算}</p>}
+          {plan.结构 && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              结构调整后：{plan.结构.章.map((c) => c.标题).join(" / ")}
+            </p>
+          )}
+          {plan.建议重跑 && (
+            <p className="mt-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
+              这次改动超过原方案一半的节，整份重新生成可能更省事；仍可以确认按修改单局部改。
+            </p>
+          )}
+          <ul className="mt-3 max-h-56 space-y-1.5 overflow-y-auto pr-1">
+            {plan.改动.map((item) => (
+              <li key={item.节}>
+                <label className={cn("flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm", !item.必做 && "cursor-pointer hover:bg-white/[0.04]")}>
+                  <input
+                    type="checkbox"
+                    className="mt-1 accent-[var(--color-primary)]"
+                    checked={item.必做 || !dropped.includes(item.节)}
+                    disabled={item.必做 || busy}
+                    onChange={() => toggle(item.节)}
+                  />
+                  <span className="min-w-0">
+                    <span className="font-medium">{item.节} {item.动作}</span>
+                    {item.依赖.length > 0 && <span className="ml-2 text-xs text-muted-foreground">等 {item.依赖.join("、")} 改完</span>}
+                    {item.必做 && <span className="ml-2 text-xs text-muted-foreground">必做</span>}
+                    <span className="block text-muted-foreground">{item.要求}</span>
+                    {item.理由 && <span className="block text-xs text-muted-foreground/80">{item.理由}</span>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+      <div className="mt-4 flex justify-end">
+        <button
+          type="button"
+          disabled={!plan || busy}
+          onClick={confirm}
+          className="rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+        >
+          {busy ? "提交中……" : "确认修改"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function RunTask({ id }: { id: string }) {
   const [round, setRound] = useState(0);
   const board = useRunBoard(id, round);
@@ -183,8 +286,10 @@ function RunTask({ id }: { id: string }) {
   // 每出一张图刷新一次，配图节点的缩略图逐张出现
   const drawn = board.events.filter((e) => e.ag?.name === "figure").length;
   const reviewing = meta?.status === "outline_review";
-  const tone = !meta ? "idle" : reviewing ? "warn" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
-  const label = !meta ? "读取中" : reviewing ? "待确认大纲" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
+  const editing = meta?.status === "edit_review";
+  const tone = !meta ? "idle" : reviewing || editing ? "warn" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
+  const label = !meta ? "读取中" : reviewing ? "待确认大纲" : editing ? "待确认修改单" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
+  const title = (meta?.name ?? id) + (meta?.version && meta.version > 1 ? `（第 ${meta.version} 版）` : "");
   return (
     <TaskFrame
       toolbar={board.terminal && meta?.events.some(e => e.ag) && tab === "board" && (
@@ -192,7 +297,7 @@ function RunTask({ id }: { id: string }) {
           <a href={`#/tasks/${id}/replay`}><History size={15} />从头回放</a>
         </div>
       )}
-      title={meta?.name ?? id}
+      title={title}
       status={{ label, tone }}
       tab={tab}
       setTab={setTab}
@@ -201,7 +306,11 @@ function RunTask({ id }: { id: string }) {
       result={meta ? <RunResult id={id} state={state} /> : null}
       footer={reviewing
         ? <OutlineAnswer id={id} onSent={() => setRound((r) => r + 1)} />
-        : <Composer disabledNote="修改要求（比如“第三章写保守一点”）在第一版之后开放" />}
+        : editing
+          ? <EditAnswer id={id} onSent={() => setRound((r) => r + 1)} />
+          : meta?.status === "delivered" && !meta.replay
+            ? <EditFeedback id={id} />
+            : <Composer disabledNote="修改意见在这一版交付后开放（比如“第三章写保守一点”）" />}
     />
   );
 }

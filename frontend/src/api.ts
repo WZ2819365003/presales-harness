@@ -102,6 +102,21 @@ export type RunDetail = {
   cost: { estimate: number | null; spent: number; budget: number };
   replay?: { source: string };
   experiment?: string;
+  /** 改稿轮：第几版、上一版是哪一轮。 */
+  version?: number;
+  parent_run?: string;
+};
+/** 修改单里的一项：改哪一节、怎么改、为什么；必做项不能取消。 */
+export type EditItem = { 节: string; 动作: string; 要求: string; 理由: string; 依赖: string[]; 必做?: boolean };
+export type EditPlan = {
+  意见: string;
+  摘要: string;
+  覆盖: string;
+  测算: string | null;
+  结构: { 章: { 标题: string; 节: string[][] }[] } | null;
+  删除: string[];
+  改动: EditItem[];
+  建议重跑: boolean;
 };
 export type RunRow = {
   id: string;
@@ -240,9 +255,13 @@ export const api = {
   outputs: (id: string) => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`),
   run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
   diagnosis: (id: string) => call<{ markdown: string }>(`/api/runs/${encodeURIComponent(id)}/diagnosis`),
-  /** 续跑。等大纲确认时 feedback 是对大纲的意见，空 = 照原大纲开写。 */
-  retry: (id: string, budget: number | null, feedback?: string) =>
-    call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget, feedback: feedback || null })),
+  /** 续跑。等大纲确认时 feedback 是对大纲的意见，空 = 照原大纲开写；等修改单确认时 dropped 是取消勾选的节。 */
+  retry: (id: string, budget: number | null, feedback?: string, dropped?: string[]) =>
+    call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget, feedback: feedback || null, dropped: dropped ?? [] })),
+  /** 对已交付的一版提修改意见：开一轮改稿，AI 先拟修改单。 */
+  edit: (id: string, feedback: string) =>
+    call<{ id: string; status: string; version: number }>(`/api/runs/${id}/edits`, json("POST", { feedback })),
+  editPlan: (id: string) => call<EditPlan>(`/api/runs/${id}/edit-plan`),
 };
 
 // 每个整理单提交时选的篇幅、模型等，确认开跑时要用；存在浏览器里（读写失败就用默认值）。

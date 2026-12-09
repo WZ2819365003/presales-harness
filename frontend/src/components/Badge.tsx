@@ -17,6 +17,7 @@ const LABELS: Record<string, [string, string]> = {
   error: ["失败", "fail"],
   budget_halted: ["因预算暂停", "pending"],
   outline_review: ["待确认大纲", "pending"],
+  edit_review: ["待确认修改单", "pending"],
 };
 
 export function Badge({ status }: { status: string }) {

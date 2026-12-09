@@ -14,6 +14,7 @@ from presales.agents.context import FINANCE_KIND, EventFn, RunContext, SectionSp
 from presales.agents.prompts import WRITER_SYSTEM
 from presales.config import AppConfig
 from presales.domain import length as length_rules
+from presales.domain import messages
 from presales.domain import plan as plan_rules
 from presales.domain import run_events as ag
 from presales.domain.evidence import SectionEvidence, compile_sections
@@ -24,6 +25,7 @@ from presales.gates import minimums
 from presales.llm import openviking
 from presales.publish import assemble
 from presales.runtime import harness, opencode, sessions
+from presales.scenario import edits as edit_rules
 from presales.scenario import outline as outlines
 from presales.scenario import retrieval, template
 from presales.settings import Settings, StorageKind
@@ -43,6 +45,16 @@ class InvalidPayloadError(ValueError):
 
 class OutlineReviewError(RuntimeError):
     """打开了大纲确认闸：规划已存进写作检查点，停下等用户确认（不配图、不写正文）。"""
+
+    status = "outline_review"
+    message = "大纲待确认：看过大纲后，同意或写下修改意见再开写。"
+
+
+class EditReviewError(OutlineReviewError):
+    """改稿轮拟好了修改单：停下等用户确认（勾掉不想改的项），确认后才改。"""
+
+    status = "edit_review"
+    message = "修改单待确认：看过要改的节，勾掉不想改的项后确认，才开始改稿。"
 
 
 def outline_pending(job: Mapping[str, Any]) -> bool:
@@ -372,9 +384,13 @@ def write_waves(
         raise OutlineReviewError("大纲待确认")
     evidence = _section_evidence(ctx, value, headings, resume)
     need = _figure_need(ctx, floor, value, budget)
+    changes = _edit_items(ctx)
     waves: dict[int, list[str]] = {}
-    for key in materials:
-        waves.setdefault(int(key[1:]), []).append(key)
+    if changes is not None:  # 改稿轮：不改的节第 0 批直接复用，要改的节按依赖分批
+        waves = edit_rules.edit_waves(list(materials), list(changes.values()))
+    else:
+        for key in materials:
+            waves.setdefault(int(key[1:]), []).append(key)
     # 分工定了、复用哪些批次也定了（检查点和会话已核对）：这是本次写作尝试的起点
     ctx.event(
         "分工",
@@ -400,7 +416,7 @@ def write_waves(
             jobs = {}
             for key in waves[order]:
                 spec = _section_spec(key, materials[key], value, budget, need.get(key, 0))
-                done = [bodies[k] for k in sorted(bodies) if k[0] == key[0]]
+                done = [bodies[k] for k in sorted(bodies) if k[0] == key[0] and k != key]
                 others = [cards[k] for k in sorted(cards) if k[0] != key[0]]
                 # 全部事实都看得到之后，分工也给完整版：每个要点由哪节主述、哪些节指回
                 extra = {"分工": plan_rules.division(value, key, headings)}
@@ -415,6 +431,8 @@ def write_waves(
                     ).strip()
                 if others:
                     extra["定稿摘要"] = plan_rules.board_text(others)
+                if changes is not None and key in changes:
+                    extra[messages.HEAD] = _edit_head(ctx, key, headings[key], changes[key])
                 jobs[key] = pool.submit(writer.write_section, ctx, spec, done, extra)
             for key, future in jobs.items():
                 bodies[key] = future.result()
@@ -432,7 +450,7 @@ def write_waves(
         key: _section_spec(key, materials[key], value, budget, need.get(key, 0))
         for key in materials
     }
-    if _supplement(ctx, specs, bodies):
+    if changes is None and _supplement(ctx, specs, bodies):  # 改稿轮不补写：没勾选的节一字不动
         _save_waves(ctx, value, (bodies, cards), finished_waves, complete=True)
     return bodies
 
@@ -567,6 +585,27 @@ def _section_evidence(
         ),
     )
     return records
+
+
+def _edit_items(ctx: RunContext) -> dict[str, dict[str, Any]] | None:
+    """改稿轮确认后要改的节（节号 → 改动）；不是改稿轮返回 None。"""
+    path = ctx.work / edit_rules.EDITS
+    if not ctx.job.get("edit") or not path.is_file():
+        return None
+    return {item["节"]: item for item in read_json(path)["改动"]}
+
+
+def _edit_head(ctx: RunContext, key: str, heading: str, item: Mapping[str, Any]) -> str:
+    """改稿的写作指令：定点修订带上原稿，只改要求涉及的地方；重写、新写按要求写整节。"""
+    base = ctx.logs / f"section-{key}.base.json"
+    if item["动作"] == "定点修订" and base.is_file():
+        return (
+            f"按用户意见修订：## {heading}\n修改要求：{item['要求']}\n\n"
+            "在下面的原稿上只改修改要求涉及的句子、表格或数字，其余句子、标题、表格和图位标记原样保留，"
+            "返回完整小节。\n\n原稿：\n" + read_json(base)["body"]
+        )
+    verb = "重写" if item["动作"] == "重写本节" else "撰写"
+    return f"现在{verb}：## {heading}\n按用户意见，要求：{item['要求']}"
 
 
 WAVE_CHECKPOINT = "logs/checkpoint-waves.json"

@@ -177,6 +177,8 @@ def _cached_body(ctx: RunContext, spec: SectionSpec) -> tuple[str | None, list[s
     if not saved_path.is_file():
         return None, []
     body = json.loads(saved_path.read_text())["body"]
+    if ctx.job.get("edit"):
+        return body, []  # 改稿轮：没勾选的节一字不动，不按新口径重查
     problems = check_section(ctx.work, spec, body, ctx.config.writing)
     return (body, []) if not problems else (None, problems)
 

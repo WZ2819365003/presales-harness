@@ -39,6 +39,7 @@ from presales.pipeline.stages import (
     ReplaySource,
     RunFiles,
     StageDeps,
+    create_edit_run,
     create_run,
     estimate_cost,
     requeue_failed,
@@ -49,6 +50,7 @@ from presales.probe.journal import catch_up
 from presales.probe.replay import board_replay
 from presales.provenance import stamp
 from presales.runtime.sessions import Ledger
+from presales.scenario import edits as edit_rules
 from presales.service import input_gate
 from presales.service.auth import Accounts
 from presales.service.auth_routes import mount_auth
@@ -150,6 +152,14 @@ class RetryIn(BaseModel):
     budget_yuan: float | None = Field(default=None, gt=0, le=1000)
     feedback: str | None = Field(default=None, max_length=4000)
     """等大纲确认时：对大纲的意见；空 = 照原大纲开写。"""
+    dropped: list[str] = Field(default_factory=list, max_length=81)
+    """等修改单确认时：用户取消勾选的节号。"""
+
+
+class EditIn(BaseModel):
+    """对已交付的一版提修改意见：开一轮改稿，先拟修改单等确认。"""
+
+    feedback: str = Field(min_length=1, max_length=4000)
 
 
 def _replay_source(services: Services, replay: ReplayIn) -> ReplaySource:
@@ -560,13 +570,35 @@ def create_app(services: Services) -> FastAPI:
     def retry(run_id: str, request: Request, body: RetryIn | None = None) -> dict[str, Any]:
         budget = body.budget_yuan if body else None
         feedback = body.feedback if body else None
+        dropped = body.dropped if body else []
         run_dir = seen_dir(request, run_id, edit=True)
         try:
-            job = requeue_failed(deps, run_id, run_dir, budget, feedback)
+            job = requeue_failed(deps, run_id, run_dir, budget, feedback, dropped)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         services.enqueue(run_id)
         return {"id": run_id, "status": job["status"]}
+
+    @app.post("/api/runs/{run_id}/edits", status_code=202)
+    def submit_edit(run_id: str, body: EditIn, request: Request) -> dict[str, Any]:
+        parent_dir = seen_dir(request, run_id, edit=True)
+        if RunFiles(parent_dir).load().get("replay"):
+            raise HTTPException(409, "录制回放不调用模型，不能改稿。")
+        new_id = new_run_id(datetime.now().astimezone(), os.urandom(10))
+        try:
+            job = create_edit_run(deps, run_id, new_id, body.feedback.strip(), stamp(deps.config))
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        services.enqueue(new_id)
+        return {"id": new_id, "status": job["status"], "version": job["version"]}
+
+    @app.get("/api/runs/{run_id}/edit-plan")
+    def edit_plan(run_id: str, request: Request) -> dict[str, Any]:
+        run_dir = seen_dir(request, run_id)
+        path = run_dir / "workspace" / edit_rules.SAVED
+        if not path.is_file():
+            raise HTTPException(404, "这一轮还没有修改单。")
+        return read_json(path)
 
     @app.get("/api/runs/{run_id}/events")
     def events(

@@ -3,7 +3,7 @@ import { api, type RunDetail, type RunEvent } from "../api";
 import { useReplay } from "../demo/useReplay";
 import { eventTime, liveState } from "./live";
 
-export const TERMINAL = ["delivered", "failed", "budget_halted", "outline_review"];
+export const TERMINAL = ["delivered", "failed", "budget_halted", "outline_review", "edit_review"];
 
 /**
  * 一轮运行的看板数据：先收历史事件再接实时；进行中实时跟随，已结束停在终点、可回放。

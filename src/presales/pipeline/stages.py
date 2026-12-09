@@ -15,7 +15,7 @@ import itertools
 import statistics
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -25,7 +25,15 @@ from typing import Any
 from sqlalchemy.orm import sessionmaker
 
 from presales import observability
-from presales.agents import calc_planner, corrections, library, outliner, planner, viking_shelf
+from presales.agents import (
+    calc_planner,
+    corrections,
+    editor,
+    library,
+    outliner,
+    planner,
+    viking_shelf,
+)
 from presales.agents.context import RunContext
 from presales.config import AppConfig, token_prices
 from presales.domain import length as length_rules
@@ -37,7 +45,7 @@ from presales.gates import sections as sections_gate
 from presales.llm import mini_bridge, openviking
 from presales.llm.gateway import StreamObserver, serve_gateway
 from presales.llm.local_ark import known_keys, load_local_ark
-from presales.pipeline import materials
+from presales.pipeline import materials, revision
 from presales.publish import assemble
 from presales.report import diagnose
 from presales.runtime import opencode, replay, sessions
@@ -48,6 +56,7 @@ from presales.runtime.budget import (
     Limits,
     MemoryDailySpend,
 )
+from presales.scenario import edits as edit_rules
 from presales.scenario import outline as outlines
 from presales.settings import Settings
 from presales.storage import stage_store
@@ -62,12 +71,13 @@ from presales.storage.run_sync import sync_model_calls, sync_run
 STAGES = ("write", "publish", "diagnose")
 BUDGET_HALTED = "budget_halted"
 OUTLINE_REVIEW = "outline_review"
+EDIT_REVIEW = "edit_review"
 STAGE_STATUS = {"write": "writing", "publish": "publishing", "diagnose": "diagnosing"}
 QUEUED, DELIVERED, FAILED = "queued", "delivered", "failed"
-TERMINAL = (DELIVERED, FAILED, BUDGET_HALTED, OUTLINE_REVIEW)
+TERMINAL = (DELIVERED, FAILED, BUDGET_HALTED, OUTLINE_REVIEW, EDIT_REVIEW)
 CONTEXT_MODES = ("auto", "library", "full", "openviking")
 """资料用法：auto 资料超过整理上限才建资料库；library 总建；full 不建，整份客户原文。"""
-RETRYABLE = (FAILED, BUDGET_HALTED, OUTLINE_REVIEW)
+RETRYABLE = (FAILED, BUDGET_HALTED, OUTLINE_REVIEW, EDIT_REVIEW)
 END_LABEL = "结束"
 REPLAY_CASSETTE = "replay-cassette.jsonl"
 _CHECKPOINT = "logs/checkpoint-write.json"
@@ -390,11 +400,15 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         brief = shelf.planner_brief() if shelf is not None else customer_text or job["brief"]
         asks = [str(row.get("text") or "") for row in ctx.requirements or []]
         chosen = outliner.make_outline(ctx, brief, [a for a in asks if a])
+        if job.get("edit"):
+            chosen = _edit(run, ctx, chosen, job)
         _apply_tier(run, job, chosen.tier)
         answer = calc_planner.plan(ctx, chosen)
         calc = None
         if answer is not None:
             source = customer_text or str(job.get("brief") or "")
+            if (job.get("edit") or {}).get("calc"):  # 用户意见里给的测算口径也算出处
+                source += "\n\n" + calc_planner.NOTE_TITLE + job["edit"]["calc"]
             calc = {"rows": chosen.calc, "answer": answer, "source": source}
         prepared = materials.prepare(work, job, run.event, paths.engine, chosen.chapters, calc)
         written = materials.write_all(ctx, store, paths, prepared)
@@ -506,16 +520,16 @@ def run_next_stage(deps: StageDeps, run_id: str, run_dir: Path) -> str | None:
         # 已被新的尝试接管：什么都不写（不记失败、不改状态），交给 Worker 安静退出
         observability.log.warning("stale_attempt_stopped", stage=stage, attempt=attempt)
         raise
-    except materials.OutlineReviewError as error:
-        message = "大纲待确认：看过大纲后，同意或写下修改意见再开写。"
+    except materials.OutlineReviewError as error:  # 大纲确认闸、改稿修改单：停下等用户确认
+        message, status = error.message, error.status
         with deps.db.begin() as session:
             stage_store.end_stage(
-                session, run_id, stage, _now(), {"error": message, "outline_review": True}, attempt
+                session, run_id, stage, _now(), {"error": message, status: True}, attempt
             )
         _sync_paused_calls(run)
         run.terminal(
-            OUTLINE_REVIEW, END_LABEL, message,
-            ag=ag.run_error(message, "outline_review"), error=message, retry_phase=stage,
+            status, END_LABEL, message,
+            ag=ag.run_error(message, status), error=message, retry_phase=stage,
         )  # fmt: skip
         raise StageFailedError(message) from error
     except BudgetExceededError as error:
@@ -795,19 +809,57 @@ def create_run(
     return files.load()
 
 
+_PARENT_ONLY = (
+    "id", "created", "events", "status", "error", "retry_phase", "filename", "material_path",
+    "figure_count", "minimums", "tier_delivered", "estimate", "edit", "experiment",
+)  # fmt: skip
+"""只属于上一版这一轮的字段：改稿轮不继承。"""
+
+
+def create_edit_run(
+    deps: StageDeps, parent_id: str, run_id: str, feedback: str, stamp: dict[str, Any]
+) -> dict[str, Any]:
+    """按修改意见开一轮改稿：复制上一版的运行目录，挂在上一版下面，排队等拟修改单。
+
+    Raises:
+        ValueError: 上一版还没交付（没有可改的 Word）。
+    """
+    parent_dir = deps.settings.projects_dir / parent_id
+    parent = RunFiles(parent_dir).load()
+    if parent.get("status") != DELIVERED or not parent.get("filename"):
+        raise ValueError("只有已交付的版本可以提修改意见。")
+    run_dir = deps.settings.projects_dir / run_id
+    revision.copy_parent(parent_dir, run_dir)
+    job = {k: v for k, v in parent.items() if k not in _PARENT_ONLY}
+    job.update(
+        id=run_id,
+        created=_now().isoformat(timespec="seconds"),
+        events=[],
+        status=QUEUED,
+        parent_run=parent_id,
+        version=int(parent.get("version") or 1) + 1,
+        edit={"feedback": feedback, "history": revision.history(parent)},
+        **stamp,
+    )
+    write_json(RunFiles(run_dir).path, job)
+    _register_run(deps, run_dir)
+    return RunFiles(run_dir).load()
+
+
 def _register_run(deps: StageDeps, run_dir: Path) -> None:
     with deps.db.begin() as session:
         sync_run(session, run_dir, open_store(deps.settings), token_prices(deps.config))
 
 
-def requeue_failed(
+def requeue_failed(  # noqa: PLR0913
     deps: StageDeps,
     run_id: str,
     run_dir: Path,
     budget_yuan: float | None = None,
     feedback: str | None = None,
+    dropped: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """把失败、因预算暂停或等大纲确认的运行重新排队（从未完成的阶段续跑）。
+    """把失败、因预算暂停、等大纲确认或等修改单确认的运行重新排队（从未完成的阶段续跑）。
 
     Args:
         deps: 外部依赖。
@@ -815,17 +867,20 @@ def requeue_failed(
         run_dir: 运行目录。
         budget_yuan: 新的单轮预算；因预算暂停的运行要提高它才能接着跑。
         feedback: 对大纲的意见（只在等大纲确认时有用）；空 = 照原大纲开写。
+        dropped: 等修改单确认时，用户取消勾选的节号。
 
     Raises:
-        ValueError: 运行不在可续跑的状态。
+        ValueError: 运行不在可续跑的状态，或上一版已被别的修改单改过。
     """
     files = RunFiles(run_dir)
     status = files.load()["status"]
     if status not in RETRYABLE:
-        raise ValueError("只有失败、因预算暂停或等大纲确认的运行可以续跑。")
+        raise ValueError("只有失败、因预算暂停、等大纲或修改单确认的运行可以续跑。")
     run = _Run(run_id, files, deps)
     if status == OUTLINE_REVIEW:
         _confirm_outline(run, (feedback or "").strip())
+    if status == EDIT_REVIEW:
+        _confirm_edit(run, dropped)
     if budget_yuan is not None:
         files.update(budget_yuan=budget_yuan)
         run.event("预算", f"单轮预算调整为 {budget_yuan:.2f} 元")
@@ -851,6 +906,38 @@ def _confirm_outline(run: _Run, feedback: str) -> None:
     else:
         run.event("大纲", "大纲已确认，照原大纲开写")
     run.files.update(outline_confirmed=True, outline_feedback=feedback or None)
+
+
+def _confirm_edit(run: _Run, dropped: Sequence[str]) -> None:
+    """确认修改单：先占住上一版（同一版只认一份修改单），再记下用户取消勾选的节。"""
+    job = run.files.load()
+    parent = run.deps.settings.projects_dir / str(job["parent_run"])
+    revision.claim(parent, run.run_id)
+    edit = {**job["edit"], "confirmed": True, "dropped": list(dropped)}
+    run.files.update(edit=edit)
+    note = f"，取消 {len(dropped)} 项" if dropped else ""
+    run.event("改稿", f"修改单已确认{note}，开始改稿")
+
+
+def _edit(
+    run: _Run, ctx: RunContext, chosen: outlines.Outline, job: dict[str, Any]
+) -> outlines.Outline:
+    """改稿轮：没确认就拟修改单并停下等确认；确认了就把修改单落到工作目录，返回（可能调整过的）大纲。"""
+    edit, work = job["edit"], run.files.work
+    saved = read_json(work / revision.WAVES) if (work / revision.WAVES).is_file() else {}
+    plan_session = (saved.get("sessions") or {}).get(planner.PLAN_SESSION)
+    if plan_session:  # 在上一版的规划会话里接着问：客户资料、大纲都在缓存里
+        ctx.sessions.sessions.setdefault(planner.PLAN_SESSION, plan_session)
+    if not edit.get("confirmed"):
+        cards = saved.get("cards") or {}
+        editor.plan(ctx, chosen, cards, edit["feedback"], edit.get("history") or [])
+        raise materials.EditReviewError(materials.EditReviewError.message)
+    plan = read_json(work / edit_rules.SAVED)
+    items = revision.apply(work, plan, edit.get("dropped") or [])
+    if plan.get("测算"):
+        job["edit"] = {**edit, "calc": plan["测算"]}  # 取参按意见重取（ctx.job 就是这个 job）
+    run.event("改稿", f"按修改单改 {len(items)} 节：{'、'.join(i['节'] for i in items) or '无'}")
+    return outlines.load(work) or chosen
 
 
 def _apply_tier(run: _Run, job: dict[str, Any], tier: str) -> None:
