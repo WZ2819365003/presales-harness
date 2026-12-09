@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -57,33 +59,62 @@ def history(parent: Mapping[str, Any]) -> list[str]:
     return [*edit.get("history", []), *([edit["feedback"]] if edit.get("feedback") else [])]
 
 
-def claim(parent_dir: Path, run_id: str) -> None:
-    """确认修改单前占住上一版：已被别的改稿轮确认过就拒绝（两人从同一版同时提交，只有一人生效）。
+def holder(parent_dir: Path) -> str | None:
+    """上一版被哪一轮改稿确认占住了；没人占返回 None。"""
+    path = parent_dir / CLAIM
+    return str(read_json(path)["run"]) if path.is_file() else None
+
+
+def claim(
+    parent_dir: Path, run_id: str, dropped: Sequence[str], released: Callable[[str], bool]
+) -> list[str]:
+    """确认修改单：占住上一版（同一版只认一份修改单），返回生效的取消勾选。
+
+    - 占位文件先写完整的临时文件、再硬链接到位：链接是原子的，已存在就失败，不会读到半个文件，
+      也不会覆盖别人的占位。
+    - 同一轮重复确认（双击、两个标签页）：以第一次确认记下的取消勾选为准。
+    - 占位的那一轮已失败（released 为真）时可以接手：先把旧占位改名挪走（只有一个请求能挪成），
+      再重新链接。
 
     Raises:
-        ValueError: 这一版已经按另一份修改单改过。
+        ValueError: 这一版已经按另一份修改单在改或改完了。
     """
     path = parent_dir / CLAIM
+    record = {"run": run_id, "dropped": list(dropped),
+              "at": datetime.now().astimezone().isoformat()}  # fmt: skip
+    staged = parent_dir / f".{CLAIM}.{run_id}.{os.getpid()}.{threading.get_ident()}"
+    staged.write_text(json.dumps(record, ensure_ascii=False))
     try:
-        handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        holder = json.loads(path.read_text()).get("run")
-        if holder == run_id:
-            return
-        raise ValueError(
-            f"这一版已经按另一份修改单（{holder}）改过了；请在最新一版上再提意见。"
-        ) from None
-    with os.fdopen(handle, "w") as out:
-        json.dump({"run": run_id, "at": datetime.now().astimezone().isoformat()}, out)
+        for _ in range(3):
+            try:
+                os.link(staged, path)
+                return list(dropped)
+            except FileExistsError:
+                current = read_json(path)
+            if current["run"] == run_id:
+                return list(current.get("dropped") or [])
+            if not released(current["run"]):
+                raise ValueError(
+                    f"这一版已经按另一份修改单（{current['run']}）在改或改完了；请在那一版上再提意见。"
+                )
+            with contextlib.suppress(FileNotFoundError):  # 别人已经挪走了就算了，回头再链接
+                os.rename(path, parent_dir / f"{CLAIM}.{current['run']}.released")
+        raise ValueError("这一版的占位正在被并发修改，请稍后再确认。")
+    finally:
+        staged.unlink(missing_ok=True)
 
 
-def apply(work: Path, plan: Mapping[str, Any], dropped: Sequence[str]) -> list[dict[str, Any]]:
-    """把确认后的修改单落到工作目录（只做一次，续跑直接返回上次的结果）。
+def apply(
+    work: Path, parent_work: Path, plan: Mapping[str, Any], dropped: Sequence[str]
+) -> list[dict[str, Any]]:
+    """把确认后的修改单落到工作目录（做完记一笔，续跑直接返回上次的结果）。
 
-    - 调结构：存新大纲；旧正文按对照挪到新节号（改名的换掉 ## 标题）；规划和写作检查点作废，
-      写作阶段按新大纲重做分工，没改的节直接复用原文。
+    原文一律从上一版的目录取（上一版不会再变）：中途崩溃后续跑重做一遍，结果和一次做完相同。
+
+    - 调结构：存新大纲；上一版正文按对照放到新节号（改名的换掉 ## 标题）；规划和写作检查点作废，
+      旧章稿清掉（发布时按新章节重写）；写作阶段按新大纲重做分工，没改的节直接复用原文。
     - 不调结构：写作检查点保留（规划、会话、正文都复用），只把批次清零，让写作阶段走一遍改稿批次。
-    - 要改的节：定点修订把原文挪成底稿（section-XX.base.json），重写和新写删掉原文。
+    - 要改的节：定点修订把上一版原文存成底稿（section-XX.base.json），重写和新写不留原文。
     - 测算口径变了：删掉取参回答，写作阶段按意见重新取参、锁数。
 
     Returns:
@@ -93,18 +124,18 @@ def apply(work: Path, plan: Mapping[str, Any], dropped: Sequence[str]) -> list[d
         return read_json(work / edits.EDITS)["改动"]
     logs = work / "logs"
     items = edits.selected(plan, dropped)
+    records = _sources(parent_work, plan)
     if plan.get("结构"):
-        _restructure(work, plan)
+        _restructure(work, plan, records)
     elif (work / WAVES).is_file():
         saved = read_json(work / WAVES)
         saved.update(waves_done=[], complete=True)
         write_json(work / WAVES, saved)
     for item in items:
-        path = logs / f"section-{item['节']}.json"
-        if item["动作"] == "定点修订" and path.is_file():
-            path.replace(logs / f"section-{item['节']}.base.json")
-        else:
-            path.unlink(missing_ok=True)
+        key = item["节"]
+        (logs / f"section-{key}.json").unlink(missing_ok=True)
+        if item["动作"] == "定点修订" and key in records:
+            write_json(logs / f"section-{key}.base.json", records[key])
     if plan.get("测算"):
         (work / CALC).unlink(missing_ok=True)
     write_json(work / edits.EDITS, {"改动": items, "测算": plan.get("测算")})
@@ -112,20 +143,34 @@ def apply(work: Path, plan: Mapping[str, Any], dropped: Sequence[str]) -> list[d
     return items
 
 
-def _restructure(work: Path, plan: Mapping[str, Any]) -> None:
-    logs = work / "logs"
-    new = outlines.from_json(plan["结构"])
-    heads = {key: unit[0] for key, unit in new.sections().items()}
-    moved: dict[str, dict[str, Any]] = {}
-    for key, old in plan["对照"].items():
+def _sources(parent_work: Path, plan: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """新节号 → 上一版对应节的存档（调结构时换成新标题）；新节没有。"""
+    logs = parent_work / "logs"
+    heads = (
+        {key: unit[0] for key, unit in outlines.from_json(plan["结构"]).sections().items()}
+        if plan.get("结构")
+        else {}
+    )
+    records = {}
+    for key, old in (plan.get("对照") or {}).items():
         if old and (logs / f"section-{old}.json").is_file():
-            moved[key] = read_json(logs / f"section-{old}.json")
+            record = read_json(logs / f"section-{old}.json")
+            if key in heads:
+                record["body"] = retitle(record["body"], heads[key])
+            records[key] = record
+    return records
+
+
+def _restructure(work: Path, plan: Mapping[str, Any], records: Mapping[str, Any]) -> None:
+    logs = work / "logs"
     for path in logs.glob("section-[0-9][0-9].json"):
         path.unlink()
-    for key, record in moved.items():
-        record["body"] = retitle(record["body"], heads[key])
+    for key, record in records.items():
         write_json(logs / f"section-{key}.json", record)
-    outlines.save(work, new)
+    for folder in ("project/草稿", "project/中间件/已审"):  # 旧章名的章稿会被发布回扫当成正文
+        for path in (work / folder).glob("[0-9][0-9]_*.md"):
+            path.unlink()
+    outlines.save(work, outlines.from_json(plan["结构"]))
     for rel in (WAVES, BOARD):
         (work / rel).unlink(missing_ok=True)
 

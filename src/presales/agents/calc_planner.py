@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from presales.agents.context import RunContext
@@ -17,6 +18,22 @@ from presales.scenario.outline import Outline
 from presales.storage.files import read_json, write_json
 
 SAVED = "logs/calc-plan.json"
+
+
+def calc_notes(job: Mapping[str, Any]) -> list[str]:
+    """这一版有效的历次测算意见（从早到晚）：改稿轮从上一版继承，本轮有新意见时追加在最后。"""
+    return list((job.get("edit") or {}).get("calc_notes") or [])
+
+
+def with_notes(source: str, job: Mapping[str, Any]) -> str:
+    """取参出处的原文：客户资料，加上历次测算意见（意见里给的数字可以作出处）。
+
+    改稿只调结构、沿用上一版取参时，上一版引用的意见原话仍要在这里，否则锁好的数会退成待补。
+    """
+    notes = calc_notes(job)
+    return source + "".join(f"\n\n{NOTE_TITLE}{text}" for text in notes)
+
+
 NOTE_TITLE = "用户修改意见："
 """改稿轮用户对测算口径的意见：拼进取参的出处原文，意见里给的数字可以直接引用。"""
 MAX_ATTEMPTS = 2
@@ -71,11 +88,13 @@ def plan(ctx: RunContext, outline: Outline) -> dict[str, Any] | None:
     catalogs = calc_catalog.load()
     detail = calc_catalog.detail(catalogs, outline.enabled())
     head = _TASK.format(detail=detail, added=_added_text(outline))
-    note = (ctx.job.get("edit") or {}).get("calc")
-    if note:  # 改稿轮：按用户意见重新取参，意见优先于原资料
+    notes = calc_notes(ctx.job)
+    if notes:  # 改稿轮：按用户历次测算意见重新取参，意见优先于原资料，新意见覆盖旧意见
         head += (
-            f"\n\n用户看过上一版后对测算口径提了修改意见，以此为准（与原资料冲突时按意见）。"
-            f"意见里给的数字可以直接取用，“出处”逐字摘录意见里含这个数的一句话：\n{note}"
+            "\n\n用户看过前几版后对测算口径提过修改意见（从早到晚，后面的覆盖前面的；"
+            "与原资料冲突时按意见）。意见里给的数字可以直接取用，"
+            "“出处”逐字摘录意见里含这个数的一句话：\n"
+            + "\n".join(f"{n}. {text}" for n, text in enumerate(notes, 1))
         )
     slots = {messages.HEAD: head}
     answer: dict[str, Any] = {}

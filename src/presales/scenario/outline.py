@@ -115,6 +115,11 @@ class Outline:
         }
 
 
+def clean_title(text: str) -> str:
+    """标题会进文件名：去掉路径和文件名里不能用的字符（改稿调结构也用它）。"""
+    return _clean(text)
+
+
 def _clean(text: str) -> str:
     """标题会进文件名：去掉路径和文件名里不能用的字符。"""
     return re.sub(r'[\\/:*?"<>|\n\r\t]+', "", text).strip()[:40]

@@ -407,8 +407,7 @@ def _stage_write(run: _Run) -> dict[str, Any]:
         calc = None
         if answer is not None:
             source = customer_text or str(job.get("brief") or "")
-            if (job.get("edit") or {}).get("calc"):  # 用户意见里给的测算口径也算出处
-                source += "\n\n" + calc_planner.NOTE_TITLE + job["edit"]["calc"]
+            source = calc_planner.with_notes(source, job)  # 历次测算意见也算出处
             calc = {"rows": chosen.calc, "answer": answer, "source": source}
         prepared = materials.prepare(work, job, run.event, paths.engine, chosen.chapters, calc)
         written = materials.write_all(ctx, store, paths, prepared)
@@ -828,6 +827,9 @@ def create_edit_run(
     parent = RunFiles(parent_dir).load()
     if parent.get("status") != DELIVERED or not parent.get("filename"):
         raise ValueError("只有已交付的版本可以提修改意见。")
+    taken = revision.holder(parent_dir)
+    if taken and not _released(deps)(taken):  # 省一次拟单：已被确认的版本直接指到那一轮
+        raise ValueError(f"这一版已经按修改单 {taken} 在改或改完了；请在那一版上提意见。")
     run_dir = deps.settings.projects_dir / run_id
     revision.copy_parent(parent_dir, run_dir)
     job = {k: v for k, v in parent.items() if k not in _PARENT_ONLY}
@@ -838,7 +840,11 @@ def create_edit_run(
         status=QUEUED,
         parent_run=parent_id,
         version=int(parent.get("version") or 1) + 1,
-        edit={"feedback": feedback, "history": revision.history(parent)},
+        edit={
+            "feedback": feedback,
+            "history": revision.history(parent),
+            "calc_notes": calc_planner.calc_notes(parent),  # 上一版有效的测算意见继续有效
+        },
         **stamp,
     )
     write_json(RunFiles(run_dir).path, job)
@@ -881,6 +887,12 @@ def requeue_failed(  # noqa: PLR0913
         _confirm_outline(run, (feedback or "").strip())
     if status == EDIT_REVIEW:
         _confirm_edit(run, dropped)
+    elif (files.load().get("edit") or {}).get("confirmed"):  # 失败后续跑：这一版可能已被别人接手
+        parent = deps.settings.projects_dir / str(files.load()["parent_run"])
+        if revision.holder(parent) != run_id:
+            raise ValueError(
+                "上一版已经按另一份修改单改了，这一轮不能再续跑；请在最新一版上提意见。"
+            )
     if budget_yuan is not None:
         files.update(budget_yuan=budget_yuan)
         run.event("预算", f"单轮预算调整为 {budget_yuan:.2f} 元")
@@ -908,12 +920,27 @@ def _confirm_outline(run: _Run, feedback: str) -> None:
     run.files.update(outline_confirmed=True, outline_feedback=feedback or None)
 
 
+def _released(deps: StageDeps) -> Callable[[str], bool]:
+    """占住上一版的那一轮已经停在失败或预算暂停：别的修改单可以接手这一版。"""
+
+    def check(run_id: str) -> bool:
+        path = deps.settings.projects_dir / run_id
+        return RunFiles(path).load().get("status") in (FAILED, BUDGET_HALTED)
+
+    return check
+
+
 def _confirm_edit(run: _Run, dropped: Sequence[str]) -> None:
-    """确认修改单：先占住上一版（同一版只认一份修改单），再记下用户取消勾选的节。"""
+    """确认修改单：占住上一版（同一版只认一份修改单），记下生效的取消勾选（重复确认以第一次为准）。"""
     job = run.files.load()
     parent = run.deps.settings.projects_dir / str(job["parent_run"])
-    revision.claim(parent, run.run_id)
-    edit = {**job["edit"], "confirmed": True, "dropped": list(dropped)}
+    plan = read_json(run.files.work / edit_rules.SAVED)
+    optional = {i["节"] for i in plan["改动"] if not i.get("必做")}
+    chosen = [key for key in dict.fromkeys(dropped) if key in optional]
+    chosen = revision.claim(parent, run.run_id, chosen, _released(run.deps))
+    if not edit_rules.selected(plan, chosen) and not plan.get("测算") and not plan.get("结构"):
+        raise ValueError("全部取消后这份修改单什么都不改；请至少保留一项，或重新提意见。")
+    edit = {**job["edit"], "confirmed": True, "dropped": chosen}
     run.files.update(edit=edit)
     note = f"，取消 {len(dropped)} 项" if dropped else ""
     run.event("改稿", f"修改单已确认{note}，开始改稿")
@@ -935,9 +962,14 @@ def _edit(
         editor.plan(ctx, chosen, cards, edit["feedback"], edit.get("history") or [])
         raise materials.EditReviewError(materials.EditReviewError.message)
     plan = read_json(work / edit_rules.SAVED)
-    items = revision.apply(work, plan, edit.get("dropped") or [])
+    parent_work = run.deps.settings.projects_dir / str(job["parent_run"]) / "workspace"
+    items = revision.apply(work, parent_work, plan, edit.get("dropped") or [])
     if plan.get("测算"):
-        job["edit"] = {**edit, "calc": plan["测算"]}  # 取参按意见重取（ctx.job 就是这个 job）
+        if not edit.get("calc_added"):  # 本轮测算意见追加在最后（覆盖更早的）；续跑不重复追加
+            notes = [*calc_planner.calc_notes(job), plan["测算"]]
+            edit = {**edit, "calc_notes": notes, "calc_added": True}
+            run.files.update(edit=edit)
+        job["edit"] = edit  # 取参按意见重取（ctx.job 就是这个 job）
     run.event("改稿", f"按修改单改 {len(items)} 节：{'、'.join(i['节'] for i in items) or '无'}")
     return outlines.load(work) or chosen
 

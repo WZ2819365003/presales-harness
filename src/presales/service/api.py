@@ -15,13 +15,13 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from redis.exceptions import RedisError
 from sqlalchemy import or_, select
 
@@ -152,7 +152,9 @@ class RetryIn(BaseModel):
     budget_yuan: float | None = Field(default=None, gt=0, le=1000)
     feedback: str | None = Field(default=None, max_length=4000)
     """等大纲确认时：对大纲的意见；空 = 照原大纲开写。"""
-    dropped: list[str] = Field(default_factory=list, max_length=81)
+    dropped: list[Annotated[str, Field(pattern=r"^[1-9]{2}$")]] = Field(
+        default_factory=list, max_length=81
+    )
     """等修改单确认时：用户取消勾选的节号。"""
 
 
@@ -160,6 +162,14 @@ class EditIn(BaseModel):
     """对已交付的一版提修改意见：开一轮改稿，先拟修改单等确认。"""
 
     feedback: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("feedback")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("修改意见不能为空")
+        return value
 
 
 def _replay_source(services: Services, replay: ReplayIn) -> ReplaySource:

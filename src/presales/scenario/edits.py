@@ -105,6 +105,8 @@ def parse(data: Any, outline: Outline) -> tuple[dict[str, Any] | None, list[str]
         return None, ["要输出一个 JSON 对象。"]
     errors: list[str] = []
     calc = str(data.get("测算") or "").strip() or None
+    if calc and outlines.finance_number(outline.chapters) is None:
+        errors.append("这份方案没有测算章，测算意见无法局部重算；去掉“测算”，或建议用户整份重跑。")
     new_outline, mapping, structure_errors = _structure(data.get("结构"), outline)
     errors += structure_errors
     if new_outline is None:
@@ -116,7 +118,11 @@ def parse(data: Any, outline: Outline) -> tuple[dict[str, Any] | None, list[str]
     if errors:
         return None, errors
     items = _required(items, new_outline, mapping, calc)
-    if not items and calc is None:
+    loop = _cycle(items)
+    if loop:
+        return None, [f"依赖成环：{' → '.join(loop)}；请去掉其中一条依赖。"]
+    restructured = new_outline is not outline
+    if not items and calc is None and not restructured:
         return None, ["修改单里没有要改的节，也没有测算或结构调整；请按意见列出要改的节。"]
     kept = {old for old in mapping.values() if old}
     deleted = [key for key in outline.sections() if key not in kept]
@@ -125,7 +131,7 @@ def parse(data: Any, outline: Outline) -> tuple[dict[str, Any] | None, list[str]
         "摘要": str(data.get("摘要") or "").strip(),
         "覆盖": str(data.get("覆盖") or "").strip(),
         "测算": calc,
-        "结构": outlines.to_json(new_outline) if new_outline is not outline else None,
+        "结构": outlines.to_json(new_outline) if restructured else None,
         "对照": mapping,
         "改动": items,
         "删除": deleted,
@@ -149,6 +155,7 @@ def _structure(
     chapters: list[Chapter] = []
     origins: list[list[str | None]] = []
     used: set[str] = set()
+    seen: set[str] = set()
     marks = 0
     for i, chapter in enumerate(chapters_in, 1):
         if not isinstance(chapter, Mapping):
@@ -162,7 +169,7 @@ def _structure(
                 [f"{finance_no}{j}" if finance_no else None for j in range(1, count + 1)]
             )
             continue
-        title = str(chapter.get("标题") or "").strip()[:40]
+        title = outlines.clean_title(str(chapter.get("标题") or ""))
         units_in = chapter.get("节")
         if not title or not isinstance(units_in, list) or not units_in:
             errors.append(f"第 {i} 章缺标题或“节”列表。")
@@ -170,6 +177,9 @@ def _structure(
         if title == finance_title:
             errors.append('测算章请写成 {"测算章": true}。')
             continue
+        if title in seen:
+            errors.append(f"章标题“{title}”重复。")
+        seen.add(title)
         if len(units_in) > outlines.MAX_SECTIONS:
             errors.append(f"“{title}”最多 {outlines.MAX_SECTIONS} 节。")
         units: list[Unit] = []
@@ -212,7 +222,7 @@ def _unit(
     empty: Unit = ("", "", 0, "")
     if not isinstance(unit, Mapping):
         return empty, None, "有一节格式不对。"
-    title = str(unit.get("标题") or "").strip()[:40]
+    title = outlines.clean_title(str(unit.get("标题") or ""))
     scope = str(unit.get("范围") or "").strip()
     source = str(unit.get("原") or "").strip()
     if source:
@@ -279,40 +289,91 @@ def _required(
     mapping: Mapping[str, str | None],
     calc: str | None,
 ) -> list[dict[str, Any]]:
-    """补必做项：新节要新写；测算口径改了，测算章各节按新数字重写。"""
+    """补必做项：新节要新写；测算口径改了，测算章各节按新数字重写；必做项依赖的节也必做。"""
     listed = {i["节"]: i for i in items}
     sections = outline.sections()
     finance_no = outlines.finance_number(outline.chapters)
     for key, source in mapping.items():
         if source is None and key not in listed:
             listed[key] = {"节": key, "动作": NEW, "要求": sections[key][3],
-                           "理由": "结构调整新加的节", "依赖": [], "必做": True}  # fmt: skip
+                           "理由": "结构调整新加的节", "依赖": []}  # fmt: skip
+        if source is None:
+            listed[key]["必做"] = True
         if calc and finance_no and key[0] == finance_no:
+            own = listed.get(key)  # AI 对这一节的要求保留，并在前面加上按新口径重写
             ask = f"{_FINANCE_ASK}用户对测算的修改意见：{calc}"
-            listed[key] = {"节": key, "动作": "重写本节", "要求": ask,
-                           "理由": "测算口径变了", "依赖": [], "必做": True}  # fmt: skip
-    for key, item in listed.items():
-        if mapping.get(key) is None:
-            item["必做"] = True
-    edited = set(listed)
+            listed[key] = {"节": key, "动作": "重写本节",
+                           "要求": ask + (f"\n另：{own['要求']}" if own else ""),
+                           "理由": (own or {}).get("理由") or "测算口径变了",
+                           "依赖": (own or {}).get("依赖", []), "必做": True}  # fmt: skip
     for item in listed.values():
-        item["依赖"] = [d for d in item["依赖"] if d in edited]
+        item["依赖"] = [d for d in item["依赖"] if d in listed]
+    changed = True
+    while changed:  # 必做项要等的节取消不得：它们也必做
+        changed = False
+        for item in [i for i in listed.values() if i.get("必做")]:
+            for dep in item["依赖"]:
+                if not listed[dep].get("必做"):
+                    listed[dep]["必做"] = True
+                    listed[dep]["理由"] = (
+                        listed[dep]["理由"] + f"（{item['节']} 要等它改完）"
+                    ).strip()
+                    changed = True
     return [listed[k] for k in sections if k in listed]
 
 
+def _cycle(items: Sequence[Mapping[str, Any]]) -> list[str] | None:
+    """依赖里有环就返回环上的节号（首尾相同），没有返回 None。"""
+    deps = {i["节"]: list(i["依赖"]) for i in items}
+    state: dict[str, int] = {}
+    path: list[str] = []
+
+    def visit(key: str) -> list[str] | None:
+        state[key] = 1
+        path.append(key)
+        for dep in deps.get(key, []):
+            if state.get(dep) == 1:
+                return path[path.index(dep) :] + [dep]
+            if dep not in state and (found := visit(dep)):
+                return found
+        state[key] = 2
+        path.pop()
+        return None
+
+    for key in deps:
+        if key not in state and (found := visit(key)):
+            return found
+    return None
+
+
+def dropped_with_dependents(plan: Mapping[str, Any], dropped: Sequence[str]) -> set[str]:
+    """用户取消的节，加上（层层）依赖它们的节：前置改动没做，后面依赖它的改动也不能照原要求做。
+
+    必做项不会被取消（它依赖的节在拟单时已升为必做）。
+    """
+    items = {i["节"]: i for i in plan["改动"]}
+    gone = {k for k in dropped if k in items and not items[k].get("必做")}
+    changed = True
+    while changed:
+        changed = False
+        for key, item in items.items():
+            if key not in gone and not item.get("必做") and gone & set(item["依赖"]):
+                gone.add(key)
+                changed = True
+    return gone
+
+
 def selected(plan: Mapping[str, Any], dropped: Sequence[str]) -> list[dict[str, Any]]:
-    """用户确认后要做的改动：去掉用户取消勾选的节（必做项不能取消）。"""
-    gone = set(dropped)
-    items = [i for i in plan["改动"] if i.get("必做") or i["节"] not in gone]
-    keep = {i["节"] for i in items}
-    return [{**i, "依赖": [d for d in i["依赖"] if d in keep]} for i in items]
+    """用户确认后要做的改动：去掉用户取消勾选的节和依赖它们的节（必做项不能取消）。"""
+    gone = dropped_with_dependents(plan, dropped)
+    return [dict(i) for i in plan["改动"] if i["节"] not in gone]
 
 
 def edit_waves(keys: Sequence[str], items: Sequence[Mapping[str, Any]]) -> dict[int, list[str]]:
     """改稿时的写作批次：第 0 批是不改的节（直接复用原文），之后按依赖分批。
 
     被依赖的节先改；同一章的节不进同一批（同一章共用一个写作会话，不能并发）。
-    依赖成环时，环上靠前的节不再等依赖。
+    依赖成环在拟单时已退回；这里仍兜底：环上靠前的节不再等依赖。
     """
     deps = {i["节"]: [d for d in i.get("依赖") or [] if d != i["节"]] for i in items}
     waves: dict[int, list[str]] = {0: [k for k in keys if k not in deps]}

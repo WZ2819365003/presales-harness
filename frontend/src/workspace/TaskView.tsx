@@ -178,6 +178,8 @@ function EditFeedback({ id }: { id: string }) {
       {error && <p role="alert" className="mb-2 text-sm text-destructive">没有提交：{error}</p>}
       <Composer
         busy={busy}
+        textOnly
+        maxLength={4000}
         placeholder="写修改意见，比如“投资改成 100 万”“第三章写保守一点”“加一节安全防护”。AI 先列出要改的节给你确认"
         onSend={(text) => send(text)}
       />
@@ -201,7 +203,20 @@ function EditAnswer({ id, onSent }: { id: string; onSent: () => void }) {
     setError("");
     api.retry(id, null, undefined, dropped).then(onSent, (e: Error) => { setError(e.message); setBusy(false); });
   };
-  const kept = plan ? plan.改动.filter((i) => i.必做 || !dropped.includes(i.节)).length : 0;
+  // 取消一节，依赖它的节也跟着取消（与后端 dropped_with_dependents 一致）
+  const gone = new Set<string>();
+  if (plan) {
+    for (const k of dropped) if (plan.改动.some((i) => i.节 === k && !i.必做)) gone.add(k);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const i of plan.改动) {
+        if (!gone.has(i.节) && !i.必做 && i.依赖.some((d) => gone.has(d))) { gone.add(i.节); changed = true; }
+      }
+    }
+  }
+  const kept = plan ? plan.改动.length - gone.size : 0;
+  const empty = plan !== null && kept === 0 && !plan.测算 && !plan.结构;
   return (
     <div className="rounded-2xl border border-border bg-card/95 p-5 shadow-lg backdrop-blur">
       <div className="mb-3 flex items-baseline justify-between gap-4">
@@ -231,14 +246,17 @@ function EditAnswer({ id, onSent }: { id: string; onSent: () => void }) {
                   <input
                     type="checkbox"
                     className="mt-1 accent-[var(--color-primary)]"
-                    checked={item.必做 || !dropped.includes(item.节)}
-                    disabled={item.必做 || busy}
+                    checked={!gone.has(item.节)}
+                    disabled={item.必做 || busy || (gone.has(item.节) && !dropped.includes(item.节))}
                     onChange={() => toggle(item.节)}
                   />
                   <span className="min-w-0">
                     <span className="font-medium">{item.节} {item.动作}</span>
                     {item.依赖.length > 0 && <span className="ml-2 text-xs text-muted-foreground">等 {item.依赖.join("、")} 改完</span>}
                     {item.必做 && <span className="ml-2 text-xs text-muted-foreground">必做</span>}
+                    {gone.has(item.节) && !dropped.includes(item.节) && (
+                      <span className="ml-2 text-xs text-warning">它要等的节取消了，这一节也不改</span>
+                    )}
                     <span className="block text-muted-foreground">{item.要求}</span>
                     {item.理由 && <span className="block text-xs text-muted-foreground/80">{item.理由}</span>}
                   </span>
@@ -252,7 +270,8 @@ function EditAnswer({ id, onSent }: { id: string; onSent: () => void }) {
       <div className="mt-4 flex justify-end">
         <button
           type="button"
-          disabled={!plan || busy}
+          disabled={!plan || busy || empty}
+          title={empty ? "全部取消后什么都不改；至少保留一项" : undefined}
           onClick={confirm}
           className="rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
         >

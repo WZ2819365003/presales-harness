@@ -209,7 +209,16 @@ def test_two_submissions_from_one_version_only_one_takes_effect(tmp_path, monkey
     with pytest.raises(ValueError, match="已经按另一份修改单"):
         stages.requeue_failed(deps, b, b_dir)
     assert stages.RunFiles(b_dir).load()["status"] == stages.EDIT_REVIEW
-    revision.claim(deps.settings.projects_dir / v1, a)  # 同一轮再占一次不报错（续跑）
+    stages.RunFiles(a_dir).update(status=stages.EDIT_REVIEW)  # 同一轮重复确认（双击）：以第一次为准
+    stages.requeue_failed(deps, a, a_dir, dropped=["22"])
+    assert stages.RunFiles(a_dir).load()["edit"]["dropped"] == []
+    assert revision.holder(deps.settings.projects_dir / v1) == a
+    with pytest.raises(
+        ValueError, match="在改或改完了"
+    ):  # 已被确认的版本：提交意见时就拦下，省一次拟单
+        stages.create_edit_run(
+            deps, v1, new_run_id(datetime.now().astimezone(), b"third_____"), "丙的意见", {}
+        )
 
 
 def test_failed_publish_keeps_previous_version_downloadable(tmp_path, monkeypatch):
@@ -230,6 +239,11 @@ def test_failed_publish_keeps_previous_version_downloadable(tmp_path, monkeypatc
     parent = stages.RunFiles(v1_dir).load()
     assert parent["status"] == stages.DELIVERED
     assert (v1_dir / "交付" / parent["filename"]).read_bytes() == before
+    _, v2b, v2b_dir = _edit(deps, v1, "takeover", "换个意见")  # 占位的那轮失败了：别人可以接手
+    stages.requeue_failed(deps, v2b, v2b_dir)
+    assert revision.holder(v1_dir) == v2b
+    with pytest.raises(ValueError, match="不能再续跑"):  # 失败的那轮不能再续跑覆盖
+        stages.requeue_failed(deps, v2, v2_dir)
 
 
 def test_only_delivered_versions_take_feedback(tmp_path, monkeypatch):

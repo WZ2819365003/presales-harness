@@ -28,6 +28,8 @@ export function Composer({
   onSend,
   placeholder,
   approve,
+  textOnly,
+  maxLength,
 }: {
   large?: boolean;
   disabledNote?: string;
@@ -38,6 +40,10 @@ export function Composer({
   placeholder?: string;
   /** 有这个就多一个“不填直接同意”的按钮（大纲确认闸），不收附件。 */
   approve?: { label: string; onClick: () => void };
+  /** 只收文字（改稿意见）：没有附件按钮，拖文件进来也不收。 */
+  textOnly?: boolean;
+  /** 字数上限：超了不让发，并提示。 */
+  maxLength?: number;
 }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -48,7 +54,8 @@ export function Composer({
   const area = useRef<HTMLTextAreaElement>(null);
   disabledNote = locked ? "登录后才能提交方案，点这里登录" : disabledNote;
   const disabled = Boolean(disabledNote) || busy;
-  const canSend = !disabled && (text.trim().length > 0 || files.length > 0);
+  const tooLong = maxLength !== undefined && text.trim().length > maxLength;
+  const canSend = !disabled && !tooLong && (text.trim().length > 0 || (!textOnly && files.length > 0));
 
   // 随内容长高，超过上限再滚动；宽度变了（首屏布局、侧栏收起）也重新量
   useEffect(() => {
@@ -88,13 +95,13 @@ export function Composer({
   // 拖进子元素时 dragenter / dragleave 会成对触发，用计数判断是否真的离开了输入框
   const hasFiles = (e: DragEvent) => !disabled && e.dataTransfer.types.includes("Files");
   const onDragEnter = (e: DragEvent) => {
-    if (!hasFiles(e)) return;
+    if (textOnly || !hasFiles(e)) return;
     e.preventDefault();
     depth.current += 1;
     setDragging(true);
   };
   const onDragOver = (e: DragEvent) => {
-    if (!hasFiles(e)) return;
+    if (textOnly || !hasFiles(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
   };
@@ -103,7 +110,7 @@ export function Composer({
     if (depth.current === 0) setDragging(false);
   };
   const onDrop = (e: DragEvent) => {
-    if (disabled) return;
+    if (disabled || textOnly) return;
     e.preventDefault();
     depth.current = 0;
     setDragging(false);
@@ -161,7 +168,7 @@ export function Composer({
 
       <div className="flex items-end gap-2 px-3 pt-2.5 pb-2.5">
         <input ref={picker} type="file" multiple accept={TYPES.join(",")} className="hidden" onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-        <button
+        {!textOnly && <button
           type="button"
           aria-label="添加附件"
           title="添加附件（也可以把文件拖到框里）"
@@ -170,7 +177,7 @@ export function Composer({
           className="mb-0.5 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus className="size-[18px]" />
-        </button>
+        </button>}
         <label className="sr-only" htmlFor="composer-text">客户交底或修改要求</label>
         <textarea
           id="composer-text"
@@ -208,6 +215,9 @@ export function Composer({
         </button>
       </div>
 
+      {tooLong && (
+        <div className="px-5 pb-3 text-xs text-warning">最多 {maxLength} 字，现在 {text.trim().length} 字。</div>
+      )}
       {(rejected.length > 0 || (large && !disabled)) && (
         <div className="px-5 pb-3 text-xs text-muted-foreground">
           {rejected.length > 0 ? (
