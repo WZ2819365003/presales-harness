@@ -755,6 +755,21 @@ def prepare(  # noqa: PLR0913
     return Prepared(project_config, locked, materials)
 
 
+def _align_technical(ctx: RunContext, slots: Sequence[str], sections: Mapping[str, str]) -> None:
+    """技术图的画面描述原是建项目时定的；所在小节定稿后按正文改写，图与正文讲同一套结构。"""
+    jobs = read_json(ctx.work / "figure-jobs.json")
+    owners = figure_owners(ctx.work)
+    for slot in slots:
+        job, body = jobs.get(slot), sections.get(owners.get(slot, ""))
+        if not job or not body:
+            continue
+        brief = planner.figure_brief(ctx, slot, job["caption"], job["prompt"], body)
+        if brief:
+            jobs[slot] = {**job, "prompt": placement.IMAGE_STYLE + brief + placement.IMAGE_TAIL,
+                          "idea": job["prompt"]}  # fmt: skip
+    write_json(ctx.work / "figure-jobs.json", jobs)
+
+
 @dataclass
 class Written:
     """写作阶段的产出：写作完成时的正文快照、要插图的正文、全部图片登记。"""
@@ -773,11 +788,13 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
     slots = sorted(ctx.config.figures.technical_slots)
     ctx.event(
         "配图",
-        f"技术图 {len(slots)} 张与写作并行生成",
+        f"技术图 {len(slots)} 张在所在小节定稿后按正文生成",
         ag=ag.custom("figures.declared", {"kind": "technical",
                                           "slots": [{"slot": s} for s in slots]}),
     )  # fmt: skip
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(slots)) as pool:
+    sections = write_waves(ctx, prepared.materials, ruler)
+    _align_technical(ctx, slots, sections)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(slots))) as pool:
         technical = {
             slot: pool.submit(
                 placement.render_technical,
@@ -789,12 +806,9 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
             )
             for slot in slots
         }
-        sections = write_waves(ctx, prepared.materials, ruler)
-        figures = {key: future.result() for key, future in technical.items()}
-    snapshot = dict(sections)
-    planned = read_json(ctx.logs / "figure-floor.json")["need"]
-    figures.update(
-        placement.render_marked(
+        planned = read_json(ctx.logs / "figure-floor.json")["need"]
+        snapshot = dict(sections)
+        inline = placement.render_marked(
             ctx.work,
             sections,
             ctx.event,
@@ -803,7 +817,8 @@ def write_all(ctx: RunContext, store: LessonsStore, paths: Paths, prepared: Prep
             need=planned,
             extra=ctx.config.figures.inline_extra,
         )
-    )
+        figures = {key: future.result() for key, future in technical.items()}
+    figures.update(inline)
     opened = len([s for s in ctx.sessions.sessions.values() if s])
     ctx.event("会话", f"模型会话 {opened} 个（上限 {ctx.sessions.cap}，含规划 1 个）")
     return Written(snapshot, sections, figures)

@@ -456,6 +456,8 @@ def compose_planned(  # noqa: PLR0913
     ]
     if tier == "详版":
         head += _detail_layers(record, locked, labels)
+    elif tier != "简版":  # 中版的收益计算表引用参数表，参数表要在
+        head += ["### 测算参数", _parameters(record, locked)]
     if tier == "简版" or not locked["收益"]:
         head += ["### 收益与成本汇总", chart, _summary_table(locked, complete=complete)]
     else:

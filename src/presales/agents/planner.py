@@ -252,3 +252,32 @@ def save_cards(work: Path, cards: Mapping[str, Mapping[str, Any]]) -> None:
     data = json.loads(path.read_text())
     data["cards"] = dict(cards)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+
+
+FIGURE_BRIEF = """下面是方案里已经定稿的一节，以及这张配图原定的想法。请重写这张图的画面描述，让图准确表达这一节的技术逻辑：
+- 图里的对象、层级数、步骤和先后关系与正文一致：正文写了几层就画几层，正文没有的不画；
+- 先想清楚读者看一眼要记住什么，写成“读者要看出……”；讲关系（谁流向谁、谁审批谁、哪些不相连），不罗列清单；
+- 图上要出现的文字用「」括起来，每个不超过 10 字，全图不超过 12 个；
+- 不写版式、配色和风格词，不写日期和金额。
+只输出画面描述一段，120 到 220 字，不加解释。
+
+图题：{caption}
+原定想法：{idea}
+
+定稿正文：
+{body}"""  # noqa: E501
+_BRIEF_CHARS = (60, 400)
+
+
+def figure_brief(ctx: RunContext, slot: str, caption: str, idea: str, body: str) -> str | None:
+    """技术图按定稿正文重写画面描述（用空闲的规划会话）；没拿到合格描述返回 None，沿用原想法。"""
+    body = body[:6000]
+    prompt = FIGURE_BRIEF.format(caption=caption, idea=idea, body=body)
+    try:
+        reply, _ = ctx.sessions.ask(PLAN_SESSION, f"配图-{slot}", {messages.HEAD: prompt},
+                                    agent="planner")  # fmt: skip
+    except Exception as error:  # noqa: BLE001 - 对齐只是提质，失败就用原描述出图
+        ctx.event("配图", f"{slot} 按原定想法出图（对齐正文没成：{type(error).__name__}）")
+        return None
+    text = " ".join(reply.split()).strip('“”"')
+    return text if _BRIEF_CHARS[0] <= len(text) <= _BRIEF_CHARS[1] else None

@@ -478,9 +478,11 @@ function imageEmbed(absPath, caption, widthRatio) {
   return els;
 }
 
-/** 表注（放表格上方），居中、五号、加粗 */
+/** 表注（放表格上方），居中、五号、加粗；与下方表格同页（keepNext），不让表题单独落在上一页 */
 function tableCaption(caption) {
   return new Paragraph({
+    keepNext: true,
+    keepLines: true,
     alignment: AlignmentType.CENTER,
     spacing: { before: 120, after: 60 },
     children: [new TextRun({ text: caption, font: FONT_BODY, size: 21, bold: true })],

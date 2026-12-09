@@ -222,7 +222,13 @@ def test_duplicates_gaps_and_reconnect_converge(tmp_path):
     assert replica.state == final["event"]["snapshot"]
 
     replica = core.Replica()
-    gap = next(e["seq"] for e in events[len(events) // 2 :] if e["event"]["type"] == "STATE_DELTA")
+    # 挑一条后面紧跟增量的增量：紧跟整版快照的缺口会被快照直接补上，不需要重同步
+    later = events[len(events) // 2 :]
+    gap = next(
+        e["seq"]
+        for e, after in zip(later, later[1:], strict=False)
+        if e["event"]["type"] == after["event"]["type"] == "STATE_DELTA"
+    )
     assert "resync" in [replica.receive(e) for e in events if e["seq"] != gap]
     assert replica.receive(final) == "applied"
     assert replica.state == final["event"]["snapshot"]
