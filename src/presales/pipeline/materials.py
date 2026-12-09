@@ -450,8 +450,11 @@ def write_waves(
         key: _section_spec(key, materials[key], value, budget, need.get(key, 0))
         for key in materials
     }
-    if changes is None and _supplement(ctx, specs, bodies):  # 改稿轮不补写：没勾选的节一字不动
-        _save_waves(ctx, value, (bodies, cards), finished_waves, complete=True)
+    if changes is None:  # 改稿轮不补写：没勾选的节一字不动
+        _supplement(
+            ctx, specs, bodies,
+            lambda: _save_waves(ctx, value, (bodies, cards), finished_waves, complete=True),
+        )  # fmt: skip
     return bodies
 
 
@@ -459,7 +462,12 @@ SUPPLEMENT_SHARE = 0.6
 """一节最多补写到原篇幅的 1.6 倍：再多就是凑字。"""
 
 
-def _supplement(ctx: RunContext, specs: Mapping[str, SectionSpec], bodies: dict[str, str]) -> bool:
+def _supplement(
+    ctx: RunContext,
+    specs: Mapping[str, SectionSpec],
+    bodies: dict[str, str],
+    save: Callable[[], None],
+) -> bool:
     """档位下限核对：正文字不到下限时先找原因，再补写最薄的几节一次。不降档。
 
     原因按节列出：哪些节离自己的目标最远（规划给的篇幅没写满）。补写挑这些节，
@@ -535,6 +543,7 @@ def _supplement(ctx: RunContext, specs: Mapping[str, SectionSpec], bodies: dict[
             counts[key] = minimums.markdown_chars(bodies[key])
             record["补写"].append({"节": key, "补写前": before, "补写后": counts[key]})
     record["补写后估算"] = sum(counts.values())
+    save()  # 先存补写后的正文，再记“已补写”：两次写入之间崩溃，续跑会再补一次而不是交旧稿
     write_json(log, record)
     ctx.event("下限", f"补写后正文约 {record['补写后估算']} 字（下限 {floor} 字）")
     return True

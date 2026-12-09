@@ -7,11 +7,9 @@
 from __future__ import annotations
 
 import contextlib
-import json
-import os
+import fcntl
 import shutil
-import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -70,38 +68,39 @@ def claim(
 ) -> list[str]:
     """确认修改单：占住上一版（同一版只认一份修改单），返回生效的取消勾选。
 
-    - 占位文件先写完整的临时文件、再硬链接到位：链接是原子的，已存在就失败，不会读到半个文件，
-      也不会覆盖别人的占位。
-    - 同一轮重复确认（双击、两个标签页）：以第一次确认记下的取消勾选为准。
-    - 占位的那一轮已失败（released 为真）时可以接手：先把旧占位改名挪走（只有一个请求能挪成），
-      再重新链接。
+    读占位、判断、写占位放在上一版目录的文件锁里一次做完（单机部署，API 和 Worker 共用这把锁），
+    并发请求只能一个一个来，不会两个都以为自己占到了。
+
+    - 没人占：写入本轮和取消勾选。
+    - 本轮已占（双击、两个标签页）：以第一次记下的取消勾选为准。
+    - 占位的那一轮已失败或预算暂停（released 为真）：本轮接手。
 
     Raises:
         ValueError: 这一版已经按另一份修改单在改或改完了。
     """
     path = parent_dir / CLAIM
-    record = {"run": run_id, "dropped": list(dropped),
-              "at": datetime.now().astimezone().isoformat()}  # fmt: skip
-    staged = parent_dir / f".{CLAIM}.{run_id}.{os.getpid()}.{threading.get_ident()}"
-    staged.write_text(json.dumps(record, ensure_ascii=False))
-    try:
-        for _ in range(3):
-            try:
-                os.link(staged, path)
-                return list(dropped)
-            except FileExistsError:
-                current = read_json(path)
-            if current["run"] == run_id:
-                return list(current.get("dropped") or [])
-            if not released(current["run"]):
-                raise ValueError(
-                    f"这一版已经按另一份修改单（{current['run']}）在改或改完了；请在那一版上再提意见。"
-                )
-            with contextlib.suppress(FileNotFoundError):  # 别人已经挪走了就算了，回头再链接
-                os.rename(path, parent_dir / f"{CLAIM}.{current['run']}.released")
-        raise ValueError("这一版的占位正在被并发修改，请稍后再确认。")
-    finally:
-        staged.unlink(missing_ok=True)
+    with _locked(parent_dir):
+        current = read_json(path) if path.is_file() else None
+        if current and current["run"] == run_id:
+            return list(current.get("dropped") or [])
+        if current and not released(current["run"]):
+            raise ValueError(
+                f"这一版已经按另一份修改单（{current['run']}）在改或改完了；请在那一版上再提意见。"
+            )
+        write_json(path, {"run": run_id, "dropped": list(dropped),
+                          "at": datetime.now().astimezone().isoformat(),
+                          "replaced": current["run"] if current else None})  # fmt: skip
+        return list(dropped)
+
+
+@contextlib.contextmanager
+def _locked(parent_dir: Path) -> Iterator[None]:
+    with (parent_dir / f".{CLAIM}.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def apply(
@@ -126,7 +125,7 @@ def apply(
     items = edits.selected(plan, dropped)
     records = _sources(parent_work, plan)
     if plan.get("结构"):
-        _restructure(work, plan, records)
+        _restructure(work, parent_work, plan, records)
     elif (work / WAVES).is_file():
         saved = read_json(work / WAVES)
         saved.update(waves_done=[], complete=True)
@@ -161,7 +160,9 @@ def _sources(parent_work: Path, plan: Mapping[str, Any]) -> dict[str, dict[str, 
     return records
 
 
-def _restructure(work: Path, plan: Mapping[str, Any], records: Mapping[str, Any]) -> None:
+def _restructure(
+    work: Path, parent_work: Path, plan: Mapping[str, Any], records: Mapping[str, Any]
+) -> None:
     logs = work / "logs"
     for path in logs.glob("section-[0-9][0-9].json"):
         path.unlink()
@@ -170,9 +171,58 @@ def _restructure(work: Path, plan: Mapping[str, Any], records: Mapping[str, Any]
     for folder in ("project/草稿", "project/中间件/已审"):  # 旧章名的章稿会被发布回扫当成正文
         for path in (work / folder).glob("[0-9][0-9]_*.md"):
             path.unlink()
-    outlines.save(work, outlines.from_json(plan["结构"]))
-    for rel in (WAVES, BOARD):
-        (work / rel).unlink(missing_ok=True)
+    write_json(work / outlines.SAVED, outlines.to_json(outlines.from_json(plan["结构"])))
+    (work / WAVES).unlink(missing_ok=True)  # 写作会话按章分，章号变了要重开
+    board = parent_work / BOARD
+    if board.is_file():
+        write_json(work / BOARD, remap_board(read_json(board), plan))
+    else:
+        (work / BOARD).unlink(missing_ok=True)
+
+
+def remap_board(board: Mapping[str, Any], plan: Mapping[str, Any]) -> dict[str, Any]:
+    """把上一版的统稿规划挪到新节号上，不重新规划。
+
+    重新规划会把要点、客户要求改派给没勾选的节，而这些节的正文原样复用、不会补写，
+    摘要卡就会声称写了其实没写的内容。所以：保留的节沿用原分工；删掉的节主述的要点去掉，
+    分给它的客户要求记为“不适用”（用户删的）；新节按修改单的要求和范围写。
+    """
+    new = outlines.from_json(plan["结构"]).sections()
+    back = {old: key for key, old in plan["对照"].items() if old}
+    asks = {i["节"]: i["要求"] for i in plan.get("改动") or []}
+    old_plan = board["plan"]
+    points = []
+    for point in old_plan.get("要点") or []:
+        if point.get("主述") in back:
+            refs = [back[k] for k in point.get("指回") or [] if k in back]
+            points.append({**point, "主述": back[point["主述"]], "指回": refs})
+    sections: dict[str, Any] = {}
+    units: dict[str, Any] = {}
+    for key, (title, _ref, _number, scope) in new.items():
+        old = plan["对照"].get(key)
+        if old and old in (old_plan.get("各节") or {}):
+            sections[key] = old_plan["各节"][old]
+            if old in (old_plan.get("单元") or {}):
+                units[key] = old_plan["单元"][old]
+            continue
+        expand = [x[:50] for x in (asks.get(key, ""), scope) if len(x) >= 4]  # noqa: PLR2004
+        expand += [f"围绕“{title}”展开本节内容"[:50]] * (2 - len(expand))
+        sections[key] = {"须展开": expand, "不写": []}
+        units[key] = [{"标题": (title + "要点")[:16], "覆盖": (scope or title)[:50]}]
+    required = {}
+    for rid, owner in (old_plan.get("要求") or {}).items():
+        if owner in back:
+            required[rid] = back[owner]
+        elif str(owner).startswith("不适用"):
+            required[rid] = owner
+        else:
+            required[rid] = f"不适用：用户改稿时删去了原第 {owner} 节"
+    return {
+        **board,
+        "plan": {**old_plan, "要点": points, "各节": sections, "单元": units, "要求": required},
+        "cards": {},
+        "remapped": True,
+    }
 
 
 def retitle(body: str, heading: str) -> str:

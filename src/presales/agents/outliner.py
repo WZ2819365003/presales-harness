@@ -68,7 +68,19 @@ def make_outline(ctx: RunContext, brief: str, requirements: list[str]) -> Outlin
     return _keep(ctx, replace(value, calc=calc_catalog.DEFAULT_PLAN))
 
 
-_TIER_WORDS = (*outlines.GRADES, "档", "篇幅", "auto", "Auto", "AUTO")
+_TIER_WORDS = (
+    *outlines.GRADES,
+    "档位",
+    "换档",
+    "改档",
+    "降档",
+    "升档",
+    "篇幅",
+    "auto",
+    "Auto",
+    "AUTO",
+)
+"""不用单字“档”：“归档”“存档”“档案”也含这个字。"""
 
 
 def _mentions_tier(feedback: str) -> bool:

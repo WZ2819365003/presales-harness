@@ -40,8 +40,12 @@ def bare_numbers(expr: str) -> list[float]:
     ]
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
+    """去空白、统一全半角：比对引文用。"""
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+
+
+_plain = plain
 
 
 _QUOTED = re.compile(r"[“\"「『]([^”\"」』]{4,})[”\"」』]")
@@ -54,6 +58,19 @@ def quote_texts(text: str) -> list[str]:
     return inner or [_LEAD.sub("", text).strip()]
 
 
+def written(value: float, quotes: list[str]) -> bool:
+    """引文里原样写着这个数（不按倍数折算）。"""
+    return any(
+        abs(float(raw.replace(",", "")) - value) <= 1e-9
+        for q in quotes
+        for raw in _NUMBER.findall(plain(q))
+    )
+
+
+_UNDECIDED = ("待定", "暂定", "未定", "待确认", "另行", "后续确定", "待核实", "再定")
+"""引文里有这些词，说明数还没定：不能拿来当 0（填 0 会让成本消失、净收益虚高）。"""
+
+
 def quote_supports(value: float, quote: str, source: str) -> bool:
     """原文引用确实出自本客户资料，且引用里有一个数按常见倍数折算后等于取值。
 
@@ -62,8 +79,8 @@ def quote_supports(value: float, quote: str, source: str) -> bool:
     snippet = _plain(quote)
     if len(snippet) < 4 or snippet not in _plain(source):  # noqa: PLR2004
         return False
-    if value == 0:
-        return True  # 0（如“没有储能”）不要求引文里有数，但引文要真出自资料
+    if value == 0:  # 0（如“没有储能”）不要求引文里有数，但引文要真出自资料，且不是“待定”
+        return not any(word in snippet for word in _UNDECIDED)
     for raw in _NUMBER.findall(snippet):
         number = float(raw.replace(",", ""))
         if any(abs(number * scale - value) <= 1e-6 * max(1.0, abs(value)) for scale in _SCALES):

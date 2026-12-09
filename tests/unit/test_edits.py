@@ -1,6 +1,7 @@
 """修改单的校验、结构对照、必做项和改稿批次（纯逻辑）。"""
 
 import json
+from typing import Any
 
 from presales.pipeline import revision
 from presales.scenario import edits
@@ -150,7 +151,7 @@ def test_apply_reads_the_parent_and_is_safe_to_redo(tmp_path):
     )
 
 
-def test_claim_is_atomic_and_first_confirmation_wins(tmp_path):
+def test_claim_is_serialized_and_first_confirmation_wins(tmp_path):
     import threading
 
     parent = tmp_path / "parent"
@@ -158,28 +159,29 @@ def test_claim_is_atomic_and_first_confirmation_wins(tmp_path):
     never = lambda run: False  # noqa: E731
     results: dict[str, object] = {}
 
-    def go(run):
+    def go(run, released=never):
         try:
-            results[run] = revision.claim(parent, run, [], never)
+            results[run] = revision.claim(parent, run, [], released)
         except ValueError as error:
             results[run] = str(error)
 
-    threads = [threading.Thread(target=go, args=(f"R{n}",)) for n in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    winners = [r for r, v in results.items() if v == []]
+    def race(runs, released=never):
+        results.clear()
+        threads = [threading.Thread(target=go, args=(r, released)) for r in runs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return [r for r, v in results.items() if v == []]
+
+    winners = race([f"R{n}" for n in range(8)])
     assert len(winners) == 1, results
-    assert all("另一份修改单" in str(v) for r, v in results.items() if r not in winners)
-    assert not list(parent.glob(".edit-claim*")), "临时文件不留"
     winner = winners[0]
     assert revision.claim(parent, winner, ["22"], never) == [], "重复确认以第一次为准"
-    assert revision.holder(parent) == winner
-    assert revision.claim(parent, "NEW", ["41"], lambda run: run == winner) == ["41"], (
-        "失败的那轮可被接手"
-    )
-    assert revision.holder(parent) == "NEW"
+    failed = lambda run: run == winner  # noqa: E731
+    takers = race([f"T{n}" for n in range(8)], failed)
+    assert len(takers) == 1, "占位那轮失败了：并发接手也只有一个成功"
+    assert revision.holder(parent) == takers[0]
 
 
 def test_pure_structure_change_and_title_cleaning():
@@ -193,6 +195,14 @@ def test_pure_structure_change_and_title_cleaning():
     assert errors == [] and plan is not None, "只删一节也是改动"
     assert plan["删除"] == ["22"] and plan["改动"] == []
     assert "/" not in outlines.from_json(plan["结构"]).sections()["11"][0]
+    same = {"结构": {"章": [
+        {"标题": "现状", "节": [{"原": "11"}]},
+        {"标题": "方案", "节": [{"原": "21"}, {"原": "22"}]},
+        {"测算章": True},
+        {"标题": "建议", "节": [{"原": "41"}]},
+    ]}}  # fmt: skip
+    _, errors = edits.parse(same, _outline())
+    assert errors, "原样交回结构、又没有改动：不算修改单"
 
 
 def test_calc_without_finance_chapter_goes_back():
@@ -273,3 +283,59 @@ def test_finance_rewrite_carries_values_and_the_users_calc_note():
     }  # fmt: skip
     text = calc_model.summary(record)
     assert "系统建设投资 = 1000000 元" in text and "其他数字不作数" in text
+
+
+def test_structure_change_keeps_the_previous_division_of_work():
+    """调结构不重新规划：保留的节沿用原分工，删掉的节的要点去掉、要求记为不适用，新节按修改单写。"""
+    board = {"plan": {
+        "要点": [{"id": "K1", "内容": "现状要点", "主述": "11", "指回": ["22"]},
+                 {"id": "K2", "内容": "接口要点", "主述": "22", "指回": ["11"]},
+                 {"id": "K3", "内容": "架构要点", "主述": "21", "指回": []}],
+        "各节": {
+            k: {"须展开": ["甲甲甲甲", "乙乙乙乙"], "不写": []} for k in ("11", "21", "22", "41")
+        },
+        "单元": {k: [{"标题": f"单元{k}", "覆盖": "x"}] for k in ("11", "21", "22", "41")},
+        "要求": {"R1": "21", "R2": "22", "R3": "不适用：与本项目无关"},
+    }, "cards": {"11": {}}, "target": 100, "sizes": {}}  # fmt: skip
+    reply = {"结构": {"章": [
+        {"标题": "现状", "节": [{"原": "11"}]},
+        {"标题": "方案", "节": [{"原": "22", "标题": "接口与协同"},
+                               {"标题": "安全防护", "块型": "部署", "范围": "等保与访问控制"}]},
+        {"测算章": True},
+        {"标题": "建议", "节": [{"原": "41"}]},
+    ]}}  # fmt: skip
+    plan, errors = edits.parse(reply, _outline())
+    assert plan is not None, errors
+    new = revision.remap_board(board, plan)["plan"]
+    assert [(p["id"], p["主述"], p["指回"]) for p in new["要点"]] == [
+        ("K1", "11", ["21"]),
+        ("K2", "21", ["11"]),
+    ], "删掉的 21 主述的要点去掉；节号跟着挪"
+    assert new["要求"]["R2"] == "21" and new["要求"]["R1"].startswith("不适用：用户改稿时删去")
+    assert new["要求"]["R3"] == "不适用：与本项目无关"
+    assert set(new["各节"]) == set(outlines.from_json(plan["结构"]).sections())
+    assert len(new["各节"]["22"]["须展开"]) == 2 and new["单元"]["22"]
+
+
+def test_tier_words_and_calc_feedback_check():
+    from presales.agents import calc_planner, outliner
+
+    assert not outliner._mentions_tier("只改归档流程那一段")
+    assert outliner._mentions_tier("换成详版") and outliner._mentions_tier("篇幅短一点")
+    record = {"参数": [{"标签": "系统建设投资", "出处": "原文：“投资改成 100 万元”"},
+                       {"标签": "电价", "出处": "资料：“峰谷价差 0.7 元”"}]}  # fmt: skip
+    assert calc_planner.cited(record, "第五章里投资改成 100 万元，其余不变") == ["系统建设投资"]
+    assert calc_planner.cited(record, "折现率改成 6%") == []
+
+
+def test_planner_reuses_the_remapped_division(tmp_path):
+    """调结构后挪好的分工，规划阶段原样沿用（不重新规划、不按篇幅目标退回）。"""
+    from presales.agents import planner
+
+    (tmp_path / "logs").mkdir()
+    plan = {"要点": [], "各节": {"11": {}, "21": {}}, "单元": {}, "要求": {}}
+    board = {"plan": plan, "remapped": True, "target": 1}
+    (tmp_path / "logs/state-board.json").write_text(json.dumps(board))
+    budget: Any = type("B", (), {"target": 999})()
+    assert planner._reuse_saved(tmp_path, "", ["11", "21"], budget) == plan
+    assert planner._reuse_saved(tmp_path, "", ["11", "22"], budget) is None, "节号对不上就重新规划"

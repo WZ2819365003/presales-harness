@@ -152,7 +152,7 @@ def test_two_edits_in_a_row_keep_unticked_sections_and_relock_numbers(tmp_path, 
     seen: list[dict] = []
     _stub_editor(monkeypatch, _NUMBERS, seen)
     answer = json.loads(json.dumps(_SALES[1]))
-    answer["参数"]["platform_total_capex"] = {"取值": 1000000, "出处": "系统总投资改为 100 万元"}
+    answer["参数"]["platform_total_capex"] = {"取值": 1000000, "出处": "原文：“投资改成 100 万”"}
     monkeypatch.setattr(calc_planner, "plan", lambda ctx, outline: answer)
     job, v2, v2_dir = _edit(deps, v1, "numbers", "投资改成 100 万")
     assert job["version"] == 2 and job["parent_run"] == v1
@@ -173,6 +173,8 @@ def test_two_edits_in_a_row_keep_unticked_sections_and_relock_numbers(tmp_path, 
     config = json.loads((v2_dir / "workspace/logs/checkpoint-write.json").read_text())
     capex = config["project_config"]["测算"]
     assert "1000000" in json.dumps(capex, ensure_ascii=False).replace(",", ""), "按意见重新锁数"
+    notes = [e["message"] for e in json.loads((v2_dir / "status.json").read_text())["events"]]
+    assert any("本次测算意见已落到参数" in str(n) for n in notes), "核对改的数落到了参数上"
     assert (v1_dir / "交付" / stages.RunFiles(v1_dir).load()["filename"]).is_file()
 
     _stub_editor(monkeypatch, _STRUCTURE, seen)
@@ -183,6 +185,9 @@ def test_two_edits_in_a_row_keep_unticked_sections_and_relock_numbers(tmp_path, 
     assert done["status"] == stages.DELIVERED, done.get("error")
     third = _bodies(v3_dir)
     assert sorted(third) == ["11", "21", "22", "23", "31", "32", "41", "51"]
+    config = json.loads((v3_dir / "workspace/logs/checkpoint-write.json").read_text())
+    capex = json.dumps(config["project_config"]["测算"], ensure_ascii=False).replace(",", "")
+    assert "1000000" in capex, "只调结构的一版：上一版按意见锁的数仍有效（意见原话继承为出处）"
     for new, old in {"11": "11", "21": "21", "31": "31", "32": "32", "41": "41"}.items():
         assert _digest(third[new]) == _digest(second[old]), new
     assert third["22"] == second["23"].replace("## 接口协同", "## 接口与协同", 1), "改名只换标题"
@@ -205,6 +210,9 @@ def test_two_submissions_from_one_version_only_one_takes_effect(tmp_path, monkey
     _stub_editor(monkeypatch, {"改动": [_NUMBERS["改动"][0]]}, [])
     _, a, a_dir = _edit(deps, v1, "first", "甲的意见")
     _, b, b_dir = _edit(deps, v1, "second", "乙的意见")
+    with pytest.raises(ValueError, match="全部取消"):  # 先核对再占位：被拒的确认不占住上一版
+        stages.requeue_failed(deps, a, a_dir, dropped=["51"])
+    assert revision.holder(deps.settings.projects_dir / v1) is None
     stages.requeue_failed(deps, a, a_dir)
     with pytest.raises(ValueError, match="已经按另一份修改单"):
         stages.requeue_failed(deps, b, b_dir)

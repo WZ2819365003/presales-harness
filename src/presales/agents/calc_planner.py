@@ -11,7 +11,7 @@ from typing import Any
 
 from presales.agents.context import RunContext
 from presales.agents.planner import PLAN_SESSION
-from presales.domain import messages
+from presales.domain import calc_rules, messages
 from presales.domain.plan import load_json
 from presales.scenario import calc_catalog
 from presales.scenario.outline import Outline
@@ -23,6 +23,17 @@ SAVED = "logs/calc-plan.json"
 def calc_notes(job: Mapping[str, Any]) -> list[str]:
     """这一版有效的历次测算意见（从早到晚）：改稿轮从上一版继承，本轮有新意见时追加在最后。"""
     return list((job.get("edit") or {}).get("calc_notes") or [])
+
+
+def cited(record: Mapping[str, Any], note: str) -> list[str]:
+    """测算记录里引用了这条意见原话的参数标签（核对用户改的数真的落到了参数上）。"""
+    text = calc_rules.plain(note)
+    return [
+        str(p.get("标签") or p.get("参数ID"))
+        for p in record.get("参数") or []
+        if any(q and calc_rules.plain(q) in text
+               for q in calc_rules.quote_texts(str(p.get("出处") or "")))
+    ]  # fmt: skip
 
 
 def with_notes(source: str, job: Mapping[str, Any]) -> str:
@@ -73,7 +84,7 @@ def _added_text(outline: Outline) -> str:
     ideas = outline.added()
     if not ideas:
         return ""
-    lines = ["大纲里提出的新增项（请写成公式，放进“新增项”）："]
+    lines = ["大纲里提出的新增项（请写成公式，放进“新增项”，“名称”照抄下面的写法）："]
     lines += [f"- {r['项']}（{r['类']}）：{r['理由']}" for r in ideas]
     return "\n".join(lines) + "\n"
 

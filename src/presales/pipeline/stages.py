@@ -410,6 +410,15 @@ def _stage_write(run: _Run) -> dict[str, Any]:
             source = calc_planner.with_notes(source, job)  # 历次测算意见也算出处
             calc = {"rows": chosen.calc, "answer": answer, "source": source}
         prepared = materials.prepare(work, job, run.event, paths.engine, chosen.chapters, calc)
+        if (job.get("edit") or {}).get("calc_added"):  # 本轮改了测算：核对意见落到了参数上
+            record = prepared.project_config.get("测算") or {}
+            cited = calc_planner.cited(record, calc_planner.calc_notes(job)[-1])
+            run.event(
+                "测算",
+                f"本次测算意见已落到参数：{'、'.join(cited)}"
+                if cited
+                else "注意：没有参数引用本次测算意见，修改可能没有生效，请核对测算章",
+            )
         written = materials.write_all(ctx, store, paths, prepared)
     write_json(
         work / _CHECKPOINT,
@@ -937,9 +946,9 @@ def _confirm_edit(run: _Run, dropped: Sequence[str]) -> None:
     plan = read_json(run.files.work / edit_rules.SAVED)
     optional = {i["节"] for i in plan["改动"] if not i.get("必做")}
     chosen = [key for key in dict.fromkeys(dropped) if key in optional]
-    chosen = revision.claim(parent, run.run_id, chosen, _released(run.deps))
     if not edit_rules.selected(plan, chosen) and not plan.get("测算") and not plan.get("结构"):
         raise ValueError("全部取消后这份修改单什么都不改；请至少保留一项，或重新提意见。")
+    chosen = revision.claim(parent, run.run_id, chosen, _released(run.deps))  # 先核对，再占位
     edit = {**job["edit"], "confirmed": True, "dropped": chosen}
     run.files.update(edit=edit)
     note = f"，取消 {len(dropped)} 项" if dropped else ""
@@ -965,8 +974,8 @@ def _edit(
     parent_work = run.deps.settings.projects_dir / str(job["parent_run"]) / "workspace"
     items = revision.apply(work, parent_work, plan, edit.get("dropped") or [])
     if plan.get("测算"):
-        if not edit.get("calc_added"):  # 本轮测算意见追加在最后（覆盖更早的）；续跑不重复追加
-            notes = [*calc_planner.calc_notes(job), plan["测算"]]
+        if not edit.get("calc_added"):  # 本轮意见原话追加在最后（覆盖更早的）；续跑不重复追加
+            notes = [*calc_planner.calc_notes(job), edit["feedback"]]  # 用原话，不用 AI 的转述
             edit = {**edit, "calc_notes": notes, "calc_added": True}
             run.files.update(edit=edit)
         job["edit"] = edit  # 取参按意见重取（ctx.job 就是这个 job）

@@ -121,7 +121,7 @@ def parse(data: Any, outline: Outline) -> tuple[dict[str, Any] | None, list[str]
     loop = _cycle(items)
     if loop:
         return None, [f"依赖成环：{' → '.join(loop)}；请去掉其中一条依赖。"]
-    restructured = new_outline is not outline
+    restructured = outlines.to_json(new_outline) != outlines.to_json(outline)  # 原样交回不算调整
     if not items and calc is None and not restructured:
         return None, ["修改单里没有要改的节，也没有测算或结构调整；请按意见列出要改的节。"]
     kept = {old for old in mapping.values() if old}

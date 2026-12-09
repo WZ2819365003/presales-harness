@@ -197,6 +197,8 @@ def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> E
     if not has_finance:
         recheck = "独立复算：本方案没有测算章，不核现金流。"
     elif lock.is_file() and plan is not None and not content.cash_rows:
+        if plan.get("完整") and plan.get("披露") != "简版":  # 该列不列，看测算记录，不看 Word
+            raise ScoreInputError(f"{plan['披露']}测算完整，应列逐年现金流表，Word 里没有。")
         recheck = f"独立复算：{plan['披露']}测算章不列逐年现金流，不核现金流。"
     elif lock.is_file() and plan is not None:
         locked = json.loads(lock.read_text())["默认"]

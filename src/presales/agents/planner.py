@@ -51,7 +51,11 @@ def _board_path(work: Path) -> Path:
 
 
 def _save_board(work: Path, value: Plan, budget: UnitBudget) -> None:
+    path = _board_path(work)
+    remapped = path.is_file() and json.loads(path.read_text()).get("remapped")
     board = {"plan": value, "cards": {}, "target": budget.target, "sizes": dict(budget.sizes)}
+    if remapped:  # 改稿沿用的分工：补分要求后仍按沿用处理
+        board["remapped"] = True
     _board_path(work).write_text(json.dumps(board, ensure_ascii=False, indent=1))
 
 
@@ -60,6 +64,9 @@ def _reuse_saved(work: Path, brief: str, keys: Sequence[str], budget: UnitBudget
     if not path.is_file():
         return None
     saved = json.loads(path.read_text())
+    if saved.get("remapped") and set(saved["plan"].get("各节") or {}) == set(keys):
+        # 改稿调结构：上一版的分工挪到了新节号，原样沿用（没勾选的节正文不重写，分工也不能变）
+        return saved["plan"]
     if not saved.get("plan") or saved.get("target") != budget.target:
         return None
     errors = plan.validate(saved["plan"], brief, keys, budget)

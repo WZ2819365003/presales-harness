@@ -291,21 +291,33 @@ def _repeats(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """同一个客户规模量在同类项（收益、或成本含投资）里只计一次。
 
-    “同一个”按两种口径认：参数 ID 相同；或换了参数 ID，但单位和取值都相同（例：建议项
-    用 system_capex=115 万元，AI 新增投资另起 capex_total=115 万元，是同一笔钱）。
+    “同一个”按两种口径认：参数 ID 相同；或换了参数 ID，但单位、取值相同且引的是资料里同一句话
+    （例：建议项用 system_capex=115 万元，AI 新增投资另起 capex_total=115 万元，两者都引
+    “系统总投资 115 万元”，是同一笔钱）。金额相同但出处不同的（运维费、通信费各 9.6 万元）是两笔钱。
     例：建议项“系统建设投资年化”已经用了 system_capex，AI 再新增一个 expr=system_capex 的
     投资项，就是把同一笔投资算两遍。建议项先占，新增项按顺序后占，撞上的不计入并写明原因。
     """
     pool, _ = _pools(catalogs)
     found = entries(catalogs)
     by_id: dict[str, dict[str, str]] = {"收益": {}, "成本": {}}
-    by_value: dict[str, dict[tuple[str, float], str]] = {"收益": {}, "成本": {}}
+    by_value: dict[str, list[tuple[str, float, list[str], str]]] = {"收益": [], "成本": []}
+
+    def quotes(pid: str) -> list[str]:
+        origin = str((taken.get(pid) or {}).get("出处") or "")
+        return [q for q in (calc_rules.plain(t) for t in calc_rules.quote_texts(origin)) if q]
+
+    def same_money(side: str, pid: str, unit: str, value: float) -> str | None:
+        mine = quotes(pid)
+        for u, v, theirs, owner in by_value[side]:
+            if (u, v) == (unit, value) and any(a in b or b in a for a in mine for b in theirs):
+                return owner
+        return None
 
     def claim(side: str, pid: str, unit: str, owner: str) -> None:
         by_id[side].setdefault(pid, owner)
         value = (taken.get(pid) or {}).get("取值")
         if isinstance(value, int | float) and not isinstance(value, bool) and value:
-            by_value[side].setdefault((unit, float(value)), owner)
+            by_value[side].append((unit, float(value), quotes(pid), owner))
 
     for item_id in ids:
         for param in requirements(catalogs, [item_id])[0]:
@@ -326,7 +338,7 @@ def _repeats(
             unit = str((meta.get(name) or {}).get("单位") or "")
             owner = by_id[side].get(name)
             if owner is None and isinstance(value, int | float) and not isinstance(value, bool):
-                owner = by_value[side].get((unit, float(value)))
+                owner = same_money(side, name, unit, float(value))
             if owner:
                 hit = f"和“{owner}”用的是同一个客户规模量（{name}）"
                 break
@@ -359,13 +371,17 @@ def _setting(answer: Mapping[str, Any], key: str, source: str) -> dict[str, Any]
     value, origin = raw.get("取值"), str(raw.get("出处") or "")
     if not isinstance(value, int | float) or isinstance(value, bool):
         return None
-    if key == "折现率" and 0 < value < 1:
-        value = value * 100  # 0.08 → 8（%）
-    low, high = (1, 30) if key == "测算期" else (0.1, 30)
     quotes = calc_rules.quote_texts(origin)
-    if not low <= value <= high or not any(
-        calc_rules.quote_supports(value, q, source) for q in quotes
-    ):
+
+    def supported(number: float) -> bool:
+        return any(calc_rules.quote_supports(number, q, source) for q in quotes)
+
+    if key == "测算期" and value != int(value):
+        return None  # 测算期按整年算：“1.5 年”多半是建设期，不截成 1 年，用默认
+    if key == "折现率" and 0 < value < 1 and not calc_rules.written(value, quotes):
+        value = value * 100  # 原文写“8%”、AI 填 0.08 时才换算；原文就是“0.5%”的照原样
+    low, high = (1, 30) if key == "测算期" else (0.1, 30)
+    if not low <= value <= high or not supported(value):
         return None
     return {"取值": int(value) if key == "测算期" else float(value), "出处": origin}
 
@@ -404,6 +420,16 @@ def assemble(
                             "类": str(kind or "收益"), "原因": reason})  # fmt: skip
         else:
             added.append(clean)
+    # 大纲计划了的新增成本/投资，取参没给出公式：这笔钱不能当作不存在（否则净收益虚高）
+    given = [calc_rules.plain(str(i.get("名称") or "")) for i in answer.get("新增项") or []
+             if isinstance(i, Mapping)]  # fmt: skip
+    for row in rows:
+        name = calc_rules.plain(str(row["项"]))
+        if not (row["判断"] == "启用" and row.get("新增") and row.get("类") in ("成本", "投资")):
+            continue
+        if not any(name and g and (name in g or g in name) for g in given):
+            dropped.append({"id": str(row["项"]), "名称": str(row["项"]), "类": str(row["类"]),
+                            "原因": "资料里没有找到这一项的金额依据"})  # fmt: skip
     values = {str(k): v for k, v in (answer.get("参数") or {}).items() if isinstance(v, Mapping)}
     for item in answer.get("新增项") or []:
         for p in item.get("参数") or [] if isinstance(item, Mapping) else []:

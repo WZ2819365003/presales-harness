@@ -288,5 +288,63 @@ def test_derivation_needs_a_quoted_number_and_zero_needs_a_real_quote():
     assert calc_rules.check_scale(params, only_constants, SOURCE)[1]
     invented_zero = {"x": {"取值": 0, "出处": "资料显示没有运维费"}}
     assert calc_rules.check_scale(params, invented_zero, SOURCE)[1]
-    quoted_zero = {"x": {"取值": 0, "出处": "储能规模待定"}}
+    undecided = {"x": {"取值": 0, "出处": "储能规模待定"}}
+    assert calc_rules.check_scale(params, undecided, SOURCE)[1], "“待定”不是 0：填 0 会让成本消失"
+    quoted_zero = {"x": {"取值": 0, "出处": "园区屋顶可装光伏 800 kW"}}
     assert not calc_rules.check_scale(params, quoted_zero, SOURCE)[1]
+
+
+def _cost(name, pid, value, quote):
+    return {"名称": name, "类": "成本", "expr": pid,
+            "参数": [_param(pid, "元/年", value, "L3", quote)]}  # fmt: skip
+
+
+_BASE = {
+    "shift_kwh": _quote(620000, "稳定年可迁移电量为 62 万 kWh"),
+    "shift_spread": _assume(0.7),
+    "system_capex": _quote(1150000, "系统总投资 115 万元"),
+    "system_lifetime_years": _assume(10),
+}
+
+
+def test_same_amount_from_different_sentences_is_two_costs(work):
+    """运维费、通信费各 9.6 万元：金额相同、出处不同，是两笔钱，不能当重复剔掉。"""
+    source = SOURCE + "通信专线年费 9.6 万元。"
+    adds = [_cost("固定运营费", "opex_a", 96000, "固定年运营费 9.6 万元"),
+            _cost("通信专线费", "comm", 96000, "通信专线年费 9.6 万元"),
+            _cost("运营费（重复）", "opex_b", 96000, "固定年运营费 9.6 万元")]  # fmt: skip
+    answer = {"参数": _BASE, "新增项": adds, "收益爬坡": [1]}
+    _, record = calc_model.build(
+        work, "中版",
+        {"rows": _on("load_shift", "system_capex_annual"), "answer": answer, "source": source},
+    )  # fmt: skip
+    counted = {r["名称"] for r in record["计入"]}
+    assert {"固定运营费", "通信专线费"} <= counted
+    repeats = [r["名称"] for r in record["重复剔除"]]
+    assert repeats == ["运营费（重复）"], "同一句话的同一笔钱才算重复"
+
+
+def test_planned_cost_left_out_by_the_answer_keeps_the_calc_incomplete(work):
+    """大纲计划了新增成本，取参整项漏掉：不能当作这笔钱不存在、照出净结论。"""
+    rows = (*_on("load_shift", "system_capex_annual"),
+            {"项": "通信专线费", "判断": "启用", "理由": "资料提到",
+             "新增": True, "类": "成本"})  # fmt: skip
+    answer = {"参数": _BASE, "新增项": [], "收益爬坡": [1]}
+    _, record = calc_model.build(work, "中版", {"rows": rows, "answer": answer, "source": SOURCE})
+    assert record["完整"] is False
+    assert any(r["名称"] == "通信专线费" for r in record["未计入"])
+    answer["新增项"] = [_cost("通信专线费", "opex_a", 96000, "固定年运营费 9.6 万元")]
+    _, record = calc_model.build(work, "中版", {"rows": rows, "answer": answer, "source": SOURCE})
+    assert record["完整"] is True, "给出了就照常计入"
+
+
+def test_rate_as_written_and_fractional_period_falls_back(work):
+    source = SOURCE + "折现率按 0.5% 考虑，建设期 1.5 年。"
+    answer = {"参数": _BASE, "新增项": [], "收益爬坡": [1],
+              "折现率": {"取值": 0.5, "出处": "折现率按 0.5% 考虑"},
+              "测算期": {"取值": 1.5, "出处": "建设期 1.5 年"}}  # fmt: skip
+    model, _ = calc_model.build(
+        work, "中版", {"rows": _on("load_shift"), "answer": answer, "source": source}
+    )
+    assert model["折现率"] == pytest.approx(0.005), "原文就是 0.5%，不换算成 50%"
+    assert model["测算期"] == 10, "1.5 年不截成 1 年，用默认"

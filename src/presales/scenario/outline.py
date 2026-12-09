@@ -300,7 +300,9 @@ def save(work: Path, outline: Outline) -> None:
     """存到 logs/outline.json，续跑复用。"""
     path = work / SAVED
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(to_json(outline), ensure_ascii=False, indent=1))
+    temp = path.with_name(path.name + ".new")  # 先写临时文件再替换：中途崩溃不留半个文件
+    temp.write_text(json.dumps(to_json(outline), ensure_ascii=False, indent=1))
+    temp.replace(path)
 
 
 def load(work: Path, name: str = SAVED) -> Outline | None:

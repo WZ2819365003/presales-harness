@@ -278,6 +278,16 @@ def evidence_lines(diag: dict) -> list[str]:
     return lines
 
 
+def _unreviewed(ids: list[str]) -> list[str]:
+    """计入的建议项里，出自“未经业务审”目录的那些（名称）。"""
+    from presales.scenario import calc_catalog
+
+    catalogs = calc_catalog.load()
+    marked = {c["名称"] for c in catalogs if c.get("未经业务审")}
+    found = calc_catalog.entries(catalogs)
+    return [found[i]["条目"]["名称"] for i in ids if i in found and found[i]["目录"] in marked]
+
+
 def _calc_lines(info: dict | None) -> list[str]:
     """“测算与档位”一节：以后收紧哪条规则，看这些积累下来的数据决定。"""
     if not info:
@@ -297,6 +307,11 @@ def _calc_lines(info: dict | None) -> list[str]:
         lines += [f"- 未计入：{r['名称']}，{r['原因']}" for r in calc.get("未计入") or []]
         lines += [f"- 缺参数：{r['标签']}，{r['原因']}" for r in calc.get("待补") or []]
         lines += [f"- 重复剔除：{r['名称']}，{r['原因']}" for r in calc.get("重复剔除") or []]
+        unreviewed = _unreviewed(calc.get("建议项") or [])
+        if unreviewed:
+            lines.append(
+                f"- 未经业务审：{'、'.join(unreviewed)}（售电初稿项，业务方审定前照常试算）"
+            )
         for key in ("测算期", "折现率"):
             if isinstance(calc.get(key), dict):
                 lines.append(f"- {key}：{calc[key]['取值']}（{calc[key]['出处'][:40]}）")
