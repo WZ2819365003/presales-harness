@@ -48,6 +48,8 @@ def _stub_editor(monkeypatch, reply, seen):
     from presales.agents import editor
 
     def plan(ctx, outline, cards, feedback, history):
+        assert set(ctx.sessions.sessions) <= set(ctx.sessions.sent), "接上的会话要带已发槽位"
+        assert ctx.sessions.sessions, "接上上一版的规划会话"
         value, errors = edits.parse(reply, outline)
         assert value is not None, errors
         value["意见"] = feedback
@@ -82,6 +84,10 @@ def _delivered(tmp_path, monkeypatch, name):
     write_json(run_dir / "workspace" / calc_planner.SAVED, _SALES[1])
     job = _run_all(deps, run_id, run_dir)
     assert job["status"] == stages.DELIVERED, job.get("error")
+    waves = run_dir / "workspace" / revision.WAVES  # 写作桩不开会话：补上真实运行会有的规划会话
+    saved = json.loads(waves.read_text())
+    saved["sessions"]["plan"], saved["sent"]["plan"] = "ses_plan", []
+    write_json(waves, saved)
     return deps, run_id, run_dir
 
 

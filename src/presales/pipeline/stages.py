@@ -928,6 +928,8 @@ def _edit(
     plan_session = (saved.get("sessions") or {}).get(planner.PLAN_SESSION)
     if plan_session:  # 在上一版的规划会话里接着问：客户资料、大纲都在缓存里
         ctx.sessions.sessions.setdefault(planner.PLAN_SESSION, plan_session)
+        sent = (saved.get("sent") or {}).get(planner.PLAN_SESSION) or []
+        ctx.sessions.sent.setdefault(planner.PLAN_SESSION, set(sent))
     if not edit.get("confirmed"):
         cards = saved.get("cards") or {}
         editor.plan(ctx, chosen, cards, edit["feedback"], edit.get("history") or [])
