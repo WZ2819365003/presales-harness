@@ -24,6 +24,8 @@ def test_word_measure_counts_body_and_distinct_large_images(tmp_path):
     doc = Document()
     doc.add_heading("标题不算", level=1)
     doc.add_paragraph("正文一共九个汉字吧")
+    doc.add_paragraph("图5-1 稳定年收益与成本构成")  # 无题注样式的图注：按文字认出来，不算
+    doc.add_paragraph("表3 关键参数")
     table = doc.add_table(rows=1, cols=1)
     table.cell(0, 0).text = "表格里的字不算"
     doc.add_picture(str(picture), width=Cm(5))

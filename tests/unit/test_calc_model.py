@@ -199,3 +199,93 @@ def test_added_item_reusing_a_counted_scale_is_a_repeat(work):
     assert [r["名称"] for r in record["未计入"]] == ["财务评价指标"]
     assert "重复计算" in record["未计入"][0]["原因"]
     assert sum(1 for row in model["成本项"] if row.get("资本性")) == 1
+
+
+def _param(pid, unit, value, layer="L2", origin="假设：常见口径"):
+    return {
+        "参数ID": pid,
+        "标签": pid,
+        "单位": unit,
+        "来源层": layer,
+        "取值": value,
+        "出处": origin,
+    }
+
+
+def test_added_parameter_cannot_take_a_derived_quantity_name(work):
+    """缺光伏装机时，新增项不能声明同名的“年发电量”把光伏收益救回来。"""
+    sneaky = {"名称": "运维", "类": "成本", "expr": "opx",
+              "参数": [_param("pv_generation_kwh", "kWh/年", 1_000_000),
+                       _param("opx", "元/年", 1)]}  # fmt: skip
+    values = {k: v for k, v in PV_VALUES.items() if k != "pv_installed_kw"}
+    _, record = _build(work, _on("pv_self_use"), values, added=[sneaky])
+    assert record["计入"] == []
+    assert "重名" in next(r["原因"] for r in record["未计入"] if r["名称"] == "运维")
+
+
+def test_same_investment_under_another_parameter_id_is_a_repeat(work):
+    renamed = {"名称": "建设投资", "类": "投资", "expr": "capex2",
+               "折旧年限参数": "system_lifetime_years",
+               "参数": [_param("capex2", "元", 1150000, "L3", "系统总投资 115 万元")]}  # fmt: skip
+    values = {"system_capex": _quote(1150000, "系统总投资 115 万元"),
+              "system_lifetime_years": _assume(10)}  # fmt: skip
+    model, record = _build(work, _on("system_capex_annual"), values, added=[renamed])
+    assert "重复计算" in record["未计入"][0]["原因"]
+    assert sum(1 for row in model["成本项"] if row.get("资本性")) == 1
+
+
+def test_cost_judged_missing_in_outline_keeps_the_calc_incomplete(work):
+    values = {
+        "shift_kwh": _quote(620000, "稳定年可迁移电量为 62 万 kWh"),
+        "shift_spread": _assume(0.7),
+        "system_capex": _quote(1150000, "系统总投资 115 万元"),
+        "system_lifetime_years": _assume(10),
+    }
+    rows = (*_on("load_shift", "system_capex_annual"),
+            {"项": "system_opex", "判断": "缺参数", "理由": "运维费未给"})  # fmt: skip
+    _, record = _build(work, rows, values, tier="详版")
+    assert record["完整"] is False and record["图"] == ["31"]
+    assert any(r["id"] == "system_opex" for r in record["未计入"])
+
+
+def test_broken_added_formula_is_dropped_alone(work):
+    adds = {"名称": "量纲错", "类": "收益", "expr": "kw + yuan",
+            "参数": [_param("kw", "kW", 800), _param("yuan", "元/年", 5)]}  # fmt: skip
+    zero = {"名称": "零年折旧", "类": "投资", "expr": "tot", "折旧年限参数": "life0",
+            "参数": [_param("tot", "元", 1000), _param("life0", "年", 0)]}  # fmt: skip
+    values = {
+        "shift_kwh": _quote(620000, "稳定年可迁移电量为 62 万 kWh"),
+        "shift_spread": _assume(0.7),
+    }
+    _, record = _build(work, _on("load_shift"), values, added=[adds, zero])
+    assert [r["id"] for r in record["计入"]] == ["load_shift"]
+    reasons = {r["名称"]: r["原因"] for r in record["未计入"]}
+    assert "算不通" in reasons["量纲错"] and "算不通" in reasons["零年折旧"]
+
+
+def test_customer_period_and_discount_rate_are_used_when_quoted(work):
+    source = SOURCE + "测算期 5 年，折现率 12%。"
+    answer = {"参数": {"shift_kwh": _quote(620000, "稳定年可迁移电量为 62 万 kWh"),
+                       "shift_spread": _assume(0.7)},
+              "新增项": [], "收益爬坡": [1],
+              "测算期": {"取值": 5, "出处": "原文：“测算期 5 年”"},
+              "折现率": {"取值": 0.12, "出处": "折现率 12%"}}  # fmt: skip
+    model, record = calc_model.build(work, "中版", {"rows": _on("load_shift"), "answer": answer,
+                                                     "source": source})  # fmt: skip
+    assert model["测算期"] == 5 and model["折现率"] == pytest.approx(0.12)
+    assert record["测算期"]["取值"] == 5
+    answer["测算期"] = {"取值": 5, "出处": "假设"}
+    model, _ = calc_model.build(work, "中版", {"rows": _on("load_shift"), "answer": answer,
+                                               "source": SOURCE})  # fmt: skip
+    assert model["测算期"] == 10 and model["折现率"] == pytest.approx(0.08), "没原文就用默认"
+
+
+def test_derivation_needs_a_quoted_number_and_zero_needs_a_real_quote():
+    params = [{"参数ID": "x", "标签": "规模", "来源层": "L3"}]
+    only_constants = {"x": {"取值": 3_650_000, "出处": "系统总投资 115 万元",
+                            "推导": "365 × 10000"}}  # fmt: skip
+    assert calc_rules.check_scale(params, only_constants, SOURCE)[1]
+    invented_zero = {"x": {"取值": 0, "出处": "资料显示没有运维费"}}
+    assert calc_rules.check_scale(params, invented_zero, SOURCE)[1]
+    quoted_zero = {"x": {"取值": 0, "出处": "储能规模待定"}}
+    assert not calc_rules.check_scale(params, quoted_zero, SOURCE)[1]

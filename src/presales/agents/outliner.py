@@ -31,11 +31,17 @@ def make_outline(ctx: RunContext, brief: str, requirements: list[str]) -> Outlin
     catalogs = calc_catalog.load()
     catalog, known = calc_catalog.summary(catalogs), calc_catalog.exclusions(catalogs)
     head = outlines.prompt(brief, requested, requirements, catalog)
-    revision = outlines.revision(ctx.work, ctx.job.get("outline_feedback"))
+    feedback = str(ctx.job.get("outline_feedback") or "")
+    revision = outlines.revision(ctx.work, feedback)
+    previous = outlines.load(ctx.work, outlines.PREVIOUS) if revision else None
     if revision:
-        ctx.event("大纲", "按用户意见修改大纲", ctx.job.get("outline_feedback"))
-        head = outlines.prompt(brief, "auto", requirements, catalog) + "\n\n" + revision
-        requested = "auto"
+        ctx.event("大纲", "按用户意见修改大纲", feedback)
+        # 只有意见里提到档位才让 AI 重新选档；否则保持上一版的档位（含用户手选的）
+        if previous is not None and not _mentions_tier(feedback):
+            requested = previous.tier
+        else:
+            requested = "auto"
+        head = outlines.prompt(brief, requested, requirements, catalog) + "\n\n" + revision
         # 意见已经改进了大纲：规划按新大纲重做，不再拿旧规划去改
         (ctx.work / PREVIOUS_BOARD).unlink(missing_ok=True)
     slots = {messages.HEAD: head}
@@ -53,10 +59,21 @@ def make_outline(ctx: RunContext, brief: str, requirements: list[str]) -> Outlin
             messages.HEAD: "上一版大纲未通过校验，按下列问题修正后输出完整 JSON：\n"
             + "\n".join(errors)
         }
+    if previous is not None:  # 按意见改没改成：保留上一版合格大纲和测算选择，不回落模板
+        ctx.event("大纲", "按意见修改的大纲两次未通过校验，沿用上一版大纲", "\n".join(errors))
+        return _keep(ctx, previous)
     fallback = requested if requested in outlines.GRADES else outlines.DEFAULT_GRADE
     ctx.event("大纲", "大纲两次未通过校验，回落到四章模板", "\n".join(errors))
     value = outlines.template_outline(fallback, "AI 大纲未通过校验，回落到四章模板")
     return _keep(ctx, replace(value, calc=calc_catalog.DEFAULT_PLAN))
+
+
+_TIER_WORDS = (*outlines.GRADES, "档", "篇幅", "auto", "Auto", "AUTO")
+
+
+def _mentions_tier(feedback: str) -> bool:
+    """意见里有没有提到档位或篇幅（提到了才让 AI 重新选档）。"""
+    return any(word in feedback for word in _TIER_WORDS)
 
 
 def _keep(ctx: RunContext, value: Outline) -> Outline:

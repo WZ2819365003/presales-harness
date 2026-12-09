@@ -57,13 +57,13 @@ def quote_texts(text: str) -> list[str]:
 def quote_supports(value: float, quote: str, source: str) -> bool:
     """原文引用确实出自本客户资料，且引用里有一个数按常见倍数折算后等于取值。
 
-    取值为 0 时不要求原文：0 只会让收益变少（例如客户没有这类资源），不会虚报。
+    取值为 0 时引文里可以没有数字，但引文仍要出自本客户资料：成本参数填 0 会让净收益虚高。
     """
-    if value == 0:
-        return True
     snippet = _plain(quote)
-    if len(snippet) < 4 or snippet not in _plain(source):
+    if len(snippet) < 4 or snippet not in _plain(source):  # noqa: PLR2004
         return False
+    if value == 0:
+        return True  # 0（如“没有储能”）不要求引文里有数，但引文要真出自资料
     for raw in _NUMBER.findall(snippet):
         number = float(raw.replace(",", ""))
         if any(abs(number * scale - value) <= 1e-6 * max(1.0, abs(value)) for scale in _SCALES):
@@ -113,6 +113,7 @@ def derivation_supports(value: float, quotes: Sequence[str], formula: str, sourc
     except (SyntaxError, ValueError, ZeroDivisionError):
         return False
     quoted = [n for q in quotes for n in _numbers(q)]
+    sourced = False  # 至少用到一个原文里的数：只用换算常数（365 × 10000）造不出规模
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
             number = float(node.value)
@@ -123,7 +124,8 @@ def derivation_supports(value: float, quotes: Sequence[str], formula: str, sourc
             )
             if not from_quote and number not in CONSTANTS:
                 return False
-    return abs(result - value) <= _TOLERANCE * max(1.0, abs(value))
+            sourced = sourced or from_quote
+    return sourced and abs(result - value) <= _TOLERANCE * max(1.0, abs(value))
 
 
 def check_scale(

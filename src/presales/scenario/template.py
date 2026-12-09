@@ -227,7 +227,11 @@ def prepare(
         else {"启用": False, "理由": "大纲未安排测算章：项目没有可量化的收益。"}
     )
     old["图位"] = outlines.figure_owners(chapters)
-    if planned is not None:
+    if planned is None:
+        # 改大纲后不再测算（或回到老口径）：清掉上一版留下的测算记录和摘要，免得面板和写作读到旧数
+        old.pop("测算", None)
+        (work / "logs/calc-summary.md").unlink(missing_ok=True)
+    else:
         record = planned[1]
         old["测算"] = record
         old["图位"] = {

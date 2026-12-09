@@ -94,9 +94,8 @@ def read_word(word: Path) -> WordContent:
             blocks.extend(" | ".join(r) for r in rows)
         elif text := _text_of(node):
             blocks.append(text)
-    if cash is None:
-        raise ScoreInputError("Word 缺少现金流表。")
-    return WordContent(blocks, images, cash)
+    # 现金流表可以没有（简版、成本不齐、无测算章）；要不要它由评分按测算记录判断
+    return WordContent(blocks, images, cash or [])
 
 
 def layout_evidence(word: Path) -> list[str]:
@@ -192,14 +191,20 @@ def collect_evidence(root: Path, job: Mapping[str, Any], config: AppConfig) -> E
     output = work / "project/输出" / job["filename"]
     lock = work / "project/配置/锁定载荷.json"
     content = read_word(output)
-    plan = json.loads((work / "project/配置/项目配置.json").read_text()).get("测算")
-    if lock.is_file() and plan is not None and not content.cash_rows:
+    project_conf = json.loads((work / "project/配置/项目配置.json").read_text())
+    plan = project_conf.get("测算")
+    has_finance = (project_conf.get("测算章") or {}).get("启用", True)
+    if not has_finance:
+        recheck = "独立复算：本方案没有测算章，不核现金流。"
+    elif lock.is_file() and plan is not None and not content.cash_rows:
         recheck = f"独立复算：{plan['披露']}测算章不列逐年现金流，不核现金流。"
     elif lock.is_file() and plan is not None:
         locked = json.loads(lock.read_text())["默认"]
         checked, npv = cashflow.verify_locked(content.cash_rows, locked)
         recheck = f"复核：Word 的 {checked} 个现金流单元格与锁定结果一致，净现值为 {npv:.2f} 万元。"
     elif lock.is_file():
+        if not content.cash_rows:  # 老口径（四章模板）一定有现金流表
+            raise ScoreInputError("Word 缺少现金流表。")
         locked = json.loads(lock.read_text())["默认"]
         checked, npv = cashflow.verify(content.cash_rows, locked, job.get("financial"))
         recheck = f"独立复算：Word 的 {checked} 个现金流单元格一致，净现值为 {npv:.2f} 万元。"

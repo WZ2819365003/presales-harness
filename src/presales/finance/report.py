@@ -156,7 +156,8 @@ def register_locked(work: Path) -> None:
     locked = json.loads((conf / "锁定载荷.json").read_text())["默认"]
     c = locked["结论"]
     cf = locked["现金流"]
-    chapters = json.loads((conf / "项目配置.json").read_text())["章节"].values()
+    config = json.loads((conf / "项目配置.json").read_text())
+    chapters = config["章节"].values()
     scope = [c["draft"] for c in chapters if c.get("测算章")]
     entries = [
         ("折现率", f"{c['折现率'] * 100:g}%", "结论.折现率"),
@@ -164,6 +165,9 @@ def register_locked(work: Path) -> None:
         ("现金支出", f"{cf['运营成本'][-1] / 10000:.2f} 万元", "现金流.运营成本"),
         ("年度净额", f"{cf['净现金流'][-1] / 10000:.2f} 万元", "现金流.净现金流"),
     ]
+    if not (config.get("测算") or {}).get("完整", True):
+        # 成本不齐：净现值、年度净额不能进正文，不登记成可引用的锁定数
+        entries = [e for e in entries if e[0] not in ("净现值", "年度净额")]
     d["登记"] = [e for e in d["登记"] if not str(e["id"]).startswith("LOCK-")]
     for i, (_name, literal, key) in enumerate(entries, 1):
         d["登记"].append(
@@ -315,7 +319,12 @@ def _detail_layers(record: Mapping[str, Any], locked: Mapping[str, Any], labels:
     steps += [
         ("汇总年收益", "各收益项", "逐项相加", f"{wan(income)} 万元/年"),
         ("汇总年成本", "各成本项", "逐项相加", f"{wan(spend)} 万元/年"),
-        ("核定年净收益", "年收益、年成本", "年收益减年成本", f"{wan(income - spend)} 万元/年"),
+    ]
+    if record["完整"]:  # 成本不齐：不出净收益（与结论一致）
+        steps.append(
+            ("核定年净收益", "年收益、年成本", "年收益减年成本", f"{wan(income - spend)} 万元/年")
+        )
+    steps += [
         ("确认建设投资", "投资参数", "第 1 年一次支付", f"{wan(locked['结论']['总投资'])} 万元"),
         ("确认测算期", "测算期参数", "逐年展开现金流", f"{locked['现金流']['测算期']} 年"),
     ]
@@ -373,7 +382,8 @@ def _revenue_layers(record: Mapping[str, Any], locked: Mapping[str, Any],
                    ("项目", "金额（万元/年）"), (("年净收益", wan(net)),),
                    "净额取自计算结果，现金流测算另按投资发生年计入建设支出。")
         )  # fmt: skip
-    return ["### 收益测算", formulas, "### 运营成本与年净收益", chart, *tables]
+    heading = "### 运营成本与年净收益" if record["完整"] else "### 运营成本"
+    return ["### 收益测算", formulas, heading, chart, *tables]
 
 
 def _conclusion(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:

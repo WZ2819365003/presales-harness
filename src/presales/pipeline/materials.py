@@ -319,7 +319,13 @@ def _figure_need(
     fixed = len(owners)
     technical = {owners[s] for s in ctx.config.figures.technical_slots}
     alloc = {k: len(value["单元"][k]) for k in budget.sizes}
-    need = length_rules.figure_plan(budget.min_inline_figures, alloc, technical)
+    extra = budget.min_inline_figures
+    if ctx.job.get("tier_planned") in minimums.MINIMUMS and extra > sum(alloc.values()):
+        # 大纲的单元装不下档位要的图：能放几张放几张，缺口留给发布实测记录，不让整轮失败
+        ctx.event("配图", f"单元只容纳 {sum(alloc.values())} 张插图，档位要 {extra} 张；"
+                  "按能放的规划，缺口记入实测")  # fmt: skip
+        extra = sum(alloc.values())
+    need = length_rules.figure_plan(extra, alloc, technical)
     ctx.event(
         "配图",
         f"图下限 {floor} 张（固定 {fixed} 张），"
@@ -346,6 +352,9 @@ def write_waves(
     target = ctx.job.get("length") or ctx.config.length.default_target
     figure_rules = ctx.config.figures
     floor = length_rules.figure_floor(target, ruler, figure_rules)
+    tier = ctx.job.get("tier_planned")
+    if tier in minimums.MINIMUMS:  # 规划的图不少于档位的有效图下限（详版 25 张），与发布实测同口径
+        floor = max(floor, minimums.MINIMUMS[tier][2])
     budget = plan_rules.UnitBudget(
         target,
         _unit_sizes(ctx.work, materials, ctx.config),
@@ -449,6 +458,8 @@ def _supplement(ctx: RunContext, specs: Mapping[str, SectionSpec], bodies: dict[
     counts = {key: minimums.markdown_chars(body) for key, body in bodies.items()}
     total = sum(counts.values())
     log = ctx.logs / "minimums.json"
+    if log.is_file() and read_json(log).get("补写"):
+        return False  # 续跑：这一轮已经补写过，不再补第二次
     record: dict[str, Any] = {"档位": tier, "正文字下限": floor, "写作后估算": total, "补写": []}
     if total >= need:
         write_json(log, record)
@@ -484,7 +495,12 @@ def _supplement(ctx: RunContext, specs: Mapping[str, SectionSpec], bodies: dict[
         }
         for key, job in jobs.items():
             before = counts[key]
-            bodies[key] = job.result()
+            try:
+                bodies[key] = job.result()
+            except Exception as error:  # noqa: BLE001 - 补写失败（超时、预算等）就保留原稿
+                ctx.event("下限", f"{key} 补写没成功，保留原稿", str(error)[:200])
+                record["补写"].append({"节": key, "补写前": before, "失败": str(error)[:200]})
+                continue
             counts[key] = minimums.markdown_chars(bodies[key])
             record["补写"].append({"节": key, "补写前": before, "补写后": counts[key]})
     record["补写后估算"] = sum(counts.values())

@@ -1,5 +1,8 @@
 """AI 大纲：校验规则、测算章占位、图位归属、存取、提示词里的档位。"""
 
+import json
+from typing import Any
+
 from presales.scenario import calc_catalog
 from presales.scenario import outline as outlines
 
@@ -153,3 +156,39 @@ def test_no_finance_chapter_ignores_calc_plan():
 def test_prompt_lists_catalog():
     text = outlines.prompt("交底", "auto", [], calc_catalog.summary(calc_catalog.load()))
     assert "load_shift" in text and "测算项" in text
+
+
+class _Sessions:
+    """假会话：记下收到的提示词，按顺序回放给定回复。"""
+
+    def __init__(self, *replies):
+        self.replies, self.heads = list(replies), []
+
+    def ask(self, _session, _label, slots, agent):  # noqa: ARG002
+        self.heads.append(next(iter(slots.values())))
+        return json.dumps(self.replies.pop(0), ensure_ascii=False), None
+
+
+def _ctx(tmp_path, sessions, **job) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(work=tmp_path, sessions=sessions, job={"tier": "详版", **job},
+                           event=lambda *a, **k: None)  # fmt: skip
+
+
+def test_feedback_keeps_the_chosen_tier_and_failed_revision_keeps_previous(tmp_path):
+    from presales.agents import outliner
+
+    chapters = (_chapter("背景", 1, "背景"), _chapter("方案", 2), _chapter("实施", 2, "实施"))
+    first, _ = outlines.from_reply(_reply(*chapters, tier="详版"), "详版")
+    assert first is not None
+    outlines.save(tmp_path, first)
+    (tmp_path / outlines.SAVED).replace(tmp_path / outlines.PREVIOUS)
+    sessions = _Sessions(_reply(*chapters, tier="中版"), {"坏": 1}, {"坏": 2})
+    value = outliner.make_outline(_ctx(tmp_path, sessions, outline_feedback="第二章多写实施"),
+                                  "交底", [])  # fmt: skip
+    assert value.tier == "详版", "意见没提档位：保持上一版的详版"
+    assert "详版" in sessions.heads[0]
+    (tmp_path / outlines.SAVED).unlink()
+    value = outliner.make_outline(_ctx(tmp_path, sessions, outline_feedback="再加一章"), "交底", [])
+    assert value == first, "改大纲两次不合格：沿用上一版，不回落模板"

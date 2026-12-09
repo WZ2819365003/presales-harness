@@ -365,15 +365,22 @@ def _write_provenance(
     write_json(project / "素材库/AI生图/生成留痕.json", provenance)
 
 
-def _check_word_figures(word: Path, floor: int) -> int:
+def _check_word_figures(word: Path, floor: int, event: EventFn | None = None) -> int:
+    """核 Word 正文实际嵌入的图数。
+
+    给了 event（新流程，有档位）：图数不到规划下限只记一笔，照原档交付，缺口由档位实测记录；
+    一张图都没有才当装配坏了拦下。没给（老运行）：不到下限就拦下。
+    """
     try:
         with ZipFile(word) as archive:
             document = ElementTree.fromstring(archive.read("word/document.xml"))  # noqa: S314
     except (OSError, BadZipFile, KeyError, ElementTree.ParseError) as error:
         raise PublishError("无法核验 Word 正文中的实际插图数量。") from error
     count = sum(bool(node.get(_EMBED)) for node in document.iter(f"{{{_DRAWING_NS}}}blip"))
-    if count < floor:
+    if count < floor and (event is None or count == 0):
         raise PublishError(f"需要插图：Word 正文实际嵌入 {count} 张，图下限为 {floor} 张。")
+    if count < floor and event is not None:
+        event("配图", f"Word 实际嵌入 {count} 张图，低于规划的 {floor} 张；照原档交付并记入实测")
     return count
 
 
@@ -410,6 +417,7 @@ def publish(  # noqa: PLR0913
     event("发布", f"出件 {len(steps)} 步：{'、'.join(steps)}",
           ag=run_events.custom("publish.planned", {"steps": steps}))  # fmt: skip
     floor = read_json(work / "logs/figure-floor.json")["floor"]
+    lenient = event if tier in minimums.MINIMUMS else None  # 有档位：图不够不拦，照原档交付
     measured: dict[str, Any] | None = None
     project = work / "project"
     manifest = project / _STAGING_MANIFEST
@@ -425,7 +433,7 @@ def publish(  # noqa: PLR0913
         if args == ("--stage-only",):
             if not manifest.is_file():
                 raise PublishError("装配未生成 Word 暂存清单。")
-            _check_word_figures(project / read_json(manifest)["docx"], floor)
+            _check_word_figures(project / read_json(manifest)["docx"], floor, lenient)
             if tier in minimums.MINIMUMS:
                 measured = _measure(work, project / read_json(manifest)["docx"], tier, event)
         event(
@@ -439,7 +447,7 @@ def publish(  # noqa: PLR0913
     output = work / "project/输出" / project_config["单文件输出名"]
     if not output.is_file():
         raise PublishError("发布未生成 Word。")
-    count = _check_word_figures(output, floor)
+    count = _check_word_figures(output, floor, lenient)
     # 交付物是 Word：放到运行目录顶层的 交付/，与中间件、评分、诊断分开。
     deliver = work.parent / "交付"
     deliver.mkdir(exist_ok=True)

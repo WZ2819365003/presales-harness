@@ -42,7 +42,43 @@ def _without(model: dict[str, Any], ids: set[str]) -> dict[str, Any]:
     trial = deepcopy(model)
     for key in ("收益品种", "成本项"):
         trial[key] = [row for row in trial[key] if row["id"] not in ids]
+    totals = {calc_catalog.total_id(i) for i in ids}  # 一次性投资的总额派生量跟着去掉
+    trial["派生量"] = [d for d in trial["派生量"] if d["id"] not in totals]
     return trial
+
+
+EMPTY = {"收益": [], "成本": [], "未纳入": [], "结论": {}}
+"""一项都算不出来时的试算结果。"""
+
+
+def _safe(
+    model: dict[str, Any], record: dict[str, Any], compute: Callable[..., dict[str, Any]]
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """试算；某个 AI 新增项的公式算不通（单位不相容、除以零……）就只剔它，其余照算。
+
+    Returns:
+        (剔掉坏项后的模型, 试算结果, 剔掉的项及原因)
+    """
+    try:
+        return model, compute(model, "默认"), []
+    except Exception:  # noqa: BLE001, S110 - 引擎的各种公式错误都要落到具体项上，下面逐项找
+        pass
+    added = [a["id"] for a in record["新增项"]]
+    broken = []
+    for item in record["新增项"]:
+        try:
+            compute(_without(model, set(added) - {item["id"]}), "默认")
+        except Exception as error:  # noqa: BLE001
+            broken.append({"id": item["id"], "名称": item["名称"], "类": item["类"],
+                           "原因": f"公式算不通：{str(error)[:80]}"})  # fmt: skip
+    model = _without(model, {b["id"] for b in broken})
+    try:
+        return model, compute(model, "默认"), broken
+    except Exception as error:  # noqa: BLE001 - 建议项本身也算不通：一项都不计入，列为待补
+        return model, deepcopy(EMPTY), [
+            *broken, {"id": "全部", "名称": "测算", "类": "成本",
+                      "原因": f"测算引擎算不出：{str(error)[:80]}"},
+        ]  # fmt: skip
 
 
 def sensitivity(
@@ -85,7 +121,7 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
     catalogs = calc_catalog.load()
     model, record = calc_catalog.assemble(catalogs, calc["rows"], calc["answer"], calc["source"])
     compute = engine(work)
-    payload = compute(model, "默认")
+    model, payload, broken = _safe(model, record, compute)
     totals = {
         calc_catalog.total_id(a["id"]): a["id"] for a in record["新增项"] if a["类"] == "投资"
     }
@@ -96,7 +132,15 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
     kinds = calc_catalog.entries(catalogs)
     wanted = [i for i in record["建议项"] if kinds[i]["类"] == "成本"]
     wanted += [a["id"] for a in record["新增项"] if a["类"] in ("成本", "投资")]
-    complete = bool(payload["收益"]) and calc_rules.costs_complete(payload, wanted)
+    # 大纲判了“缺参数”的成本项：成本确实存在、只是没数据，同样算成本不齐
+    absent = [
+        {"id": r["项"], "名称": kinds[r["项"]]["条目"]["名称"] if r["项"] in kinds else r["项"],
+         "类": "成本", "原因": f"大纲判断缺参数：{r.get('理由') or ''}".rstrip("：")}
+        for r in calc["rows"]
+        if r["判断"] == "缺参数"
+        and ((r["项"] in kinds and kinds[r["项"]]["类"] == "成本")
+             or (r.get("新增") and r.get("类") in ("成本", "投资")))
+    ]  # fmt: skip
     blank = {m["参数ID"]: m["标签"] for m in record["待补"]}
 
     def lacking(row: Mapping[str, Any]) -> str:
@@ -111,7 +155,19 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
         {"id": row["id"], "名称": row["名称"], "原因": lacking(row)}
         for row in payload.get("未纳入", [])
     ]
-    record["未计入"] = [*record["未计入"], *wrong, *missing]
+    record["未计入"] = [*record["未计入"], *broken, *wrong, *missing, *absent]
+    sides = {a["id"]: a["类"] for a in record["新增项"]}
+
+    def costly(row: Mapping[str, Any]) -> bool:
+        kind = row.get("类") or sides.get(row["id"]) or kinds.get(row["id"], {}).get("类")
+        return kind in ("成本", "投资") and not row.get("重复")
+
+    # 底线 3：选了的成本项都算出来、有建设投资，且没有哪个成本项因缺数据、公式错没计入
+    complete = (
+        bool(payload["收益"])
+        and calc_rules.costs_complete(payload, wanted)
+        and not any(costly(row) for row in record["未计入"])
+    )
     record["计入"] = [
         {"id": row["id"], "名称": row["名称"], "类": kind, "金额": row["金额"],
          "表达式": row["表达式"], "代入式": row["代入式"]}

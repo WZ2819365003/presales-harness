@@ -1,7 +1,7 @@
 """档位三项下限（重构计划第 5 版 3.2）：正文字、实际页数、有效图。
 
 口径：
-- 正文字：只数正文段落的汉字，不数标题、表格、图题；
+- 正文字：只数正文段落的汉字，不数标题、表格、图注表注（按样式或“图5-1 …”文字认）；
 - 实际页数：LibreOffice 渲染成 PDF 后数页；渲染失败记为“页数未核实”，不当成内容不足；
 - 有效图：宽或高 ≥ 3 cm 的图，同一张只算一次。
 
@@ -38,6 +38,9 @@ _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _SKIP_STYLES = re.compile(r"heading|title|caption|toc|标题|题注|目录", re.I)
+_CAPTION = re.compile(r"^\s*[图表]\s*[\d一二三四五六七八九十]+(?:\s*[-—－.．]\s*\d+)?\s")
+"""图注、表注（如“图5-1 稳定年收益与成本构成”）：生成器没给题注样式，按文字认。"""
+CAPTION_MAX = 60
 _MARKS = re.compile(r"^\s*(#|\||\[(TABLE|FIGURE|IMAGE_ASSET|FORMULA)|```)", re.I)
 _SOFFICE = ("soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice")
 
@@ -88,6 +91,8 @@ def _body_chars(document: ElementTree.Element) -> int:
         if style is not None and _SKIP_STYLES.search(style.get(f"{_W}val") or ""):
             continue
         text = "".join(t.text or "" for t in paragraph.iter(f"{_W}t"))
+        if len(text) <= CAPTION_MAX and _CAPTION.match(text):
+            continue
         total += len(HAN.findall(text))
     return total
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -234,7 +234,9 @@ def exclusions(catalogs: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in out.items()}
 
 
-def _added_item(index: int, item: Any, known: set[str]) -> tuple[dict[str, Any] | None, str]:
+def _added_item(
+    index: int, item: Any, known: set[str], reserved: Collection[str] = ()
+) -> tuple[dict[str, Any] | None, str]:
     """AI 新增项的公式检查（底线 1 的一半）：公式能解析、没有裸数字、只用声明过的参数。"""
     if not isinstance(item, Mapping):
         return None, "格式不对"
@@ -248,6 +250,9 @@ def _added_item(index: int, item: Any, known: set[str]) -> tuple[dict[str, Any] 
     if bare:
         return None, f"公式里直接写了数字 {bare[0]:g}，规模和单价要写成参数并给出处"
     ids = {str(p["参数ID"]) for p in declared}
+    clash = sorted(ids & set(reserved))
+    if clash:
+        return None, f"参数 {'、'.join(clash)} 和建议项的派生量重名，会顶替那个量；要另起名字"
     unknown = sorted(names - ids - known)
     if not names or unknown:
         return None, "公式用了没有声明的参数 " + "、".join(unknown)
@@ -279,36 +284,58 @@ def _side(kind: str) -> str:
 
 
 def _repeats(
-    catalogs: Sequence[Mapping[str, Any]], ids: Sequence[str], added: list[dict[str, Any]]
+    catalogs: Sequence[Mapping[str, Any]],
+    ids: Sequence[str],
+    added: list[dict[str, Any]],
+    taken: Mapping[str, Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """同一个客户规模量（L3 参数）在同类项（收益、或成本含投资）里只计一次。
+    """同一个客户规模量在同类项（收益、或成本含投资）里只计一次。
 
+    “同一个”按两种口径认：参数 ID 相同；或换了参数 ID，但单位和取值都相同（例：建议项
+    用 system_capex=115 万元，AI 新增投资另起 capex_total=115 万元，是同一笔钱）。
     例：建议项“系统建设投资年化”已经用了 system_capex，AI 再新增一个 expr=system_capex 的
-    投资项，就是把同一笔投资算两遍；按收益爬坡分年的“新增收益”也是把同一份电量再算一遍。
-    建议项先占，新增项按顺序后占，撞上的不计入并写明原因。
+    投资项，就是把同一笔投资算两遍。建议项先占，新增项按顺序后占，撞上的不计入并写明原因。
     """
     pool, _ = _pools(catalogs)
     found = entries(catalogs)
-    claimed: dict[str, dict[str, str]] = {"收益": {}, "成本": {}}
+    by_id: dict[str, dict[str, str]] = {"收益": {}, "成本": {}}
+    by_value: dict[str, dict[tuple[str, float], str]] = {"收益": {}, "成本": {}}
+
+    def claim(side: str, pid: str, unit: str, owner: str) -> None:
+        by_id[side].setdefault(pid, owner)
+        value = (taken.get(pid) or {}).get("取值")
+        if isinstance(value, int | float) and not isinstance(value, bool) and value:
+            by_value[side].setdefault((unit, float(value)), owner)
+
     for item_id in ids:
-        side = claimed[found[item_id]["类"]]
         for param in requirements(catalogs, [item_id])[0]:
             if param.get("来源层") == "L3":
-                side.setdefault(param["参数ID"], found[item_id]["条目"]["名称"])
+                claim(found[item_id]["类"], param["参数ID"], str(param.get("单位") or ""),
+                      found[item_id]["条目"]["名称"])  # fmt: skip
     kept, dropped = [], []
     for item in added:
-        layers = {k: v.get("来源层") for k, v in pool.items()}
-        layers.update({p["参数ID"]: p["来源层"] for p in item["参数"]})
-        scale = sorted(n for n in expr_names(item["expr"]) if layers.get(n) == "L3")
-        side = claimed[_side(item["类"])]
-        hit = [n for n in scale if n in side]
+        own = {p["参数ID"]: p for p in item["参数"]}
+        meta = {k: v for k, v in pool.items()} | own
+        scale = sorted(
+            n for n in expr_names(item["expr"]) if (meta.get(n) or {}).get("来源层") == "L3"
+        )
+        side = _side(item["类"])
+        hit = ""
+        for name in scale:
+            value = (taken.get(name) or {}).get("取值")
+            unit = str((meta.get(name) or {}).get("单位") or "")
+            owner = by_id[side].get(name)
+            if owner is None and isinstance(value, int | float) and not isinstance(value, bool):
+                owner = by_value[side].get((unit, float(value)))
+            if owner:
+                hit = f"和“{owner}”用的是同一个客户规模量（{name}）"
+                break
         if hit:
-            reason = (f"和“{side[hit[0]]}”用的是同一个客户规模量（{hit[0]}），"
-                      f"同类项里再算一遍就是重复计算")  # fmt: skip
-            dropped.append({"id": item["id"], "名称": item["名称"], "原因": reason})
+            dropped.append({"id": item["id"], "名称": item["名称"], "类": item["类"], "重复": True,
+                            "原因": hit + "，同类项里再算一遍就是重复计算"})  # fmt: skip
             continue
         for name in scale:
-            side[name] = item["名称"]
+            claim(side, name, str((meta.get(name) or {}).get("单位") or ""), item["名称"])
         kept.append(item)
     return kept, dropped
 
@@ -324,6 +351,25 @@ def _ramp(value: Any) -> tuple[float, ...] | None:
     return ramp if ordered and ramp[0] > 0 and ramp[-1] == 1 else None
 
 
+def _setting(answer: Mapping[str, Any], key: str, source: str) -> dict[str, Any] | None:
+    """客户资料写明的测算期（年）或折现率（%）：要有原文，取值在合理范围内；否则用默认。"""
+    raw = answer.get(key)
+    if not isinstance(raw, Mapping):
+        return None
+    value, origin = raw.get("取值"), str(raw.get("出处") or "")
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return None
+    if key == "折现率" and 0 < value < 1:
+        value = value * 100  # 0.08 → 8（%）
+    low, high = (1, 30) if key == "测算期" else (0.1, 30)
+    quotes = calc_rules.quote_texts(origin)
+    if not low <= value <= high or not any(
+        calc_rules.quote_supports(value, q, source) for q in quotes
+    ):
+        return None
+    return {"取值": int(value) if key == "测算期" else float(value), "出处": origin}
+
+
 def assemble(
     catalogs: Sequence[Mapping[str, Any]],
     rows: Sequence[Mapping[str, Any]],
@@ -336,35 +382,49 @@ def assemble(
         catalogs: 建议项目录。
         rows: 大纲里的测算项规划。
         answer: 取参代理的回答：{"参数": {参数ID: {"取值", "出处"}}, "新增项": [...],
-            "收益爬坡": [...], "爬坡依据": "..."}。
+            "收益爬坡": [...], "爬坡依据": "...", "测算期"/"折现率": {"取值", "出处"}（可无）}。
         source: 本客户资料原文（核对 L3 引用）。
 
     Returns:
         (测算模型, 记录)。记录：启用的建议项、新增项、未计入的项及原因、参数取值与出处、
-        待补参数、收益爬坡。
+        待补参数、收益爬坡、测算期与折现率。
     """
     ids = [r["项"] for r in rows if r["判断"] == "启用" and not r.get("新增")]
     params, _ = requirements(catalogs, ids)
+    pool, derived = _pools(catalogs)
     known = {p["参数ID"] for p in params}
+    reserved = set(derived)  # 派生量算不出时引擎会读同名参数：新增项不能拿来重名
     added, dropped = [], []
     for i, item in enumerate(answer.get("新增项") or [], 1):
-        clean, reason = _added_item(i, item, known)
+        clean, reason = _added_item(i, item, known, reserved)
         if clean is None:
             name = item.get("名称") if isinstance(item, Mapping) else None
-            dropped.append({"id": f"ai_{i}", "名称": str(name or f"新增项{i}"), "原因": reason})
+            kind = item.get("类") if isinstance(item, Mapping) else None
+            dropped.append({"id": f"ai_{i}", "名称": str(name or f"新增项{i}"),
+                            "类": str(kind or "收益"), "原因": reason})  # fmt: skip
         else:
             added.append(clean)
-    added, repeated = _repeats(catalogs, ids, added)
-    dropped += repeated
     values = {str(k): v for k, v in (answer.get("参数") or {}).items() if isinstance(v, Mapping)}
     for item in answer.get("新增项") or []:
         for p in item.get("参数") or [] if isinstance(item, Mapping) else []:
             if isinstance(p, Mapping) and p.get("参数ID"):
-                values.setdefault(str(p["参数ID"]), {"取值": p.get("取值"), "出处": p.get("出处")})
+                values.setdefault(
+                    str(p["参数ID"]), {k: p.get(k) for k in ("取值", "出处", "原文", "推导")}
+                )
     wanted = params + [p for item in added for p in item["参数"]]
     taken, missing = calc_rules.check_scale(wanted, values, source)
+    added, repeated = _repeats(catalogs, ids, added, taken)
+    dropped += repeated
+    wanted = params + [p for item in added for p in item["参数"]]
+    used = {p["参数ID"] for p in wanted}
+    missing = [m for m in missing if m["参数ID"] in used]
     ramp = _ramp(answer.get("收益爬坡"))
-    model = build_model(catalogs, ids, taken, added, ramp=ramp or (1.0,))
+    years, rate = _setting(answer, "测算期", source), _setting(answer, "折现率", source)
+    model = build_model(
+        catalogs, ids, taken, added, ramp=ramp or (1.0,),
+        years=years["取值"] if years else MODEL_DEFAULTS["测算期"],
+        rate=(rate["取值"] if rate else MODEL_DEFAULTS["折现率"]) / 100,
+    )  # fmt: skip
     record = {
         "建议项": ids,
         "新增项": [{**a, "参数": [p["参数ID"] for p in a["参数"]]} for a in added],
@@ -385,5 +445,7 @@ def assemble(
         "爬坡依据": str(answer.get("爬坡依据") or "").strip()
         if ramp
         else "未给出合格的爬坡，按投运当年即达产计",
+        "测算期": years or {"取值": MODEL_DEFAULTS["测算期"], "出处": "默认口径"},
+        "折现率": rate or {"取值": MODEL_DEFAULTS["折现率"], "出处": "默认口径"},
     }
     return model, record
