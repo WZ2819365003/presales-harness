@@ -413,8 +413,7 @@ def assemble(
                 )
     wanted = params + [p for item in added for p in item["参数"]]
     taken, missing = calc_rules.check_scale(wanted, values, source)
-    added, repeated = _repeats(catalogs, ids, added, taken)
-    dropped += repeated
+    added, repeated = _repeats(catalogs, ids, added, taken)  # 不进“未计入”：读者看不到重复项
     wanted = params + [p for item in added for p in item["参数"]]
     used = {p["参数ID"] for p in wanted}
     missing = [m for m in missing if m["参数ID"] in used]
@@ -441,6 +440,7 @@ def assemble(
             if p["参数ID"] in taken
         ],
         "待补": missing,
+        "重复剔除": repeated,
         "收益爬坡": list(ramp or (1.0,)),
         "爬坡依据": str(answer.get("爬坡依据") or "").strip()
         if ramp

@@ -488,19 +488,32 @@ def _supplement(ctx: RunContext, specs: Mapping[str, SectionSpec], bodies: dict[
         "\n".join(str(r) for r in record["原因"][:8]),
     )
     reason = f"全文正文需达到{tier}下限约 {floor} 字，目前约 {total} 字。"
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(chosen))) as pool:
-        jobs = {
-            key: pool.submit(writer.supplement, ctx, specs[key], bodies[key], add, reason)
-            for key, add in chosen
-        }
-        for key, job in jobs.items():
-            before = counts[key]
+    # 同一章的节共用一个写作会话：同章逐节补，不同章并行（同一会话并发发消息会失败）
+    by_chapter: dict[str, list[tuple[str, int]]] = {}
+    for key, add in chosen:
+        by_chapter.setdefault(specs[key].chapter, []).append((key, add))
+
+    def one_chapter(rows: list[tuple[str, int]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, add in rows:
             try:
-                bodies[key] = job.result()
-            except Exception as error:  # noqa: BLE001 - 补写失败（超时、预算等）就保留原稿
-                ctx.event("下限", f"{key} 补写没成功，保留原稿", str(error)[:200])
-                record["补写"].append({"节": key, "补写前": before, "失败": str(error)[:200]})
+                out[key] = writer.supplement(ctx, specs[key], bodies[key], add, reason)
+            except Exception as error:  # noqa: BLE001 - 交给下面统一记成失败、保留原稿
+                out[key] = error
+        return out
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(by_chapter))) as pool:
+        results: dict[str, Any] = {}
+        for done in pool.map(one_chapter, by_chapter.values()):
+            results.update(done)
+        for key, _ in chosen:
+            before = counts[key]
+            failed = results[key]
+            if isinstance(failed, Exception):  # 补写失败（超时、预算等）就保留原稿
+                ctx.event("下限", f"{key} 补写没成功，保留原稿", str(failed)[:200])
+                record["补写"].append({"节": key, "补写前": before, "失败": str(failed)[:200]})
                 continue
+            bodies[key] = results[key]
             counts[key] = minimums.markdown_chars(bodies[key])
             record["补写"].append({"节": key, "补写前": before, "补写后": counts[key]})
     record["补写后估算"] = sum(counts.values())

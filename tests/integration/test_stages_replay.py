@@ -1,6 +1,8 @@
 """真实流水线按阶段跑：回放写作 → 检查点 → 发布 Word → 诊断 → 账本。不调用模型或生图接口。"""
 
 import json
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from zipfile import ZipFile
@@ -220,6 +222,10 @@ def test_outline_feedback_replans_once(tmp_path):
                for e in job["events"]), "规划代理收到了意见"  # fmt: skip
 
 
+_OVERLAP: list[bool] = []
+"""补写桩记下的“同一章同时有两个补写在跑”。"""
+
+
 def _stub_writing(monkeypatch):
     """录制只有四章的规划和写作：换成桩，只验证章节结构贯穿到 Word。"""
     from presales.agents import planner, writer
@@ -264,10 +270,18 @@ def _stub_writing(monkeypatch):
         return f"## {name}\n\n" + "\n\n".join(paras[:2] + marks + paras[2:])
 
     def supplement(ctx, spec, body, add, reason):
+        with lock:  # 同一章（同一会话）不能同时有两个补写在跑
+            busy[spec.chapter] = busy.get(spec.chapter, 0) + 1
+            overlap.append(busy[spec.chapter] > 1)
+        time.sleep(0.05)
+        with lock:
+            busy[spec.chapter] -= 1
         supplemented.append((spec.key, add))
         return body + "\n\n" + "补写段落说明计量边界、责任分工与异常处置的具体做法。" * 3
 
-    supplemented = []
+    supplemented, busy, lock = [], {}, threading.Lock()
+    overlap = _OVERLAP
+    overlap.clear()
     monkeypatch.setattr(planner, "make_plan", plan)
     monkeypatch.setattr(writer, "write_section", write)
     monkeypatch.setattr(writer, "supplement", supplement)
@@ -418,6 +432,8 @@ def test_short_draft_is_supplemented_and_measured_not_downgraded(tmp_path, monke
     log = json.loads((run_dir / "workspace/logs/minimums.json").read_text())
     assert log["档位"] == "中版" and log["写作后估算"] < log["正文字下限"]
     assert log["原因"] and log["补写"], "先找原因再补写"
+    assert not any(_OVERLAP), "同一章的节逐个补写，不并发进同一个会话"
+    assert len({k[0] for k in (r["节"] for r in log["补写"])}) > 1
     job = stages.RunFiles(run_dir).load()
     assert job["tier_delivered"] == job["tier_planned"] == "中版", "不降档"
     staged = log["暂存Word"]

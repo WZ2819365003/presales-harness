@@ -196,8 +196,9 @@ def test_added_item_reusing_a_counted_scale_is_a_repeat(work):
         "system_lifetime_years": _assume(10),
     }
     model, record = _build(work, _on("system_capex_annual"), values, added=[again])
-    assert [r["名称"] for r in record["未计入"]] == ["财务评价指标"]
-    assert "重复计算" in record["未计入"][0]["原因"]
+    assert record["未计入"] == [], "重复项不写给读者"
+    assert [r["名称"] for r in record["重复剔除"]] == ["财务评价指标"]
+    assert "重复计算" in record["重复剔除"][0]["原因"]
     assert sum(1 for row in model["成本项"] if row.get("资本性")) == 1
 
 
@@ -230,7 +231,7 @@ def test_same_investment_under_another_parameter_id_is_a_repeat(work):
     values = {"system_capex": _quote(1150000, "系统总投资 115 万元"),
               "system_lifetime_years": _assume(10)}  # fmt: skip
     model, record = _build(work, _on("system_capex_annual"), values, added=[renamed])
-    assert "重复计算" in record["未计入"][0]["原因"]
+    assert "重复计算" in record["重复剔除"][0]["原因"]
     assert sum(1 for row in model["成本项"] if row.get("资本性")) == 1
 
 

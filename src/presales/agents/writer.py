@@ -371,9 +371,10 @@ def supplement(ctx: RunContext, spec: SectionSpec, body: str, add: int, reason: 
     han = text.prose_han(body)
     head = (
         f"补写 ## {spec.heading}。{reason}本节现约 {han} 字，请扩写到约 {han + add} 字："
-        "在现有各单元里补充具体对象、判据、责任方、产物和异常处置，需要时可加一个三级单元；"
+        "标题结构保持不变：不新增、不删除、不改写任何标题；"
+        "在现有各段落和单元里补充具体对象、判据、责任方、产物和异常处置，每个单元至少写两段；"
         "不重复已有内容，不凑字，不编资料里没有的数字。"
-        "返回完整小节（含 ## 标题和原有表格、图位标记）。"
+        "返回完整小节（含 ## 标题和原有表格、图位标记，原样保留）。"
     )
     ctx.event("补写", f"{spec.key} {spec.heading} 补写约 {add} 字",
               ag=ag.custom("section.draft", {"section": spec.key, "draft": attempt,

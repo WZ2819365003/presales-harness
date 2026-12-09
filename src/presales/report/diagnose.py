@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from presales.domain import repetition as _repetition
+from presales.runtime.sessions import Ledger
 
 DEFAULT_SHINGLE = 12
 
@@ -191,6 +192,25 @@ def ledger(logs: Path) -> dict | None:
     }
 
 
+def _read(path: Path) -> Any:
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def calc_and_tier(root: Path) -> dict[str, Any]:
+    """积累数据（重构计划 3.5）：AI 选的测算项与理由、计入、缺参、三个档位、下限实测、费用。"""
+    work = root / "workspace"
+    status = json.loads((root / "status.json").read_text())
+    outline = _read(work / "logs/outline.json") or {}
+    config = _read(work / "project/配置/项目配置.json") or {}
+    return {
+        "tiers": {k: status.get(k) for k in ("tier", "tier_planned", "tier_delivered")},
+        "chosen": outline.get("测算项") or [],
+        "calc": config.get("测算"),
+        "minimums": _read(work / "logs/minimums.json"),
+        "spent": Ledger(work).spent(),
+    }
+
+
 def collect(root: Path, shingle: int = DEFAULT_SHINGLE) -> dict[str, Any]:
     """收集一轮运行的全部诊断数据。"""
     work = root / "workspace"
@@ -228,6 +248,7 @@ def collect(root: Path, shingle: int = DEFAULT_SHINGLE) -> dict[str, Any]:
         else [],
         "repetition": repetition(logs, shingle),
         "auto_fixes": [e["message"] for e in events if e.get("label") == "自动修订"],
+        "calc_and_tier": calc_and_tier(root),
     }
 
 
@@ -254,6 +275,46 @@ def evidence_lines(diag: dict) -> list[str]:
                 + "，".join(f"{k} {v:.0%}" for k, v in r.items())
                 + "。"
             )
+    return lines
+
+
+def _calc_lines(info: dict | None) -> list[str]:
+    """“测算与档位”一节：以后收紧哪条规则，看这些积累下来的数据决定。"""
+    if not info:
+        return []
+    tiers = info["tiers"]
+    lines = ["", "## 测算与档位", "",
+             f"- 档位：请求 {tiers.get('tier') or '—'}，规划 {tiers.get('tier_planned') or '—'}，"
+             f"交付 {tiers.get('tier_delivered') or '—'}。",
+             f"- 费用（按单价估）：{info['spent']:.2f} 元。"]  # fmt: skip
+    chosen = [f"{r.get('项')}（{r.get('判断')}：{r.get('理由') or '—'}）" for r in info["chosen"]]
+    if chosen:
+        lines.append("- AI 选项：" + "；".join(chosen))
+    calc = info["calc"]
+    if calc:
+        lines.append("- 计入：" + ("、".join(r["名称"] for r in calc.get("计入") or []) or "无")
+                     + f"；完整 {'是' if calc.get('完整') else '否'}。")  # fmt: skip
+        lines += [f"- 未计入：{r['名称']}，{r['原因']}" for r in calc.get("未计入") or []]
+        lines += [f"- 缺参数：{r['标签']}，{r['原因']}" for r in calc.get("待补") or []]
+        lines += [f"- 重复剔除：{r['名称']}，{r['原因']}" for r in calc.get("重复剔除") or []]
+        for key in ("测算期", "折现率"):
+            if isinstance(calc.get(key), dict):
+                lines.append(f"- {key}：{calc[key]['取值']}（{calc[key]['出处'][:40]}）")
+    measured = info["minimums"]
+    if measured:
+        text = (
+            f"- 写作后估算正文 {measured.get('写作后估算')} 字（下限 {measured.get('正文字下限')}）"
+        )
+        if measured.get("补写"):
+            text += f"，补写 {len(measured['补写'])} 节后约 {measured.get('补写后估算')} 字"
+        lines.append(text)
+        word = measured.get("暂存Word")
+        if word:
+            got = word["实测"]
+            gaps = "、".join(f"{g['项']} {g['实测']}/{g['下限']}" for g in word["缺口"]) or "无"
+            lines.append(f"- 暂存 Word 实测：正文 {got['chars']} 字、"
+                         f"{'页数未核实' if got['pages'] is None else str(got['pages']) + ' 页'}、"
+                         f"有效图 {got['images']} 张；缺口：{gaps}。")  # fmt: skip
     return lines
 
 
@@ -328,6 +389,7 @@ def render(diag: dict) -> str:
             lines.append("超预算截断：" + "、".join(led["truncated"]) + "。")
         if led["tool_calls_in_writer"]:
             lines.append("写作会话出现工具调用：" + "、".join(led["tool_calls_in_writer"]) + "。")
+    lines += _calc_lines(diag.get("calc_and_tier"))
     lines += ["", "## 发布闸提示", ""]
     for stage, hits in diag["gate_warnings"].items():
         lines.append(
