@@ -339,3 +339,12 @@ def test_planner_reuses_the_remapped_division(tmp_path):
     budget: Any = type("B", (), {"target": 999})()
     assert planner._reuse_saved(tmp_path, "", ["11", "21"], budget) == plan
     assert planner._reuse_saved(tmp_path, "", ["11", "22"], budget) is None, "节号对不上就重新规划"
+
+
+def test_calc_note_clauses_quote_only_the_number_part():
+    """一条意见同时改测算和改别的节：出处能只摘含数字的那一句。"""
+    from presales.agents import calc_planner
+
+    job = {"edit": {"calc_notes": ["投资按 80 万元计入测算；4.2 节补充阈值设定方法。"]}}
+    source = calc_planner.with_notes("客户资料", job)
+    assert "\n投资按 80 万元计入测算；\n4.2 节补充阈值设定方法。" in source

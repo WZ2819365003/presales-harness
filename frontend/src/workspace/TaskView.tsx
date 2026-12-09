@@ -132,7 +132,7 @@ function TaskFrame({
         </div>
       </Tabs>
       {/* 输入框浮在内容（拓扑图）下沿，拉长、靠下；只有输入框本身接收鼠标 */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-10 pb-5">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-10 pb-5">
         <div className="pointer-events-auto mx-auto w-full max-w-[1120px]">{footer}</div>
       </div>
     </div>

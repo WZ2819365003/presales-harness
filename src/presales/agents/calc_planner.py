@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -42,7 +43,13 @@ def with_notes(source: str, job: Mapping[str, Any]) -> str:
     改稿只调结构、沿用上一版取参时，上一版引用的意见原话仍要在这里，否则锁好的数会退成待补。
     """
     notes = calc_notes(job)
-    return source + "".join(f"\n\n{NOTE_TITLE}{text}" for text in notes)
+    return source + "".join(f"\n\n{NOTE_TITLE}\n{_clauses(text)}" for text in notes)
+
+
+def _clauses(note: str) -> str:
+    """意见按分句各占一行：出处只摘含这个数的那一句，不把同一条意见里改别处的话带进参数表。"""
+    parts = re.split(r"(?<=[；;。\n])", note)
+    return "\n".join(p.strip() for p in parts if p.strip())
 
 
 NOTE_TITLE = "用户修改意见："
