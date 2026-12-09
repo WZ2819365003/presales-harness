@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -79,10 +80,11 @@ def _clean(text: Any) -> str:
 
 def _rows(answer: Mapping[str, Any], topic: str) -> tuple[list[dict[str, str]], list[dict]]:
     """回答里来源能对上实际引用链接的参考行；对不上的不用（防编造的链接）。"""
+    raw = str(answer.get("text") or "")
     try:
-        value = load_json(str(answer.get("text") or ""))
+        value = load_json(raw)
     except ValueError:
-        value = {}
+        value = _salvage(raw)  # 整段 JSON 坏了一处（如没转义的引号）：逐条救回其余的行
     value = value if isinstance(value, dict) else {}
     cited = list(answer.get("urls") or [])
     rows = []
@@ -100,6 +102,22 @@ def _rows(answer: Mapping[str, Any], topic: str) -> tuple[list[dict[str, str]], 
         if isinstance(i, Mapping) and _clean(i.get("项"))
     ]
     return rows[:_MAX_ROWS], ideas
+
+
+_OBJECT = re.compile(r'\{\s*"(?:指标|项)"\s*:.*?\}(?=\s*[,\]])', re.S)
+
+
+def _salvage(raw: str) -> dict[str, list[dict[str, Any]]]:
+    """逐个对象解析，坏掉的那条丢掉。"""
+    out: dict[str, list[dict[str, Any]]] = {"参考": [], "建议测算项": []}
+    for match in _OBJECT.finditer(raw):
+        try:
+            row = json.loads(match.group(0), strict=False)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out["参考" if "指标" in row else "建议测算项"].append(row)
+    return out
 
 
 def text(saved: Mapping[str, Any]) -> str:

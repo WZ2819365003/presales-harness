@@ -99,6 +99,9 @@ def test_board_web_card_shows_post_plan_search(tmp_path):
 
     view = BusinessView(tmp_path)
     assert next(n for n in view.inputs if n["id"] == "web")["status"] == "skipped"
+    (tmp_path / "status.json").write_text(json.dumps({"writer": "doubao"}))
+    view = BusinessView(tmp_path)
+    assert next(n for n in view.inputs if n["id"] == "web")["status"] == "declared", "等大纲"
     (tmp_path / "workspace/logs").mkdir(parents=True)
     (tmp_path / "workspace/logs/web-refs.json").write_text(
         json.dumps({"参考": [{}, {}], "建议测算项": [{}]}, ensure_ascii=False)
@@ -106,3 +109,11 @@ def test_board_web_card_shows_post_plan_search(tmp_path):
     view._merge_refs()
     web = next(n for n in view.inputs if n["id"] == "web")
     assert web["status"] == "done" and "公开参考 2 条" in json.dumps(web, ensure_ascii=False)
+
+
+def test_one_broken_row_does_not_lose_the_others():
+    good = json.dumps(_row(), ensure_ascii=False)
+    bad = '{"指标": "坏的", "数值": "5", "原文": "他说"好"的"}'
+    answer = {"text": f'{{"参考": [{good}, {bad}, {good}]}}', "urls": [_URL]}
+    rows, _ = web_refs._rows(answer, "投资")
+    assert len(rows) == 2

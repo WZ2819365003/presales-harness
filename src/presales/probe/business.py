@@ -354,6 +354,11 @@ class BusinessView:
         archived = run_dir / "input/intake.json"
         self.inputs = input_nodes(read_json(archived) if archived.is_file() else None)
         self.refs: Path | None = run_dir / "workspace/logs/web-refs.json"
+        job = read_json(run_dir / "status.json") if (run_dir / "status.json").is_file() else {}
+        searching = job.get("writer") == "doubao" and job.get("web_refs", True)
+        finished = job.get("status") in ("delivered", "failed", "budget_halted")  # 老运行没有这一步
+        if searching and job.get("replay") is None and not finished:
+            self._set_web("declared", "大纲定下后，按测算缺口和客户要求联网检索")
         self.raw = core.Replica()
         self.previous: core.State | None = None
 
@@ -365,18 +370,13 @@ class BusinessView:
         self.refs = None
         count, ideas = len(saved.get("参考") or []), len(saved.get("建议测算项") or [])
         text = f"大纲后检索：公开参考 {count} 条" + (f" · 建议测算项 {ideas} 个" if ideas else "")
-        self.inputs = [
-            _input_node(
-                "web",
-                "联网补充",
-                "done",
-                text,
-                **{k: v for k, v in (node.get("meta") or {}).items() if k != "statusLabel"},
-            )
-            if node["id"] == "web"
-            else node
-            for node in self.inputs
-        ]
+        self._set_web("done", text)
+
+    def _set_web(self, status: str, text: str) -> None:
+        meta = next((n.get("meta") or {} for n in self.inputs if n["id"] == "web"), {})
+        meta = {k: v for k, v in meta.items() if k != "statusLabel"}
+        node = _input_node("web", "联网补充", status, text, **meta)
+        self.inputs = [node if n["id"] == "web" else n for n in self.inputs]
 
     def render(self, envelope: dict[str, Any]) -> dict[str, Any]:
         """将执行快照或增量转换为同序号的业务快照或增量。"""
