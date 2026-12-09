@@ -215,4 +215,10 @@ def summary(record: Mapping[str, Any]) -> str:
     ]
     if not record["完整"]:
         lines.append("必要成本缺数据：正文不写净收益、净现值和回收期，只说明还缺什么。")
+    else:
+        lines.append(
+            "两种算法别混用：年度损益里，一次性投资按折旧年限摊成每年的折旧成本，"
+            "年收益减运营费用和折旧得到年净收益；现金流里不计折旧，投资在建设期一次支出，"
+            "此后每年净现金流 = 年收益 − 运营费用，回收期和净现值都按现金流算。"
+        )
     return "\n".join(lines)

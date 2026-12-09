@@ -379,7 +379,7 @@ def fallback_assignment(
 def assigned(plan: Plan, key: str, requirements: Sequence[Mapping[str, str]]) -> list[str]:
     """分给某个小节的具体要求（写作时逐条落实）。"""
     given = plan.get("要求") or {}
-    return [f"{r['id']} {r['text']}" for r in requirements if str(given.get(r["id"])) == key]
+    return [str(r["text"]) for r in requirements if str(given.get(r["id"])) == key]
 
 
 def validate(
@@ -423,19 +423,40 @@ def division(
     ]
     row = plan["各节"][key]
     lines = (
-        ["本节主述（须完整展开）：", *(f"- {p['id']} {p['内容']}" for p in own)]
+        ["本节主述（须完整展开）：", *(f"- {p['内容']}" for p in own)]
         if own
         else ["本节没有单独主述的要点，按下列须展开项写。"]
     )
-    lines += ["本节须展开到可执行程度：", *(f"- {x}" for x in row["须展开"])]
+    lines += ["本节须展开到可执行程度：", *(f"- {readable(x, headings)}" for x in row["须展开"])]
     if others:
-        lines.append("以下要点由其他小节主述，本节需要时最多一句指回，不展开：")
-        lines += [
-            f"- {p['id']} {p['内容']}（{p['主述']}《{headings[p['主述']]}》）" for p in others
-        ]
+        lines.append(
+            "以下要点由其他小节主述，本节需要时最多一句指回（写章节标题，不写编号），不展开："
+        )
+        lines += [f"- {p['内容']}（见“{headings[p['主述']]}”）" for p in others]
     if row.get("不写"):
-        lines.append("本节不写：" + "；".join(row["不写"]))
+        lines.append("本节不写：" + "；".join(readable(x, headings) for x in row["不写"]))
     return "\n".join(lines)
+
+
+_KEY_BEFORE_TITLE = re.compile(r"(?<![\d.])[1-9][1-9]\s*《([^》]*)》")
+_KEY_AFTER_WORD = re.compile(
+    r"(由|见|交给|交由|归入|参见)\s*([1-9][1-9])(?!\s*(?:[\d.%]|[万个台套座项年月天元吨米人家处条次]|[kKM]W|小时))\s*(?:小节|节)?"
+)
+_KEY_SECTION = re.compile(r"(?<![\d.])([1-9][1-9])\s*(?:小节|节)")
+
+
+def readable(text: str, headings: Mapping[str, str]) -> str:
+    """规划里的小节编号是内部用的：交给写作前换成章节标题，免得编号被照抄进正文。
+
+    只换明确指向小节的写法（“51《…》”“由 51”“21 节”），不碰“62 万 kWh”这类数字。
+    """
+    text = _KEY_BEFORE_TITLE.sub(r"“\1”", text)
+
+    def name(key: str, keep: str) -> str:
+        return f"“{headings[key]}”" if key in headings else keep
+
+    text = _KEY_AFTER_WORD.sub(lambda m: m.group(1) + name(m.group(2), m.group(2)), text)
+    return _KEY_SECTION.sub(lambda m: name(m.group(1), m.group(0)), text)
 
 
 def units_of(plan: Plan, key: str) -> list[dict[str, str]]:
@@ -465,11 +486,14 @@ def card(key: str, heading: str, body: str, plan: Plan) -> dict[str, Any]:
     }
 
 
+_POINT_ID = re.compile(r"^K\d+\s*")
+
+
 def board_text(cards: Sequence[Mapping[str, Any]]) -> str:
     """把摘要卡拼成写作消息里的“定稿摘要”。"""
     return "\n".join(
-        f"{c['小节']}《{c['标题']}》已定稿。判断：{c['判断']}\n"
-        f"已完整展开：{'；'.join(c['已主述']) or '—'}。"
+        f"“{c['标题']}”已定稿。判断：{c['判断']}\n"
+        f"已完整展开：{'；'.join(_POINT_ID.sub('', p) for p in c['已主述']) or '—'}。"
         f"已用口径：{'、'.join(c['数字口径']) or '—'}。表：{'、'.join(c['表']) or '—'}。"
         for c in cards
     )

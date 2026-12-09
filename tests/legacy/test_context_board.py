@@ -84,7 +84,9 @@ def test_validate_gives_exact_unit_corrections_when_total_is_off():
 
 
 def test_division_lists_own_points_and_others_as_pointers():
-    text = board.division(_plan(), "12", {k: k for k in KEYS})
+    titles = {k: f"标题{k}" for k in KEYS}
+    text = board.division(_plan(), "12", titles)
     assert "本节主述" in text
-    assert "K2" in text
+    assert "K2" not in text and "《" not in text, "内部编号不进写作消息"
+    assert "见“标题11”" in text
     assert "最多一句指回" in text

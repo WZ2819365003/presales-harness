@@ -745,13 +745,19 @@ def create_app(services: Services) -> FastAPI:
         return scale_view(read_json(deps.settings.length_ruler), config.length, config.figures)
 
     @app.get("/api/runs/{run_id}/download")
-    def download(run_id: str, request: Request) -> FileResponse:
+    def download(run_id: str, request: Request) -> Response:
         run_dir = seen_dir(request, run_id)
         filename = RunFiles(run_dir).load().get("filename")
         word = run_dir / "交付" / str(filename)
         if not filename or not word.is_file():
             raise HTTPException(404, "这轮还没有交付 Word。")
-        return FileResponse(word, media_type=_DOCX, filename=word.name)
+        # 版本指纹 = 修改时间 + 大小：文件没变就回 304，浏览器用缓存；重新出件后指纹变，必然重新下载
+        stat = word.stat()
+        tag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+        headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers=headers)
+        return FileResponse(word, media_type=_DOCX, filename=word.name, headers=headers)
 
     @app.get("/api/runs/{run_id}/figures/{slot}")
     def figure(run_id: str, slot: str, request: Request) -> FileResponse:

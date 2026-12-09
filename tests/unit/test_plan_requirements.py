@@ -46,7 +46,7 @@ def test_plan_prompt_no_longer_carries_requirements_and_sections_get_their_own()
     prompt = plan.plan_prompt("交底", {"11": ("现状", "", 1, "写现状")}, budget, REQS)
     assert "R1" not in prompt and '"要求"' not in prompt, "规划只管分工，要求另一步分配"
     value = {"要求": {"R1": "21", "R2": "41", "R3": "不适用：无关"}}
-    assert plan.assigned(value, "21", REQS) == ["R1 储能舱防火间距不小于 12 米"]
+    assert plan.assigned(value, "21", REQS) == ["储能舱防火间距不小于 12 米"]
     assert plan.assigned(value, "11", REQS) == []
 
 
@@ -133,3 +133,11 @@ def test_requirements_switch_is_validated_per_run(tmp_path):
     assert create(base, b"s")["requirements"] is True, "默认开"
     with pytest.raises(materials.InvalidPayloadError):
         create({**base, "requirements": "是"}, b"t")
+
+
+def test_readable_swaps_section_keys_for_titles_but_keeps_numbers():
+    heads = {"51": "测算依据", "21": "现状"}
+    assert plan.readable("测算由51《测算依据》承接", heads) == "测算由“测算依据”承接"
+    assert plan.readable("由 21 说明点表", heads) == "由“现状”说明点表"
+    assert plan.readable("见 21 节", heads) == "见“现状”"
+    assert plan.readable("由 51 个站点分摊 62 万 kWh", heads) == "由 51 个站点分摊 62 万 kWh"

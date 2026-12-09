@@ -126,8 +126,9 @@ function TaskFrame({
         {toolbar}
         <div className="min-h-0 flex-1 overflow-y-auto">
           <TabsContent value="board" className="h-full">{board}</TabsContent>
-          <TabsContent value="context" className="pb-28">{context}</TabsContent>
-          <TabsContent value="result" className="pb-28">{result}</TabsContent>
+          {/* 上下文和成品打开任务就挂上、切走也不卸：后台先加载好，点开即看 */}
+          <TabsContent value="context" forceMount className="pb-28 data-[state=inactive]:hidden">{context}</TabsContent>
+          <TabsContent value="result" forceMount className="pb-28 data-[state=inactive]:hidden">{result}</TabsContent>
         </div>
       </Tabs>
       {/* 输入框浮在内容（拓扑图）下沿，拉长、靠下；只有输入框本身接收鼠标 */}
@@ -304,6 +305,8 @@ function RunTask({ id }: { id: string }) {
   const saved = board.events.filter((e) => e.ag?.name === "wave.done").length;
   // 每出一张图刷新一次，配图节点的缩略图逐张出现
   const drawn = board.events.filter((e) => e.ag?.name === "figure").length;
+  // 规划、大纲等步骤一结束就把结果存好了；不等写作批次，步骤结束就刷新
+  const steps = board.events.filter((e) => e.ag?.type === "STEP_FINISHED" || e.ag?.name === "plan.reused").length;
   const reviewing = meta?.status === "outline_review";
   const editing = meta?.status === "edit_review";
   const tone = !meta ? "idle" : reviewing || editing ? "warn" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
@@ -321,7 +324,7 @@ function RunTask({ id }: { id: string }) {
       tab={tab}
       setTab={setTab}
       board={tree ? <CanvasBoard runId={id} state={tree} sections={state.sections} files={files} detail={detail} /> : flow.link === "missing" ? <RunBoardView id={id} board={board} /> : <Empty>正在读取运行看板……</Empty>}
-      context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}|${saved}|${drawn}`} />}
+      context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}|${saved}|${drawn}|${steps}`} />}
       result={meta ? <RunResult id={id} state={state} /> : null}
       footer={reviewing
         ? <OutlineAnswer id={id} onSent={() => setRound((r) => r + 1)} />

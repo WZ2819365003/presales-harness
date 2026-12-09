@@ -76,7 +76,16 @@ def test_submit_runs_through_worker_and_streams_progress(service):
     assert {s["stage"]: s["status"] for s in detail["stages"]} == dict.fromkeys(
         stages.STAGES, "done"
     )
-    assert client.get(f"/api/runs/{run_id}/download").content == b"docx"
+    word = client.get(f"/api/runs/{run_id}/download")
+    assert word.content == b"docx"
+    again = client.get(
+        f"/api/runs/{run_id}/download", headers={"If-None-Match": word.headers["etag"]}
+    )
+    assert again.status_code == 304, "文件没变就不重传"
+    assert (
+        client.get(f"/api/runs/{run_id}/download", headers={"If-None-Match": '"old"'}).content
+        == b"docx"
+    )
     assert [r["id"] for r in client.get("/api/runs").json()] == [run_id]
     replay_from = _events_after(client, run_id, events[-3]["seq"])
     assert [e["seq"] for e in replay_from] == [e["seq"] for e in events[-2:]], "断线重连只补后面的"

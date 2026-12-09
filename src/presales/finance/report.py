@@ -407,6 +407,22 @@ def _conclusion(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:
     return text + "投资决策以财务签认的实测量、价格口径和分项预算为条件。"
 
 
+_CAPTION = re.compile(r"^\[TABLE:[^\]]*\]\s*$")
+
+
+def _drop_bare_captions(text: str) -> str:
+    """测算章的表都由测算结果生成；写作稿里自己写的表题下面没有表，删掉免得成品只剩表题。"""
+    lines = text.splitlines()
+    keep = []
+    for i, line in enumerate(lines):
+        if _CAPTION.match(line.strip()):
+            rest = next((x.strip() for x in lines[i + 1 :] if x.strip()), "")
+            if not rest.startswith("|"):
+                continue
+        keep.append(line)
+    return "\n".join(keep)
+
+
 def compose_planned(  # noqa: PLR0913
     first: str, second: str, locked: Mapping[str, Any], record: Mapping[str, Any],
     fragments: Mapping[str, str], chart: str,
@@ -429,10 +445,11 @@ def compose_planned(  # noqa: PLR0913
     }
     tier, complete = record["披露"], record["完整"]
     title, prose = first.strip().split("\n", 1)
+    prose, second = _drop_bare_captions(prose), _drop_bare_captions(second)
     head = [
         title,
         "测算只计入下表列明的收益和成本项，不含未列明的收益品种、补贴和税费影响，"
-        "所有数字取自同一份锁定测算结果。",
+        "文中数字均取自同一套参数和计算结果。",
         "### 测算口径与依据",
         prose.strip(),
         _decisions(record, labels),
