@@ -25,7 +25,10 @@ EDITS = "logs/edits.json"
 RERUN_SHARE = 0.5
 """改动超过原节数的一半，修改单上建议整份重跑（只是建议，用户仍可确认）。"""
 
-_FINANCE_ASK = "测算口径已按修改意见重新锁定，按新口径重写本节，数字以测算口径为准。"
+_FINANCE_ASK = (
+    "测算口径已按修改意见重新锁定，按新口径重写本节：数字一律以测算口径里的参数取值为准，"
+    "原稿和原资料里与之冲突的旧数字不再使用。"
+)
 _KIND_NAMES = {number: name for name, (number, _) in outlines.KINDS.items()}
 
 _TASK = (
@@ -285,7 +288,8 @@ def _required(
             listed[key] = {"节": key, "动作": NEW, "要求": sections[key][3],
                            "理由": "结构调整新加的节", "依赖": [], "必做": True}  # fmt: skip
         if calc and finance_no and key[0] == finance_no:
-            listed[key] = {"节": key, "动作": "重写本节", "要求": _FINANCE_ASK,
+            ask = f"{_FINANCE_ASK}用户对测算的修改意见：{calc}"
+            listed[key] = {"节": key, "动作": "重写本节", "要求": ask,
                            "理由": "测算口径变了", "依赖": [], "必做": True}  # fmt: skip
     for key, item in listed.items():
         if mapping.get(key) is None:

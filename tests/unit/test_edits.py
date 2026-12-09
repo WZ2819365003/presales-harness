@@ -158,3 +158,18 @@ def test_edit_run_reuses_saved_sections_without_rechecking(tmp_path, monkeypatch
     assert writer._cached_body(plain, spec) == (None, ["太短"])  # type: ignore[arg-type]
     edit = SimpleNamespace(**{**vars(plain), "job": {"edit": {"feedback": "x"}}})
     assert writer._cached_body(edit, spec) == ("## 旧标题\n\n短", [])  # type: ignore[arg-type]
+
+
+def test_finance_rewrite_carries_values_and_the_users_calc_note():
+    """改了投资：测算摘要写明取值（旧引文里的 115 万不作数），测算章重写要求带上用户原话。"""
+    from presales.scenario import calc_model
+
+    plan, _ = edits.parse({"测算": "系统建设投资改为 100 万元"}, _outline())
+    assert plan is not None and "系统建设投资改为 100 万元" in plan["改动"][0]["要求"]
+    record = {
+        "计入": [], "未计入": [], "待补": [], "完整": True,
+        "参数": [{"标签": "系统建设投资", "取值": 1000000.0, "单位": "元",
+                  "出处": "“系统总投资 115 万元、固定年运营费 9.6 万元”"}],
+    }  # fmt: skip
+    text = calc_model.summary(record)
+    assert "系统建设投资 = 1000000 元" in text and "其他数字不作数" in text

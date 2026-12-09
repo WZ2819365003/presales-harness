@@ -192,6 +192,11 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
     return model, record
 
 
+def _number(value: Any) -> str:
+    """取值写成正文里的样子：整数不带小数点。"""
+    return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+
 def summary(record: Mapping[str, Any]) -> str:
     """给测算章写作代理看的口径摘要：计入什么、没计入什么、参数从哪来。"""
     lines = ["计入测算的项："]
@@ -202,8 +207,12 @@ def summary(record: Mapping[str, Any]) -> str:
     if record["待补"]:
         lines.append("待补参数（资料里没有，要列为尽调事项）：")
         lines += [f"- {r['标签']}：{r['原因']}" for r in record["待补"]]
-    lines.append("参数出处：")
-    lines += [f"- {p['标签']}：{p['出处']}" for p in record["参数"]]
+    lines.append("参数取值（以这里的取值为准；出处引文里同时出现的其他数字不作数）：")
+    lines += [
+        f"- {p['标签']} = {_number(p.get('取值'))}{(' ' + p['单位']) if p.get('单位') else ''}"
+        f"；出处：{p['出处']}"
+        for p in record["参数"]
+    ]
     if not record["完整"]:
         lines.append("必要成本缺数据：正文不写净收益、净现值和回收期，只说明还缺什么。")
     return "\n".join(lines)
