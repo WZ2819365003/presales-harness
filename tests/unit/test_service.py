@@ -448,3 +448,29 @@ def test_versions_lists_the_whole_edit_chain(service, tmp_path):
         assert isinstance(rows, list), rows
         assert [r["version"] for r in rows] == [1, 2, 3]
         assert rows[2]["feedback"] == "改第 3 版" and rows[0]["word"] is True
+
+
+def test_run_list_counts_versions_through_parents_outside_the_page():
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select
+
+    from presales.service.api import _versions
+    from presales.storage.ledger_db import Base, Run, make_engine, make_sessions
+
+    engine = make_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    now = datetime.now(UTC)
+    with make_sessions(engine).begin() as session:
+        for rid, parent in (("A", None), ("B", "A"), ("C", "B"), ("D", None)):
+            session.add(Run(id=rid, scenario="x", status="delivered", created_at=now,
+                            parent_run_id=parent))  # fmt: skip
+    with make_sessions(engine)() as session:
+        page = list(session.scalars(select(Run).where(Run.id.in_(["C", "D"]))))
+        assert _versions(session, page) == {"C": 3, "D": 1}
+
+
+def test_about_is_public(service):
+    client = service[0]
+    body = client.get("/api/about").json()
+    assert "修改功能" in body["markdown"] and "/api/runs/{编号}/edits" in body["markdown"]

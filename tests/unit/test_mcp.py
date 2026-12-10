@@ -51,7 +51,13 @@ def test_mcp_lists_tools_and_reads_tasks(mcp_client):
         "get_task_outputs",
         "get_word_download_url",
         "create_proposal",
+        "about_project",
+        "revise_proposal",
+        "get_revision_plan",
+        "confirm_revision",
     }
+    about = _rpc(client, "tools/call", {"name": "about_project", "arguments": {}}, 5).json()
+    assert "改稿" in about["result"]["content"][0]["text"]
     listed = _rpc(client, "tools/call", {"name": "list_tasks", "arguments": {}}, 3).json()
     assert listed["result"]["isError"] is False
     missing = _rpc(

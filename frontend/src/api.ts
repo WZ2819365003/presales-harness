@@ -136,6 +136,8 @@ export type RunRow = {
   status: string;
   created: string;
   experiment: string | null;
+  /** 第几版：初稿 1，改一次 2。 */
+  version?: number;
 };
 
 /** 三档颗粒度加 Auto；中版是默认。 */

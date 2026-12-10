@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from redis.exceptions import RedisError
 from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
 
 from presales import observability
 from presales.domain.length import scale_view
@@ -52,6 +53,7 @@ from presales.provenance import stamp
 from presales.runtime.sessions import Ledger
 from presales.scenario import edits as edit_rules
 from presales.service import input_gate
+from presales.service.about import about
 from presales.service.auth import Accounts
 from presales.service.auth_routes import mount_auth
 from presales.service.bus import EventBus
@@ -330,6 +332,25 @@ def _intake_view(state: dict[str, Any]) -> dict[str, Any]:
     return {**state, "open_items": parsed.open_items(), "uncited": uncited}
 
 
+def _versions(session: Session, rows: list[Run]) -> dict[str, int]:
+    """每轮是第几版：沿上一版往回数（初稿是 1）。列表外的上一版按需补查。"""
+    parent = {r.id: r.parent_run_id for r in rows}
+    missing = {p for p in parent.values() if p and p not in parent}
+    while missing:
+        found = session.execute(select(Run.id, Run.parent_run_id).where(Run.id.in_(missing))).all()
+        parent.update({rid: pid for rid, pid in found})
+        missing = {p for _, p in found if p and p not in parent} - missing
+        if not found:
+            break
+    out: dict[str, int] = {}
+    for r in rows:
+        node, depth = parent.get(r.id), 1
+        while node and depth <= _MAX_VERSIONS:
+            depth, node = depth + 1, parent.get(node)
+        out[r.id] = depth
+    return out
+
+
 def create_app(services: Services) -> FastAPI:
     """组装 API。测试时传入内存版事件总线和中间人。"""
     holder: dict[str, Any] = {}
@@ -432,6 +453,10 @@ def create_app(services: Services) -> FastAPI:
             "budget_per_run": deps.config.budget.per_run_yuan,
         }
 
+    @app.get("/api/about")
+    def about_project() -> dict[str, str]:
+        return about()
+
     @app.get("/api/runs")
     def list_runs(request: Request) -> list[dict[str, Any]]:
         who = viewer(request)
@@ -440,10 +465,12 @@ def create_app(services: Services) -> FastAPI:
             mine = [who.user.username] if who.user else []
             query = query.where(or_(Run.owner.is_(None), Run.owner.in_([*who.admins, *mine])))
         with deps.db() as session:
-            rows = session.scalars(query)
+            rows = list(session.scalars(query))
+            version = _versions(session, rows)
             return [
                 {
                     "id": r.id,
+                    "version": version[r.id],
                     "legacy_id": r.legacy_id,
                     "scenario": r.scenario,
                     "status": r.status,

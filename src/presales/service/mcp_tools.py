@@ -23,10 +23,11 @@ MCP_PATH = "/mcp"
 _LIST = 20
 _TEXT_CAP = 20_000
 
-_INSTRUCTIONS = """售前方案生成平台。常用顺序：
+_INSTRUCTIONS = """售前方案生成平台。先用 about_project 了解平台。常用顺序：
 1. create_proposal 交一段需求（会花钱，按篇几元），拿到整理单编号；
 2. get_task 隔几分钟看一次进度（整理 → 写作 → 质检 → 出 Word，一般 10–30 分钟）；
-3. 完成后 get_task_outputs 读各章节正文，get_word_download_url 拿 Word 下载地址。
+3. 完成后 get_task_outputs 读各章节正文，get_word_download_url 拿 Word 下载地址；
+4. 要改稿：revise_proposal 提意见 → get_revision_plan 看修改单 → confirm_revision 确认开改。
 list_tasks 列最近的任务。"""
 
 
@@ -34,6 +35,7 @@ def build_mcp(app: FastAPI) -> tuple[MCPServer, Starlette]:
     """建 MCP 服务；返回（服务, 它的 HTTP 子应用）。调用方负责在生命周期里运行 session_manager。"""
     mcp = MCPServer("presales", instructions=_INSTRUCTIONS)
     read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+    writes = ToolAnnotations(readOnlyHint=False, openWorldHint=True)
 
     async def call(ctx: Context, method: str, path: str, **kwargs: Any) -> Any:
         headers = {}
@@ -119,7 +121,7 @@ def build_mcp(app: FastAPI) -> tuple[MCPServer, Starlette]:
         scheme = headers.get("x-forwarded-proto") or "http"
         return {"filename": job["filename"], "url": f"{scheme}://{host}/api/runs/{run_id}/download"}
 
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=True))
+    @mcp.tool(annotations=writes)
     async def create_proposal(
         ctx: Context, requirement: str, writer: str = "doubao"
     ) -> dict[str, Any]:
@@ -139,6 +141,34 @@ def build_mcp(app: FastAPI) -> tuple[MCPServer, Starlette]:
             "status": started["status"],
             "next": "隔几分钟用 get_task 看进度；整理完会自动开写。",
         }
+
+    @mcp.tool(annotations=read_only)
+    async def about_project(ctx: Context) -> str:
+        """平台介绍：做什么、怎么写出一份方案、怎么改稿、命令行和接口怎么用。"""
+        return (await call(ctx, "GET", "/api/about"))["markdown"]
+
+    @mcp.tool(annotations=writes)
+    async def revise_proposal(ctx: Context, run_id: str, feedback: str) -> dict[str, Any]:
+        """对已交付的一版提修改意见，开一轮改稿（会花钱，约 1–2 元）。
+
+        返回新一版的运行编号；AI 先拟修改单，状态变成 edit_review 后用 get_revision_plan 看。
+        """
+        made = await call(ctx, "POST", f"/api/runs/{run_id}/edits", json={"feedback": feedback})
+        later = "隔一两分钟用 get_task 看，状态为 edit_review 时用 get_revision_plan。"
+        return {**made, "next": later}
+
+    @mcp.tool(annotations=read_only)
+    async def get_revision_plan(ctx: Context, run_id: str) -> dict[str, Any]:
+        """看改稿轮 AI 拟的修改单：要改哪些节（节号）、怎么改。"""
+        return await call(ctx, "GET", f"/api/runs/{run_id}/edit-plan")
+
+    @mcp.tool(annotations=writes)
+    async def confirm_revision(
+        ctx: Context, run_id: str, dropped: list[str] | None = None
+    ) -> dict[str, Any]:
+        """确认修改单开始改稿；dropped 是不想改的节号（如 ["31"]），不写就全改。"""
+        body = {"dropped": dropped or []}
+        return await call(ctx, "POST", f"/api/runs/{run_id}/retry", json=body)
 
     sub = mcp.streamable_http_app(
         streamable_http_path=MCP_PATH,

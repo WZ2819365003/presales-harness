@@ -37,7 +37,9 @@ const INTAKE_STATUS: Record<string, [string, Tone]> = {
 };
 
 export function runTask(r: RunRow): Task {
-  const [label, tone] = RUN_STATUS[r.status] ?? [r.status, "idle"];
+  const [base, tone] = RUN_STATUS[r.status] ?? [r.status, "idle"];
+  // 改过稿的标第几版：改一次是 v2，没改过只写“已交付”
+  const label = r.version && r.version > 1 && r.status === "delivered" ? `${base} v${r.version}` : base;
   return { id: r.id, kind: "run", name: r.scenario || r.id, status: r.status, label, tone, created: r.created, tag: r.experiment || r.id.slice(-4) };
 }
 

@@ -29,7 +29,7 @@ import sys
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from presales.cli import account, commands, credentials, ledger, queue
+from presales.cli import account, commands, credentials, ledger, queue, revise
 from presales.cli.app_client import AppError
 from presales.cli.doctor import run_doctor
 from presales.config import load_config
@@ -77,12 +77,26 @@ def build_parser() -> argparse.ArgumentParser:
     ledger.add_parsers(sub)
     queue.add_parsers(sub)
     account.add_parsers(sub)
+    revise.add_parsers(sub)
     return parser
 
 
 # 不用登录：自检、登录本身、在服务器上建账号/建表/起服务；run 在提交时自己校验令牌
 NO_LOGIN = frozenset(
-    {"doctor", "login", "logout", "whoami", "user", "db", "serve", "worker", "run"}
+    {
+        "doctor",
+        "login",
+        "logout",
+        "whoami",
+        "user",
+        "db",
+        "serve",
+        "worker",
+        "run",
+        "about",
+        "edit",
+        "edit-confirm",
+    }  # fmt: skip
 )
 
 
@@ -103,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in ("login", "logout", "whoami", "user"):
             return account.run(args, settings)
+        if args.command in ("about", "edit", "edit-confirm"):
+            return revise.run(args, settings)
         if args.command not in NO_LOGIN:
             credentials.require(settings.api_url)
         if args.command in ("db", "compare", "store", "fetch", "context"):
