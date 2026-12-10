@@ -54,7 +54,7 @@ function VersionChain({ id, shown, onShow }: { id: string; shown: string; onShow
   }, [id]);
   if (rows.length < 2) return null;
   return (
-    <nav aria-label="版本" className="mb-6 max-h-56 w-64 overflow-y-auto rounded-md border border-border bg-card/60 p-2 text-sm">
+    <nav aria-label="版本" className="max-h-56 w-full shrink-0 overflow-y-auto lg:w-80 rounded-md border border-border bg-card/60 p-2 text-sm">
       <ol className="relative">
         {rows.map((r, i) => {
           const active = r.id === shown;
@@ -113,7 +113,8 @@ function RunResult({ id, state: own, delivered, filename }: { id: string; state:
   ];
   return (
     <div className="px-8 py-8">
-      <VersionChain id={id} shown={shown} onShow={setShown} />
+      <div className="flex flex-col-reverse gap-6 lg:flex-row lg:items-start lg:justify-between">
+      <div className="min-w-0">
       <div className="font-serif text-3xl font-semibold">{state.run.filename ?? (viewing === id ? filename : null)}</div>
       <dl className="mt-6 grid max-w-2xl grid-cols-2 gap-x-10 gap-y-3 text-sm sm:grid-cols-5">
         {stats.map(([k, v]) => (
@@ -127,6 +128,9 @@ function RunResult({ id, state: own, delivered, filename }: { id: string; state:
         <a href={`/api/runs/${viewing}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
           <Download className="size-4" /> 下载 Word
         </a>
+      </div>
+      </div>
+      <VersionChain id={id} shown={shown} onShow={setShown} />
       </div>
       <WordPreview runId={viewing} />
       <RunDiagnosis runId={id} />
