@@ -471,6 +471,7 @@ def create_app(services: Services) -> FastAPI:
                 {
                     "id": r.id,
                     "version": version[r.id],
+                    "parent": r.parent_run_id,
                     "legacy_id": r.legacy_id,
                     "scenario": r.scenario,
                     "status": r.status,

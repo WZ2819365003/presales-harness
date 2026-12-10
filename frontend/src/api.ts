@@ -138,6 +138,8 @@ export type RunRow = {
   experiment: string | null;
   /** 第几版：初稿 1，改一次 2。 */
   version?: number;
+  /** 上一版的运行编号；初稿为空。 */
+  parent?: string | null;
 };
 
 /** 三档颗粒度加 Auto；中版是默认。 */

@@ -14,6 +14,8 @@ export type Task = {
   created: string;
   /** 区分同名任务的小标签：实验标签，没有就用编号末 4 位。 */
   tag: string;
+  /** 同一份方案的旧版本（新到旧），挂在最新一版下面。 */
+  older?: Task[];
 };
 
 const RUN_STATUS: Record<string, [string, Tone]> = {
@@ -61,13 +63,35 @@ export function intakeTask(i: IntakeRow): Task {
 /** 合并、去重、按时间倒序。 */
 export function mergeTasks(runs: RunRow[], intakes: IntakeRow[]): Task[] {
   const pending = intakes.filter((i) => i.status !== "confirmed" && !i.run_id).map(intakeTask);
-  return [...runs.map(runTask), ...pending].sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
+  return [...chainRuns(runs), ...pending].sort(newestFirst);
+}
+
+const newestFirst = (a: Task, b: Task) => Date.parse(b.created) - Date.parse(a.created);
+
+/** 同一份方案的各版归成一组：最新一版在上，旧版本挂在它下面；没改过稿的照常一条。 */
+export function chainRuns(runs: RunRow[]): Task[] {
+  const byId = new Map(runs.map((r) => [r.id, r]));
+  const root = (r: RunRow) => {
+    let node = r;
+    for (let i = 0; i < 50 && node.parent && byId.has(node.parent); i++) node = byId.get(node.parent)!;
+    return node.id;
+  };
+  const chains = new Map<string, Task[]>();
+  for (const r of runs) {
+    const key = root(r);
+    chains.set(key, [...(chains.get(key) ?? []), runTask(r)]);
+  }
+  return [...chains.values()].map((tasks) => {
+    const [head, ...older] = tasks.sort(newestFirst) as [Task, ...Task[]];
+    return older.length ? { ...head, older } : head;
+  });
 }
 
 /** 按“今天 / 更早”分组；搜索按名称和编号。 */
 export function groupTasks(tasks: Task[], query: string, now = new Date()): { title: string; tasks: Task[] }[] {
   const q = query.trim().toLowerCase();
-  const hit = tasks.filter((t) => !q || t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q));
+  const match = (t: Task) => t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q);
+  const hit = tasks.filter((t) => !q || match(t) || t.older?.some(match));
   const today = now.toDateString();
   const groups = [
     { title: "今天", tasks: hit.filter((t) => new Date(t.created).toDateString() === today) },

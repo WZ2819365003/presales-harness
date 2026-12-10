@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IntakeRow, RunRow } from "../api";
-import { autoStartState, groupTasks, intakeTask, mergeTasks, taskKind } from "./tasks";
+import { autoStartState, chainRuns, groupTasks, intakeTask, mergeTasks, taskKind } from "./tasks";
 
 const run = (id: string, status: string, created: string): RunRow => ({ id, legacy_id: null, scenario: `方案 ${id}`, status, created, experiment: null });
 const intake = (id: string, status: IntakeRow["status"], created: string, run_id: string | null = null): IntakeRow => ({ id, created, status, name: `资料 ${id}`, files: [], run_id });
@@ -37,4 +37,17 @@ it("已准备的自动任务可以重试入队，旧版未留错误时也有恢�
   expect(autoStartState(failed)).toBe("retry");
   expect(intakeTask(failed).label).toBe("入队失败");
   expect(autoStartState({...failed, status: "confirmed"})).toBeNull();
+});
+
+describe("chainRuns", () => {
+  const row = (id: string, created: string, parent: string | null = null, version = 1) =>
+    ({ id, legacy_id: null, scenario: "北岚", status: "delivered", created, experiment: null, parent, version });
+  it("puts the newest version on top with older versions under it", () => {
+    const tasks = chainRuns([row("A", "2026-12-09T01:00"), row("B", "2026-12-09T02:00", "A", 2), row("C", "2026-12-09T03:00", "B", 3), row("D", "2026-12-09T04:00")]);
+    expect(tasks.map((t) => t.id).sort()).toEqual(["C", "D"]);
+    const head = tasks.find((t) => t.id === "C")!;
+    expect(head.label).toBe("已交付 v3");
+    expect(head.older?.map((t) => t.id)).toEqual(["B", "A"]);
+    expect(tasks.find((t) => t.id === "D")!.older).toBeUndefined();
+  });
 });
