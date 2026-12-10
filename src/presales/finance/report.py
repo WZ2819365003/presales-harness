@@ -240,6 +240,26 @@ def _labelled(expr: str, labels: Mapping[str, str]) -> str:
     return text.replace("*", "×").replace("/", "÷")
 
 
+_REF_ID = re.compile(r"P\d+\s*")
+
+
+def _basis(text: Any) -> str:
+    """出处写进成品：去掉公开参考的内部编号（P3）和重复的“公开参考”字样。"""
+    text = str(text)
+    if text.startswith("公开参考："):
+        rest = _REF_ID.sub("", text.removeprefix("公开参考："), count=1)
+        text = "公开参考：" + rest.replace("（公开参考，", "（")
+    return text
+
+
+def _shown(param: Mapping[str, Any]) -> tuple[str, str]:
+    """取值和单位写进成品：比例（单位“1”）写成百分数。"""
+    value, unit = param["取值"], str(param.get("单位") or "")
+    if unit == "1" and isinstance(value, int | float) and 0 < value <= 1:
+        return f"{value * 100:g}%", "—"
+    return _num(value), unit
+
+
 def _table(title: str, lead: str, columns: Sequence[str], rows: Sequence[Sequence[Any]],
            close: str) -> str:  # fmt: skip
     return paragraph_and_table(title, lead, columns, rows, close)
@@ -278,7 +298,7 @@ def _parameters(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:
         "测算参数与取值依据",
         "测算用到的参数、取值和依据如下表所示，客户规模量均摘自本项目资料原文。",
         ("参数", "取值", "单位", "取值依据"),
-        [(p["标签"], f"{_num(p['取值'])}", p["单位"], p["出处"]) for p in record["参数"]]
+        [(p["标签"], *_shown(p), _basis(p["出处"])) for p in record["参数"]]
         or [("—", "—", "—", "—")],
         "标注为假设的取值按行业常见口径取保守值，"
         + (
@@ -311,7 +331,7 @@ def _detail_layers(record: Mapping[str, Any], locked: Mapping[str, Any], labels:
         "项目资源盘点",
         "纳入测算的客户规模量取自项目资料原文，资源及规模如下表所示。",
         ("资源", "规模", "确认依据"),
-        [(p["标签"], f"{_num(p['取值'])} {p['单位']}", p["出处"]) for p in scale]
+        [(p["标签"], " ".join(_shown(p)).strip(), _basis(p["出处"])) for p in scale]
         or [("—", "—", "资料未给出规模量")],
         "规模量不做折算推断，资料没有写明的量列为待补参数，不进入测算。",
     )
@@ -392,9 +412,65 @@ def _revenue_layers(record: Mapping[str, Any], locked: Mapping[str, Any],
     return ["### 收益测算", formulas, heading, chart, *tables]
 
 
+def _payback(years: Any) -> str:
+    return f"{years:.1f} 年" if years is not None else "测算期内未回收"
+
+
+def _scenario_layers(record: Mapping[str, Any], tier: str) -> list[str]:
+    """情景测算：缺客户数据时用情景值算的区间和盈亏平衡，不是正式测算结果。"""
+    case = record.get("情景")
+    if not case:
+        return []
+    parts = ["### 情景测算与盈亏平衡"]
+    if tier != "简版":
+        parts.append(_table(
+            "情景假设",
+            "客户尚未提供的数据按公开参考或工程经验设定低、中、高三档，情景假设如下表所示。",
+            ("参数", "低", "中", "高", "单位", "设定依据"),
+            [(a["标签"], _num(a["低"]), _num(a["中"]), _num(a["高"]), a["单位"], a["依据"])
+             for a in case["假设"]],
+            "情景值不是本项目实际数据，只用于判断投资在什么条件下可行，正式测算待客户数据补齐后复算。",
+        ))  # fmt: skip
+    parts.append(_table(
+        "情景测算结果",
+        "保守情景取对收益最不利的一端，乐观情景取最有利的一端，基准情景取中值，结果如下表所示。",
+        ("情景", "年收益（万元）", "年运营支出（万元）", "建设投资（万元）", "净现值（万元）",
+         "静态回收期"),
+        [(r["情景"], wan(r["年收益"]), wan(r["年运营支出"]), wan(r["总投资"]), wan(r["净现值"]),
+          _payback(r["回收期"])) for r in case["结果"]],
+        "各情景使用同一测算模型和同一组已确认参数，差别只在情景假设。",
+    ))  # fmt: skip
+    even = case.get("盈亏平衡")
+    if even:
+        parts.append(
+            f"其他情景参数取中值时，测算期内收回投资（净现值不小于零）要求{even['标签']}"
+            f"{even['方向']} {_num(even['取值'])} {even['单位']}，基准情景设定为 "
+            f"{_num(even['基准'])} {even['单位']}。试点阶段应优先核实这一参数。"
+        )
+    return parts
+
+
+def _scenario_sentence(record: Mapping[str, Any]) -> str:
+    case = record.get("情景")
+    if not case:
+        return ""
+    rows = {r["情景"]: r for r in case["结果"]}
+    low, mid = rows["保守"], rows["基准"]
+    return (
+        f"按情景测算，基准情景净现值为 {wan(mid['净现值'])} 万元、静态回收期 "
+        f"{_payback(mid['回收期'])}，保守情景净现值为 {wan(low['净现值'])} 万元。"
+        "这一结果建立在情景假设上，不构成收益承诺；建议以试点核实关键参数，"
+        "达到盈亏平衡条件后再扩大投入。"
+    )
+
+
 def _conclusion(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:
     missing = "、".join(r["标签"] for r in record["待补"])
-    if not record["完整"]:
+    if not record["完整"] and record.get("情景"):
+        text = "正式测算缺少客户数据，不给出确定的净收益、净现值和回收期。" + _scenario_sentence(
+            record
+        )
+    elif not record["完整"]:
         text = (
             "必要成本缺少数据，本方案不给出净收益、净现值和投资回收期，只列示已能量化的收益和成本。"
         )
@@ -477,5 +553,8 @@ def compose_planned(  # noqa: PLR0913
     body2 = insert_blocks(second, cash, "") if cash else second
     if cash and cash not in body2:
         body2 = body2.strip() + "\n\n" + cash
-    parts = [*head, body2.strip(), "### 经济效益结论", _conclusion(record, locked)]
+    parts = [
+        *head, body2.strip(), *_scenario_layers(record, tier),
+        "### 经济效益结论", _conclusion(record, locked),
+    ]  # fmt: skip
     return "\n\n".join(p for p in parts if p)

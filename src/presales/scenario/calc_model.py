@@ -192,7 +192,127 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
         图题={key: CAPTIONS[key] for key in charts},
         敏感性=rows,
     )
+    if not complete and not absent and not broken and not wrong:
+        found = scenarios(model, calc["answer"], compute, wanted)
+        if found:
+            record["情景"] = found
     return model, record
+
+
+SCENARIOS = ("保守", "基准", "乐观")
+_LEVELS = ("低", "中", "高")
+
+
+def _scenario_inputs(model: Mapping[str, Any], answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """取参给的情景值：只收正式取值留空的参数，三个数从低到高、写了依据。"""
+    blank = {p["参数ID"]: p for p in model["参数"] if p.get("取值") is None}
+    given: dict[str, Any] = {
+        str(k): v for k, v in (answer.get("参数") or {}).items() if isinstance(v, Mapping)
+    }
+    for item in answer.get("新增项") or []:
+        for p in item.get("参数") or [] if isinstance(item, Mapping) else []:
+            if isinstance(p, Mapping) and p.get("参数ID"):
+                given.setdefault(str(p["参数ID"]), p)
+    out = []
+    for pid, param in blank.items():
+        case = (given.get(pid) or {}).get("情景")
+        if not isinstance(case, Mapping):
+            continue
+        values = [case.get(level) for level in _LEVELS]
+        basis = str(case.get("依据") or "").strip()
+        if not basis or not all(
+            isinstance(v, int | float) and not isinstance(v, bool) and v >= 0 for v in values
+        ):
+            continue
+        low, mid, high = sorted(float(v) for v in values)  # type: ignore[arg-type]
+        out.append({"参数ID": pid, "标签": param["标签"], "单位": param.get("单位", ""),
+                    "低": low, "中": mid, "高": high, "依据": basis})  # fmt: skip
+    return out
+
+
+def _with(model: Mapping[str, Any], values: Mapping[str, float]) -> dict[str, Any]:
+    trial = deepcopy(dict(model))
+    for row in trial["参数"]:
+        if row["参数ID"] in values:
+            row["取值"] = values[row["参数ID"]]
+    return trial
+
+
+def _outcome(payload: Mapping[str, Any]) -> dict[str, Any]:
+    c, cf = payload["结论"], payload["现金流"]
+    return {
+        "年收益": c["年收益合计"],
+        "年运营支出": cf["运营成本"][-1],
+        "总投资": c["总投资"],
+        "净现值": c["NPV"],
+        "回收期": c["静态回收期"],
+    }
+
+
+def scenarios(
+    model: Mapping[str, Any],
+    answer: Mapping[str, Any],
+    compute: Callable[..., dict[str, Any]],
+    wanted: Sequence[str],
+) -> dict[str, Any] | None:
+    """缺客户数据时的情景测算与盈亏平衡：只用取参给的情景值，不改正式测算。
+
+    每个情景参数取低、中、高；保守情景取让净现值最低的一端，乐观取最高的一端，基准全取中值。
+    缺的参数都有情景值、且情景下收益和必要成本都算得出来，才给结果；否则返回 None。
+    盈亏平衡：对净现值影响最大的情景参数，其余取中值，求净现值为零时它的取值。
+    """
+    inputs = _scenario_inputs(model, answer)
+    blank = [p["参数ID"] for p in model["参数"] if p.get("取值") is None]
+    if not inputs or {i["参数ID"] for i in inputs} != set(blank):
+        return None
+    middle = {i["参数ID"]: i["中"] for i in inputs}
+    try:
+        base = compute(_with(model, middle), "默认")
+    except Exception:  # noqa: BLE001 - 情景值让公式算不通：不出情景
+        return None
+    if not base["收益"] or not calc_rules.costs_complete(base, wanted) or base.get("未纳入"):
+        return None
+
+    def npv(values: Mapping[str, float]) -> float:
+        return float(compute(_with(model, values), "默认")["结论"]["NPV"])
+
+    swings = []
+    for item in inputs:
+        low, high = (npv({**middle, item["参数ID"]: item[k]}) for k in ("低", "高"))
+        swings.append((abs(high - low), item, low <= high))
+    worst = {i["参数ID"]: i["低"] if up else i["高"] for _, i, up in swings}
+    best = {i["参数ID"]: i["高"] if up else i["低"] for _, i, up in swings}
+    results = [
+        {"情景": name, **_outcome(compute(_with(model, values), "默认"))}
+        for name, values in zip(SCENARIOS, (worst, middle, best), strict=True)
+    ]
+    swings.sort(key=lambda x: -x[0])
+    return {
+        "假设": inputs,
+        "结果": results,
+        "盈亏平衡": _break_even(swings[0][1], middle, npv) if swings[0][0] > 0 else None,
+    }
+
+
+def _break_even(
+    item: Mapping[str, Any], middle: Mapping[str, float], npv: Callable[..., float]
+) -> dict[str, Any] | None:
+    """净现值为零时这个参数的取值（在低值的十分之一到高值的十倍之间找；找不到返回 None）。"""
+    pid = item["参数ID"]
+    lo, hi = item["低"] / 10, max(item["高"] * 10, 1e-9)
+    f_lo, f_hi = npv({**middle, pid: lo}), npv({**middle, pid: hi})
+    if f_lo * f_hi > 0:
+        return None
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        f_mid = npv({**middle, pid: mid})
+        if (f_mid > 0) == (f_hi > 0):
+            hi, f_hi = mid, f_mid
+        else:
+            lo, f_lo = mid, f_mid
+    value = (lo + hi) / 2
+    return {"参数ID": pid, "标签": item["标签"], "单位": item["单位"], "取值": value,
+            "基准": item["中"], "方向": "不低于" if f_hi > 0 else "不高于"}  # fmt: skip
 
 
 def _number(value: Any) -> str:
@@ -216,7 +336,18 @@ def summary(record: Mapping[str, Any]) -> str:
         f"；出处：{p['出处']}"
         for p in record["参数"]
     ]
-    if not record["完整"]:
+    case = record.get("情景")
+    if not record["完整"] and case:
+        lines.append(
+            "缺的客户数据按情景值做了情景测算和盈亏平衡（表格由测算结果生成，正文不另写情景金额）："
+        )
+        lines += [f"- 情景假设：{a['标签']} 取 {_number(a['低'])}～{_number(a['高'])}"
+                  f"{a['单位']}，依据：{a['依据']}" for a in case["假设"]]  # fmt: skip
+        lines.append(
+            "正文写法：说明情景怎么设、结论在什么条件下成立，可以给有条件的投资建议"
+            "（如先试点验证关键参数再推广），不能写成确定收益或承诺；正式测算仍缺上面的待补参数。"
+        )
+    elif not record["完整"]:
         lines.append("必要成本缺数据：正文不写净收益、净现值和回收期，只说明还缺什么。")
     else:
         lines.append(

@@ -348,3 +348,63 @@ def test_rate_as_written_and_fractional_period_falls_back(work):
     )
     assert model["折现率"] == pytest.approx(0.005), "原文就是 0.5%，不换算成 50%"
     assert model["测算期"] == 10, "1.5 年不截成 1 年，用默认"
+
+
+def _scenario(low, mid, high, basis="工程假设：同类园区常见范围"):
+    return {"取值": None, "出处": "", "情景": {"低": low, "中": mid, "高": high, "依据": basis}}
+
+
+def test_missing_customer_data_gets_scenarios_and_break_even(work):
+    """缺客户数据：正式测算仍不完整，情景值算出保守、基准、乐观三档和盈亏平衡。"""
+    values = {
+        **PV_VALUES,
+        "pv_self_use_tariff": _scenario(0.5, 0.75, 0.9),
+        "annual_fixed_opex_yuan": _scenario(100000, 150000, 200000),
+    }
+    rows = _on("pv_self_use", "pv_capex_annual", "fixed_opex")
+    _, record = _build(work, rows, values)
+    assert record["完整"] is False
+    case = record["情景"]
+    assert [a["参数ID"] for a in case["假设"]] == ["pv_self_use_tariff", "annual_fixed_opex_yuan"]
+    npv = {r["情景"]: r["净现值"] for r in case["结果"]}
+    assert npv["保守"] < npv["基准"] < npv["乐观"]
+    even = case["盈亏平衡"]
+    assert even["参数ID"] == "pv_self_use_tariff" and even["方向"] == "不低于"
+    assert 0 < even["取值"] < 2
+    assert "情景测算" in calc_model.summary(record) and "不能写成确定收益" in calc_model.summary(
+        record
+    )
+
+
+def test_no_scenario_when_a_gap_has_no_scenario_value(work):
+    values = {**PV_VALUES, "pv_self_use_tariff": _scenario(0.5, 0.75, 0.9)}
+    _, record = _build(work, _on("pv_self_use", "pv_capex_annual", "fixed_opex"), values)
+    assert "情景" not in record, "还有缺口没有情景值（运维费）：不出情景，免得净收益虚高"
+
+
+def test_scenario_tables_in_every_tier(work):
+    from presales.finance import report
+
+    values = {
+        **PV_VALUES,
+        "pv_self_use_tariff": _scenario(0.5, 0.75, 0.9),
+        "annual_fixed_opex_yuan": _scenario(100000, 150000, 200000),
+    }
+    _, record = _build(work, _on("pv_self_use", "pv_capex_annual", "fixed_opex"), values)
+    brief = "\n".join(report._scenario_layers(record, "简版"))
+    full = "\n".join(report._scenario_layers(record, "中版"))
+    assert "情景测算结果" in brief and "[TABLE: 情景假设]" not in brief
+    assert "[TABLE: 情景假设]" in full and "不低于" in full
+    assert "不构成收益承诺" in report._scenario_sentence(record)
+
+
+def test_formal_table_hides_reference_ids_and_shows_ratios_as_percent():
+    from presales.finance import report
+
+    raw = "公开参考：P4 停机时间下降比例：35–45%（公开参考，来源：deloitte.com；适用条件：DOE）"
+    assert (
+        report._basis(raw)
+        == "公开参考：停机时间下降比例：35–45%（来源：deloitte.com；适用条件：DOE）"
+    )
+    assert report._shown({"取值": 0.35, "单位": "1"}) == ("35%", "—")
+    assert report._shown({"取值": 60, "单位": "台"}) == ("60", "台")
