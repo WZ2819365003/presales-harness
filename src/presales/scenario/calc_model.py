@@ -192,8 +192,14 @@ def build(work: Path, tier: str, calc: Mapping[str, Any]) -> tuple[dict[str, Any
         图题={key: CAPTIONS[key] for key in charts},
         敏感性=rows,
     )
-    if not complete and not absent and not broken and not wrong:
-        found = scenarios(model, calc["answer"], compute, wanted)
+    if not complete:
+
+        def typed(row: Mapping[str, Any]) -> dict[str, Any]:
+            kind = row.get("类") or sides.get(row["id"]) or kinds.get(row["id"], {}).get("类")
+            return {**row, "类": "收益" if kind == "收益" else "成本"}
+
+        uncovered = [typed(r) for r in record["未计入"] if r["id"] != "全部"]
+        found = scenarios(model, calc["answer"], compute, wanted, uncovered)
         if found:
             record["情景"] = found
     return model, record
@@ -254,24 +260,44 @@ def scenarios(
     answer: Mapping[str, Any],
     compute: Callable[..., dict[str, Any]],
     wanted: Sequence[str],
+    uncovered: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any] | None:
-    """缺客户数据时的情景测算与盈亏平衡：只用取参给的情景值，不改正式测算。
+    """缺客户数据时的条件式测算：只用取参给的情景值和已收下的取值，不改正式测算。
 
-    每个情景参数取低、中、高；保守情景取让净现值最低的一端，乐观取最高的一端，基准全取中值。
-    缺的参数都有情景值、且情景下收益和必要成本都算得出来，才给结果；否则返回 None。
-    盈亏平衡：对净现值影响最大的情景参数，其余取中值，求净现值为零时它的取值。
+    情景参数取低、中、高：保守取让净现值最低的一端，乐观取最高的一端，基准全取中值；
+    没有情景值时只算一档“现有数据”。按算得出的部分选分析方式（都用同一个引擎）：
+    - 完整：收益和必要成本都算得出 → 各情景净现值、回收期，加关键参数的盈亏平衡值；
+    - 投资上限：收益算得出、有成本没算进 → 未计入成本在多少以内测算期内能回本；
+    - 最低收益：成本齐全、收益没算进或不全 → 每年至少要多少收益才能回本；
+    - 条件式：两头都不全 → 只列已计入部分，不给回本判断。
+    未计入的项照列，不按零计。什么都算不出来时返回 None。
     """
     inputs = _scenario_inputs(model, answer)
-    blank = [p["参数ID"] for p in model["参数"] if p.get("取值") is None]
-    if not inputs or {i["参数ID"] for i in inputs} != set(blank):
-        return None
     middle = {i["参数ID"]: i["中"] for i in inputs}
     try:
         base = compute(_with(model, middle), "默认")
     except Exception:  # noqa: BLE001 - 情景值让公式算不通：不出情景
         return None
-    if not base["收益"] or not calc_rules.costs_complete(base, wanted) or base.get("未纳入"):
+    if not base["收益"] and not base["成本"]:
         return None
+    done = {r["id"] for key in ("收益", "成本") for r in base[key]}
+    out_rows = [
+        {"名称": r["名称"], "类": r.get("类") or "成本"}
+        for r in [*uncovered, *({"id": r["id"], "名称": r["名称"]} for r in base.get("未纳入", []))]
+        if r.get("id") not in done and not r.get("重复")
+    ]
+    out_rows = list({r["名称"]: r for r in reversed(out_rows)}.values())[::-1]  # 同名留带类别的
+    kinds = {r["名称"]: r["类"] for r in out_rows}
+    benefit_gap = not base["收益"] or any(k == "收益" for k in kinds.values())
+    cost_gap = not calc_rules.costs_complete(base, wanted) or any(
+        k in ("成本", "投资") for k in kinds.values()
+    )
+    mode = (
+        "完整" if not benefit_gap and not cost_gap
+        else "投资上限" if not benefit_gap
+        else "最低收益" if not cost_gap
+        else "条件式"
+    )  # fmt: skip
 
     def npv(values: Mapping[str, float]) -> float:
         return float(compute(_with(model, values), "默认")["结论"]["NPV"])
@@ -282,16 +308,51 @@ def scenarios(
         swings.append((abs(high - low), item, low <= high))
     worst = {i["参数ID"]: i["低"] if up else i["高"] for _, i, up in swings}
     best = {i["参数ID"]: i["高"] if up else i["低"] for _, i, up in swings}
-    results = [
-        {"情景": name, **_outcome(compute(_with(model, values), "默认"))}
-        for name, values in zip(SCENARIOS, (worst, middle, best), strict=True)
-    ]
+    cases = zip(SCENARIOS, (worst, middle, best), strict=True) if inputs else [("现有数据", {})]
+    phase = model["期次"][0]
+    results = []
+    for name, values in cases:
+        payload = compute(_with(model, values), "默认")
+        row = {"情景": name, **_outcome(payload)}
+        row.update(_requirement(mode, payload, phase))
+        results.append(row)
     swings.sort(key=lambda x: -x[0])
-    return {
-        "假设": inputs,
-        "结果": results,
-        "盈亏平衡": _break_even(swings[0][1], middle, npv) if swings[0][0] > 0 else None,
-    }
+    even = (
+        _break_even(swings[0][1], middle, npv)
+        if mode == "完整" and swings and swings[0][0] > 0
+        else None
+    )
+    return {"方式": mode, "假设": inputs, "结果": results, "未计入": out_rows, "盈亏平衡": even}
+
+
+def _requirement(
+    mode: str, payload: Mapping[str, Any], phase: Mapping[str, Any]
+) -> dict[str, float]:
+    """回本条件：已计入部分的净现值换成未计入成本的上限，或还缺的年收益。
+
+    折现与引擎一致（各年末折现）：一次性投资按投资发生年支付，年度金额按投产后各年计，
+    收益按爬坡计。未计入的一次性投资不含期末残值，上限偏保守。
+    """
+    rate = float(payload["结论"]["折现率"])
+    years = int(payload["现金流"]["测算期"])
+    value = float(payload["结论"]["NPV"])
+    start = int(phase.get("收益起始年", 1))
+    ramp = list(phase.get("收益爬坡") or [1.0])
+
+    def df(y: int) -> float:
+        return 1 / (1 + rate) ** y
+
+    def factor(y: int) -> float:
+        return 0.0 if y < start else ramp[min(y - start, len(ramp) - 1)]
+
+    if mode == "投资上限":
+        pay = int(phase.get("投资发生年", 1))
+        annual = sum(df(y) for y in range(start, years + 1))
+        return {"投资上限": max(value, 0.0) / df(pay), "年支出上限": max(value, 0.0) / annual}
+    if mode == "最低收益":
+        ramped = sum(factor(y) * df(y) for y in range(1, years + 1))
+        return {"所需年收益": max(-value, 0.0) / ramped if ramped else 0.0}
+    return {}
 
 
 def _break_even(
@@ -338,14 +399,17 @@ def summary(record: Mapping[str, Any]) -> str:
     ]
     case = record.get("情景")
     if not record["完整"] and case:
+        gaps = "、".join(r["名称"] for r in case.get("未计入", [])) or "无"
         lines.append(
-            "缺的客户数据按情景值做了情景测算和盈亏平衡（表格由测算结果生成，正文不另写情景金额）："
+            f"缺客户数据，做了条件式测算（方式：{case.get('方式', '完整')}；仍未计入：{gaps}，"
+            "不按零计）。表格由测算结果生成，正文不另写测算金额："
         )
         lines += [f"- 情景假设：{a['标签']} 取 {_number(a['低'])}～{_number(a['高'])}"
                   f"{a['单位']}，依据：{a['依据']}" for a in case["假设"]]  # fmt: skip
         lines.append(
             "正文写法：说明情景怎么设、结论在什么条件下成立，可以给有条件的投资建议"
             "（如先试点验证关键参数再推广），不能写成确定收益或承诺；正式测算仍缺上面的待补参数。"
+            "只算了部分项目时，不能把已计入部分的结果写成整个项目的经济性结论。"
         )
     elif not record["完整"]:
         lines.append("必要成本缺数据：正文不写净收益、净现值和回收期，只说明还缺什么。")

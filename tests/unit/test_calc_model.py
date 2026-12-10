@@ -371,15 +371,38 @@ def test_missing_customer_data_gets_scenarios_and_break_even(work):
     even = case["盈亏平衡"]
     assert even["参数ID"] == "pv_self_use_tariff" and even["方向"] == "不低于"
     assert 0 < even["取值"] < 2
-    assert "情景测算" in calc_model.summary(record) and "不能写成确定收益" in calc_model.summary(
+    assert case["方式"] == "完整"
+    assert "条件式测算" in calc_model.summary(record) and "不能写成确定收益" in calc_model.summary(
         record
     )
 
 
-def test_no_scenario_when_a_gap_has_no_scenario_value(work):
+def test_cost_gap_without_scenario_value_gives_a_ceiling_not_an_npv(work):
+    """运维费没有情景值：不按零计、不给项目净现值，改给未计入成本的回本上限。"""
     values = {**PV_VALUES, "pv_self_use_tariff": _scenario(0.5, 0.75, 0.9)}
     _, record = _build(work, _on("pv_self_use", "pv_capex_annual", "fixed_opex"), values)
-    assert "情景" not in record, "还有缺口没有情景值（运维费）：不出情景，免得净收益虚高"
+    case = record["情景"]
+    assert case["方式"] == "投资上限" and case["盈亏平衡"] is None
+    assert any("运营" in r["名称"] or "运维" in r["名称"] for r in case["未计入"])
+    rows = {r["情景"]: r for r in case["结果"]}
+    assert rows["保守"]["年支出上限"] <= rows["基准"]["年支出上限"] <= rows["乐观"]["年支出上限"]
+    base = rows["基准"]
+    if base["净现值"] > 0:  # 上限折回现值正好等于已计入部分的净现值
+        assert base["投资上限"] / 1.08 == pytest.approx(base["净现值"], rel=1e-6)
+
+
+def test_benefit_gap_gives_the_minimum_annual_benefit(work):
+    """收益缺数据、成本齐全：给每年至少要多少收益才能回本。"""
+    values = {
+        **PV_VALUES,
+        "pv_self_use_tariff": {"取值": None, "出处": ""},
+        "annual_fixed_opex_yuan": _quote(180000, "平台接入与运维年费 18 万元"),
+    }
+    _, record = _build(work, _on("pv_self_use", "pv_capex_annual", "fixed_opex"), values)
+    case = record["情景"]
+    assert case["方式"] == "最低收益" and [r["情景"] for r in case["结果"]] == ["现有数据"]
+    assert case["结果"][0]["所需年收益"] > 180000
+    assert [r["类"] for r in case["未计入"]] == ["收益"]
 
 
 def test_scenario_tables_in_every_tier(work):
@@ -441,3 +464,14 @@ def test_nothing_parsable_still_builds_an_empty_model(work):
     answer = {"参数": {}, "新增项": [bad], "收益爬坡": [1], "爬坡依据": "x"}
     model, record = calc_model.build(work, "中版", {"rows": (), "answer": answer, "source": ""})
     assert model["参数"] == [] and record["未计入"][0]["原因"] == "公式写不通"
+
+
+def test_partial_modes_never_claim_project_npv(work):
+    from presales.finance import report
+
+    values = {**PV_VALUES, "pv_self_use_tariff": _scenario(0.5, 0.75, 0.9)}
+    _, record = _build(work, _on("pv_self_use", "pv_capex_annual", "fixed_opex"), values)
+    text = "\n".join(report._scenario_layers(record, "中版")) + report._scenario_sentence(record)
+    assert "未计入一次性投资上限" in text and "不按零计" in text
+    assert "净现值（万元）" not in text and "基准情景净现值" not in text
+    assert "固定运维" in text or "运营" in text

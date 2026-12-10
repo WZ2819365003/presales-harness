@@ -403,8 +403,9 @@ def test_middle_tier_without_cost_data_gives_no_net_conclusion(tmp_path, monkeyp
     record = saved["project_config"]["测算"]
     assert record["完整"] is False and record["图"] == ["31"]
     calc = (run_dir / "workspace/project/草稿/03_成本与收益测算.md").read_text()
-    assert "不给出净收益、净现值和投资回收期" in calc
-    assert "静态投资回收期为" not in calc and "逐年现金流" not in calc
+    assert "不给出确定的净收益、净现值和回收期" in calc and "项目整体的净现值" in calc
+    assert record["情景"]["方式"] == "投资上限", "收益算得出、运营费缺：给回本上限，不按零计"
+    assert "静态投资回收期为" not in calc and "净现值为" not in calc and "逐年现金流" not in calc
     figures = json.loads((run_dir / "workspace/logs/figures.json").read_text())
     assert set(figures) & {"31", "32", "41"} == {"31"}
 

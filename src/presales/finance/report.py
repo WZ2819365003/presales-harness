@@ -424,13 +424,27 @@ def _payback(years: Any) -> str:
     return f"{years:.1f} 年" if years is not None else "测算期内未回收"
 
 
+_MODES = {
+    "完整": "收益和必要成本均可按情景值测算",
+    "投资上限": "收益可以测算，部分成本尚无依据，按回本条件反推这部分成本的上限",
+    "最低收益": "成本可以测算，收益尚无依据，按回本条件反推所需的年收益",
+    "条件式": "收益和成本均有项目无法测算，只列示已计入部分",
+}
+
+
+def _gaps(case: Mapping[str, Any]) -> str:
+    return "、".join(r["名称"] for r in case.get("未计入", []))
+
+
 def _scenario_layers(record: Mapping[str, Any], tier: str) -> list[str]:
-    """情景测算：缺客户数据时用情景值算的区间和盈亏平衡，不是正式测算结果。"""
+    """条件式测算：缺客户数据时用情景值和已有数据算的区间与回本条件，不是正式测算结果。"""
     case = record.get("情景")
     if not case:
         return []
-    parts = ["### 情景测算与盈亏平衡"]
-    if tier != "简版":
+    mode = case.get("方式", "完整")
+    full = mode == "完整"
+    parts = ["### 情景测算与回本条件" if full else "### 条件式测算与回本条件"]
+    if case["假设"] and tier != "简版":
         parts.append(_table(
             "情景假设",
             "客户尚未提供的数据按公开参考或工程经验设定低、中、高三档，情景假设如下表所示。",
@@ -439,14 +453,40 @@ def _scenario_layers(record: Mapping[str, Any], tier: str) -> list[str]:
               _plain_basis(a["依据"])) for a in case["假设"]],
             "情景值不是本项目实际数据，只用于判断投资在什么条件下可行，正式测算待客户数据补齐后复算。",
         ))  # fmt: skip
+    gaps = _gaps(case)
+    lead = f"本节测算方式：{_MODES[mode]}。"
+    if gaps:
+        lead += f"{gaps}暂无测算依据，未计入下表，也不按零计。"
+    head = ("情景", "年收益（万元）", "年运营支出（万元）", "建设投资（万元）")
+    if not full:
+        head = (
+            "情景",
+            "已计入年收益（万元）",
+            "已计入年运营支出（万元）",
+            "已计入建设投资（万元）",
+        )
+    extra: tuple[str, ...] = {
+        "完整": ("净现值（万元）", "静态回收期"),
+        "投资上限": ("未计入一次性投资上限（万元）", "或未计入年支出上限（万元/年）"),
+        "最低收益": ("所需稳定年收益（万元/年）",),
+        "条件式": (),
+    }[mode]
+
+    def cells(r: Mapping[str, Any]) -> tuple[str, ...]:
+        more = {
+            "完整": (wan(r["净现值"]), _payback(r["回收期"])),
+            "投资上限": (_ceiling(r.get("投资上限", 0)), _ceiling(r.get("年支出上限", 0))),
+            "最低收益": (wan(r.get("所需年收益", 0)),),
+            "条件式": (),
+        }[mode]
+        return (r["情景"], wan(r["年收益"]), wan(r["年运营支出"]), wan(r["总投资"]), *more)
+
     parts.append(_table(
-        "情景测算结果",
-        "保守情景取对收益最不利的一端，乐观情景取最有利的一端，基准情景取中值，结果如下表所示。",
-        ("情景", "年收益（万元）", "年运营支出（万元）", "建设投资（万元）", "净现值（万元）",
-         "静态回收期"),
-        [(r["情景"], wan(r["年收益"]), wan(r["年运营支出"]), wan(r["总投资"]), wan(r["净现值"]),
-          _payback(r["回收期"])) for r in case["结果"]],
-        "各情景使用同一测算模型和同一组已确认参数，差别只在情景假设。",
+        "情景测算结果" if full else "条件式测算结果",
+        lead + "测算结果如下表所示。",
+        (*head, *extra),
+        [cells(r) for r in case["结果"]],
+        _NOTES[mode],
     ))  # fmt: skip
     even = case.get("盈亏平衡")
     if even:
@@ -458,17 +498,53 @@ def _scenario_layers(record: Mapping[str, Any], tier: str) -> list[str]:
     return parts
 
 
+def _ceiling(value: float) -> str:
+    return wan(value) if value > 0 else "已计入部分不能回本"
+
+
+_NOTES = {
+    "完整": "各情景使用同一测算模型和同一组已确认参数，差别只在情景假设。",
+    "投资上限": "上限按测算期内净现值不小于零反推，两列是同一条件的两种表达："
+    "未计入成本全是一次性投资（按建设当年支付、不计期末残值）时看前一列，全是年度支出时看后一列，两类都有时按占用比例合计。",
+    "最低收益": "所需年收益指达产后的稳定年收益，投产初期按同一爬坡比例计，测算期内净现值为零。",
+    "条件式": "收益和成本两侧都有项目未计入，表中数字只反映已计入部分，不能据此判断项目能否回本。",
+}
+
+
 def _scenario_sentence(record: Mapping[str, Any]) -> str:
     case = record.get("情景")
     if not case:
         return ""
+    mode = case.get("方式", "完整")
     rows = {r["情景"]: r for r in case["结果"]}
-    low, mid = rows["保守"], rows["基准"]
+    mid = rows.get("基准") or next(iter(rows.values()))
+    low = rows.get("保守")
+    gaps = _gaps(case)
+    tail = (
+        "这一结果建立在情景假设和现有资料上，不构成收益承诺；"
+        "建议以试点核实关键参数，满足回本条件后再扩大投入。"
+    )
+    if mode == "完整":
+        worse = f"，保守情景净现值为 {wan(low['净现值'])} 万元" if low else ""
+        return (f"按情景测算，基准情景净现值为 {wan(mid['净现值'])} 万元、静态回收期 "
+                f"{_payback(mid['回收期'])}{worse}。" + tail)  # fmt: skip
+    if mode == "投资上限" and mid["投资上限"] <= 0:
+        return (
+            f"{gaps}尚无依据，不给出项目整体的净现值和回收期；按{mid['情景']}口径，"
+            "仅已计入部分在测算期内已不能收回投资，补齐这些成本后结论不会更好。" + tail
+        )
+    if mode == "投资上限":
+        return (f"已计入部分的收益可以测算，但{gaps}尚无依据，因此不给出项目整体的净现值和回收期。"
+                f"按{mid['情景']}口径，未计入的一次性投资不超过 {wan(mid['投资上限'])} 万元"
+                f"（或年支出不超过 {wan(mid['年支出上限'])} 万元）时，测算期内可以收回投资。"
+                + tail)  # fmt: skip
+    if mode == "最低收益":
+        return (f"成本可以测算，但{gaps}尚无依据，因此不给出项目整体的净现值和回收期。"
+                f"按{mid['情景']}口径，达产后每年至少需要 {wan(mid['所需年收益'])} 万元收益，"
+                "测算期内才能收回投资。" + tail)  # fmt: skip
     return (
-        f"按情景测算，基准情景净现值为 {wan(mid['净现值'])} 万元、静态回收期 "
-        f"{_payback(mid['回收期'])}，保守情景净现值为 {wan(low['净现值'])} 万元。"
-        "这一结果建立在情景假设上，不构成收益承诺；建议以试点核实关键参数，"
-        "达到盈亏平衡条件后再扩大投入。"
+        f"收益和成本两侧均有项目（{gaps}）尚无依据，现阶段只能列示已计入部分，"
+        "不对项目能否回本下结论。" + tail
     )
 
 
@@ -478,6 +554,7 @@ def _conclusion(record: Mapping[str, Any], locked: Mapping[str, Any]) -> str:
         text = "正式测算缺少客户数据，不给出确定的净收益、净现值和回收期。" + _scenario_sentence(
             record
         )
+        missing = ""  # 未计入的项在上一句里已点名
     elif not record["完整"]:
         text = (
             "必要成本缺少数据，本方案不给出净收益、净现值和投资回收期，只列示已能量化的收益和成本。"

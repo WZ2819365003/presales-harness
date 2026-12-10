@@ -82,11 +82,25 @@ function VersionChain({ id, shown, onShow }: { id: string; shown: string; onShow
 }
 
 /** 成品：交付的 Word 和这一轮的花费。 */
-function RunResult({ id, state }: { id: string; state: LiveState }) {
+function RunResult({ id, state: own }: { id: string; state: LiveState }) {
   const [shown, setShown] = useState(id);
+  const [other, setOther] = useState<{ id: string; state: LiveState } | null>(null);
   useEffect(() => setShown(id), [id]);
-  if (state.run.status !== "finished") {
-    return <Empty>{state.run.status === "error" ? `运行暂停：${state.run.error ?? ""}` : "写完、过闸之后，Word 会出现在这里。"}</Empty>;
+  useEffect(() => {
+    if (shown === id) return;
+    let live = true;
+    api.run(shown).then(d => {
+      if (!live) return;
+      const s = liveState(d.events);
+      setOther({ id: shown, state: { ...s, run: { ...s.run, filename: s.run.filename ?? d.filename ?? null } } });
+    }).catch(() => live && setOther(null));
+    return () => { live = false; };
+  }, [id, shown]);
+  // 文件名、字数、费用都跟着所选版本走；所选版本的数据还没取到时先显示当前这轮
+  const state = shown !== id && other?.id === shown ? other.state : own;
+  const viewing = shown === id || other?.id === shown ? shown : id;
+  if (own.run.status !== "finished") {
+    return <Empty>{own.run.status === "error" ? `运行暂停：${own.run.error ?? ""}` : "写完、过闸之后，Word 会出现在这里。"}</Empty>;
   }
   const seconds = state.first && state.last ? (state.last - state.first) / 1000 : 0;
   const stats: [string, string][] = [
@@ -109,11 +123,11 @@ function RunResult({ id, state }: { id: string; state: LiveState }) {
         ))}
       </dl>
       <div className="mt-8 flex gap-3">
-        <a href={`/api/runs/${shown}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
+        <a href={`/api/runs/${viewing}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
           <Download className="size-4" /> 下载 Word
         </a>
       </div>
-      <WordPreview runId={shown} />
+      <WordPreview runId={viewing} />
       <RunDiagnosis runId={id} />
     </div>
   );
