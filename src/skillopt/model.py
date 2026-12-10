@@ -45,8 +45,9 @@ class Signal:
 
     @property
     def id(self) -> str:
-        """信号编号：同一来源、运行、位置、原文只收一次。"""
-        return digest(self.source, self.run, self.where, self.text)
+        """信号编号：同一来源、运行、位置、原文只收一次；同一项目重提的同一条反馈只算一次。"""
+        scope = self.project if self.source == FEEDBACK else self.run
+        return digest(self.source, scope, self.where, self.text)
 
     def to_json(self) -> dict[str, Any]:
         """存盘格式。"""

@@ -98,8 +98,10 @@ _CLASSIFY = """你在给一个自动写作 Harness 做问题分诊。每个问�
 AI 闸退改意见、运行失败），已注明出现在几个不同项目里。
 
 给每个问题判断：
-- 类别：项目个性化（只是这个项目的特殊要求）、通用Skill缺陷（写作规范、提示词或 Skill 说明
-  没讲清，换个项目也会出）、程序缺陷（代码、闸的扫描范围、格式解析、工具出错，改说明解决不了）；
+- 类别：项目个性化（只是这个项目的特殊要求；标了“像个性化要求”的也要看它是否暴露了系统问题，
+  例如改稿后数字前后不一致、要求没被执行，这类应判为程序缺陷或通用Skill缺陷）、
+  通用Skill缺陷（写作规范、提示词或 Skill 说明没讲清，换个项目也会出）、
+  程序缺陷（代码、闸的扫描范围、格式解析、工具出错，改说明解决不了）；
 - 根因：一两句话，说清为什么会出这个问题，不要复述现象；
 - Skill：若是通用Skill缺陷，写最该修改的 Skill 名（只能从下面列表里选）；否则留空。
 
@@ -164,9 +166,7 @@ def triage(
         asking = []
         for case in fresh:
             rows = [signals[i] for i in case.signals]
-            if case.key.startswith("项目:"):
-                case.category, case.cause = PROJECT, "用户针对这个项目的个别要求。"
-            elif _program(rows):
+            if _program(rows):
                 case.category, case.cause = PROGRAM, "运行报错，需要修代码或工具。"
             else:
                 asking.append(case)
@@ -192,8 +192,9 @@ def _classify(cases: Sequence[Case], signals: Mapping[str, Any], adapter: Adapte
                if r["context"] else "")
             for r in rows[:_PER_CASE]
         )  # fmt: skip
+        hint = "（像个性化要求）" if case.key.startswith("项目:") else ""
         lines.append(
-            f"- id={case.id} 问题键={case.key} 来源={sources} 信号 {len(rows)} 条、"
+            f"- id={case.id}{hint} 问题键={case.key} 来源={sources} 信号 {len(rows)} 条、"
             f"项目 {len(case.projects)} 个。摘录：{samples}"
         )
     prompt = _CLASSIFY.format(skills="、".join(adapter.skills()) or "无", cases="\n".join(lines))

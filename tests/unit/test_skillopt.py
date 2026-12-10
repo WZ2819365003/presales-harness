@@ -49,8 +49,9 @@ def _runs() -> dict[str, list[Signal]]:
 
 def _classify(prompt: str) -> list[dict[str, str]]:
     rows = [ln for ln in prompt.splitlines() if ln.startswith("- id=")]
-    return [{"id": ln.split()[1][3:], "类别": SKILL, "根因": "规范没要求写测算口径",
-             "Skill": "写作规范"} for ln in rows]  # fmt: skip
+    return [{"id": ln.split()[1][3:].split("（")[0],
+             "类别": PROJECT if "像个性化要求" in ln else SKILL,
+             "根因": "规范没要求写测算口径", "Skill": "写作规范"} for ln in rows]  # fmt: skip
 
 
 @pytest.fixture
@@ -153,3 +154,9 @@ def test_presales_adapter_reads_a_run(tmp_path: Path) -> None:
     assert next(s for s in signals if s.source == GATE).key == "闸:篇幅不足"
     assert _key("缺少「投资」依据：第 3 节 120 万") == _key("缺少「收益」依据：第 5 节 8 万")
     assert PresalesAdapter(tmp_path).validate("写作提示词", "x = (") != ""
+
+
+def test_same_feedback_resubmitted_in_a_retry_counts_once() -> None:
+    first = Signal(FEEDBACK, "甲", "R1", "投资改为 100 万元")
+    assert first.id == Signal(FEEDBACK, "甲", "R2", "投资改为 100 万元").id
+    assert first.id != Signal(FEEDBACK, "乙", "R2", "投资改为 100 万元").id
