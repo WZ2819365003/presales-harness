@@ -219,7 +219,11 @@ def test_dependencies_stay_consistent():
         {"节": "21", "动作": "重写本节", "要求": "b", "依赖": ["11"]},
     ]
     _, errors = edits.parse({"改动": rows}, _outline())
-    assert any("成环" in e for e in errors), "成环退回 AI，不静默拆环"
+    assert any("成环" in e for e in errors), "成环先退回 AI，不静默拆环"
+    plan, errors = edits.parse({"改动": rows}, _outline(), last_try=True)
+    assert plan is not None, errors  # 最后一次还成环：程序拆开，不让整轮改稿失败
+    deps = {i["节"]: i["依赖"] for i in plan["改动"]}
+    assert deps == {"11": [], "21": ["11"]}, "靠前的节先改，靠后的节仍等它"
 
     rows = [
         {"节": "21", "动作": "重写本节", "要求": "改架构"},

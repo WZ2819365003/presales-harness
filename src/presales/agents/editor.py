@@ -46,7 +46,7 @@ def plan(
     for attempt in range(1, MAX_ATTEMPTS + 1):
         reply, _ = ctx.sessions.ask(PLAN_SESSION, f"改稿-{attempt}", slots, agent="planner")
         try:
-            value, errors = edits.parse(load_json(reply), outline)
+            value, errors = edits.parse(load_json(reply), outline, last_try=attempt == MAX_ATTEMPTS)
         except ValueError:
             value, errors = None, ["回复不是合法 JSON。"]
         if value is not None:

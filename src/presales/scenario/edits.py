@@ -95,8 +95,13 @@ def prompt(
     return "\n".join(lines)
 
 
-def parse(data: Any, outline: Outline) -> tuple[dict[str, Any] | None, list[str]]:
+def parse(
+    data: Any, outline: Outline, *, last_try: bool = False
+) -> tuple[dict[str, Any] | None, list[str]]:
     """核对 AI 交回的修改单；合格时返回整理后的修改单，不合格返回 (None, 问题清单)。
+
+    依赖成环先退回 AI 改；last_try（最后一次）时不再退回，由程序拆环：
+    两节互相引用只影响改的先后，不该让整轮改稿失败。
 
     整理后的修改单：摘要、覆盖、测算、结构（新大纲的存盘格式或 None）、对照（新节号 → 原节号，
     新节为 None）、改动（含程序补的必做项，必做项带 "必做": True）、删除（原节号）。
@@ -119,8 +124,9 @@ def parse(data: Any, outline: Outline) -> tuple[dict[str, Any] | None, list[str]
         return None, errors
     items = _required(items, new_outline, mapping, calc)
     loop = _cycle(items)
-    if loop:
+    if loop and not last_try:
         return None, [f"依赖成环：{' → '.join(loop)}；请去掉其中一条依赖。"]
+    items = _break_cycles(items)
     restructured = outlines.to_json(new_outline) != outlines.to_json(outline)  # 原样交回不算调整
     if not items and calc is None and not restructured:
         return None, ["修改单里没有要改的节，也没有测算或结构调整；请按意见列出要改的节。"]
@@ -320,6 +326,20 @@ def _required(
                     ).strip()
                     changed = True
     return [listed[k] for k in sections if k in listed]
+
+
+def _break_cycles(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """依赖成环时自动拆开：环上靠前的节不再等靠后的节（按阅读顺序先改前面的）。
+
+    两节互相引用只影响改的先后，不影响改什么，不值得让整份修改单作废。
+    """
+    while loop := _cycle(items):
+        edges = list(zip(loop, loop[1:], strict=False))
+        key, dep = next(((k, d) for k, d in edges if k < d), edges[0])
+        for item in items:
+            if item["节"] == key:
+                item["依赖"] = [d for d in item["依赖"] if d != dep]
+    return items
 
 
 def _cycle(items: Sequence[Mapping[str, Any]]) -> list[str] | None:
