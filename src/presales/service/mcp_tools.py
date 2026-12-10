@@ -27,8 +27,10 @@ _INSTRUCTIONS = """售前方案生成平台。先用 about_project 了解平台�
 1. create_proposal 交一段需求（会花钱，按篇几元），拿到整理单编号；
 2. get_task 隔几分钟看一次进度（整理 → 写作 → 质检 → 出 Word，一般 10–30 分钟）；
 3. 完成后 get_task_outputs 读各章节正文，get_word_download_url 拿 Word 下载地址；
-4. 要改稿：revise_proposal 提意见 → get_revision_plan 看修改单 → confirm_revision 确认开改。
-list_tasks 列最近的任务。"""
+4. 要改稿：revise_proposal 提意见（总是基于最新交付版）→ get_revision_plan 拿修改单 →
+   把修改单完整展示给用户、问清确认或取消哪些节 → 用户明确同意后 confirm_revision。
+   没有用户的明确同意，不要调用 confirm_revision。
+list_tasks 列最近的任务（同一份方案的各版合成一条，显示最新版）。"""
 
 
 def build_mcp(app: FastAPI) -> tuple[MCPServer, Starlette]:
@@ -68,15 +70,23 @@ def build_mcp(app: FastAPI) -> tuple[MCPServer, Starlette]:
             for i in intakes
             if not i.get("run_id")
         ]
+        latest: dict[str, dict[str, Any]] = {}
+        for r in runs:  # 同一份方案的各版只列一条：正在改的那轮优先，否则最新交付版
+            key = r.get("root") or r["id"]
+            status = r["status"]
+            rank = (status not in ("delivered", "failed"), status == "delivered", r["created"])
+            if key not in latest or rank > latest[key]["_rank"]:
+                latest[key] = {**r, "_rank": rank}
         rows += [
             {
                 "kind": "运行",
                 "id": r["id"],
-                "name": (r.get("scenario") or {}).get("name", ""),
+                "name": r.get("scenario") or "",
                 "status": r["status"],
+                "version": r.get("version") or 1,
                 "created": r["created"],
             }  # fmt: skip
-            for r in runs
+            for r in latest.values()
         ]
         rows.sort(key=lambda row: row["created"], reverse=True)
         return rows[:limit]
@@ -149,25 +159,63 @@ def build_mcp(app: FastAPI) -> tuple[MCPServer, Starlette]:
 
     @mcp.tool(annotations=writes)
     async def revise_proposal(ctx: Context, run_id: str, feedback: str) -> dict[str, Any]:
-        """对已交付的一版提修改意见，开一轮改稿（会花钱，约 1–2 元）。
+        """对一份方案提修改意见，开一轮改稿（会花钱，约 1–2 元）。
 
-        返回新一版的运行编号；AI 先拟修改单，状态变成 edit_review 后用 get_revision_plan 看。
+        run_id 可以是这份方案的任何一版：总是基于最新交付版修改（返回里的 note 写明是哪一版，
+        请告诉用户）。AI 先拟修改单，拟好后用 get_revision_plan 拿给用户确认。
         """
         made = await call(ctx, "POST", f"/api/runs/{run_id}/edits", json={"feedback": feedback})
-        later = "隔一两分钟用 get_task 看，状态为 edit_review 时用 get_revision_plan。"
+        later = "隔一两分钟用 get_revision_plan 看；修改单拟好后要先给用户确认。"
         return {**made, "next": later}
 
     @mcp.tool(annotations=read_only)
     async def get_revision_plan(ctx: Context, run_id: str) -> dict[str, Any]:
-        """看改稿轮 AI 拟的修改单：要改哪些节（节号）、怎么改。"""
-        return await call(ctx, "GET", f"/api/runs/{run_id}/edit-plan")
+        """拿改稿轮的修改单和确认状态。修改单拟好时 awaiting_confirmation 为真：
+
+        把 plan 里的改动（节号、动作、要求、理由）完整展示给用户，问用户确认全部、
+        还是取消某些节（必做项不能取消）。用户明确同意后，带上 plan_token 调 confirm_revision。
+        """
+        task = await call(ctx, "GET", f"/api/runs/{run_id}")
+        status = task.get("status")
+        if status != "edit_review":
+            hint = {
+                "queued": "排队中，AI 还没开始拟修改单；隔一两分钟再看。",
+                "running": "AI 在拟修改单或已在改稿；隔一两分钟再看。",
+                "delivered": "这一轮已经改完交付，不需要再确认。",
+                "failed": "这一轮没有完成；可以用 get_task 看原因。",
+            }.get(str(status), "现在不在等确认。")
+            return {
+                "run_id": run_id,
+                "status": status,
+                "awaiting_confirmation": False,
+                "hint": hint,
+            }
+        plan = await call(ctx, "GET", f"/api/runs/{run_id}/edit-plan")
+        token = plan.pop("plan_token", "")
+        return {
+            "run_id": run_id,
+            "status": status,
+            "awaiting_confirmation": True,
+            "plan": plan,
+            "plan_token": token,
+            "hint": (
+                "请把修改单完整展示给用户，等用户明确确认（或指出要取消的节号）后再调用 "
+                "confirm_revision(run_id, plan_token, dropped)。不要替用户做决定。"
+            ),
+        }
 
     @mcp.tool(annotations=writes)
     async def confirm_revision(
-        ctx: Context, run_id: str, dropped: list[str] | None = None
+        ctx: Context, run_id: str, plan_token: str, dropped: list[str] | None = None
     ) -> dict[str, Any]:
-        """确认修改单开始改稿；dropped 是不想改的节号（如 ["31"]），不写就全改。"""
-        body = {"dropped": dropped or []}
+        """用户确认修改单后开始改稿（会花钱）。只能在用户明确同意之后调用。
+
+        plan_token 来自 get_revision_plan；修改单变了会被拒绝，需要重新给用户看。
+        dropped 是用户取消的节号（如 ["31"]），不写就全改。
+        """
+        if not plan_token:
+            raise ValueError("缺 plan_token：先用 get_revision_plan 拿修改单给用户确认。")
+        body = {"dropped": dropped or [], "plan_token": plan_token}
         return await call(ctx, "POST", f"/api/runs/{run_id}/retry", json=body)
 
     sub = mcp.streamable_http_app(

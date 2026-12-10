@@ -46,63 +46,84 @@ function SourceLinks({ links }: { links: SourceLink[] }) {
 }
 
 /** 版本链：v1 → v2 …，点哪一版就看哪一版的 Word；只有一版时不显示。 */
-function VersionChain({ id, shown, onShow }: { id: string; shown: string; onShow: (id: string) => void }) {
-  const [rows, setRows] = useState<RunVersion[]>([]);
+// 同一份方案的各轮：按编号记在内存里，切版本时先显示已知的一份
+const families = new Map<string, RunVersion[]>();
+// 切版本时带着当前标签过去：看成品时切到 v1，看的还是 v1 的成品
+let carriedTab: Tab | null = null;
+
+const busyStatus = (s: string) => s !== "delivered" && s !== "failed";
+
+/** 这份方案的各轮：先给内存里的，再向服务器核对（新的一轮改稿会让它变）。 */
+function useFamily(id: string, status: string | undefined) {
+  const [rows, setRows] = useState<RunVersion[]>(() => families.get(id) ?? []);
   useEffect(() => {
     let live = true;
-    api.versions(id).then(r => live && setRows(r)).catch(() => live && setRows([]));
+    api.versions(id).then((r) => {
+      for (const v of r) families.set(v.id, r);
+      if (live) setRows(r);
+    }).catch(() => {});
     return () => { live = false; };
-  }, [id]);
+  }, [id, status]);
+  const delivered = rows.filter((r) => r.status === "delivered" && r.word);
+  const latest = delivered.reduce<RunVersion | null>((a, b) => (!a || b.version > a.version ? b : a), null);
+  const busy = rows.find((r) => r.version > 1 && busyStatus(r.status)) ?? null;
+  return { rows, latest, busy };
+}
+
+/** 任务顶部的版本切换：正式版本 v1、v2……，正在改的一轮也列出；没跑完的尝试不占版本号，收在后面。 */
+function VersionSwitch({ id, tab, rows }: { id: string; tab: Tab; rows: RunVersion[] }) {
+  const formal = rows.filter((r) => r.status === "delivered" || busyStatus(r.status));
+  const failed = rows.filter((r) => r.status === "failed");
   if (rows.length < 2) return null;
+  const go = (to: string) => {
+    if (to === id) return;
+    carriedTab = tab;
+    window.location.hash = `#/tasks/${to}`;
+  };
   return (
-    <nav aria-label="版本" className="max-h-56 w-full shrink-0 overflow-y-auto lg:w-80 rounded-md border border-border bg-card/60 p-2 text-sm">
-      <ol className="relative">
-        {rows.map((r, i) => {
-          const active = r.id === shown;
-          return (
-            <li key={r.id} className="relative pl-5">
-              {i < rows.length - 1 && <span aria-hidden className="absolute left-[7px] top-4 h-full w-px bg-border" />}
-              <span aria-hidden className={`absolute left-1 top-2 size-2 rounded-full ${active ? "bg-primary" : "bg-muted-foreground/50"}`} />
-              <button
-                type="button"
-                disabled={!r.word}
-                onClick={() => onShow(r.id)}
-                aria-current={active ? "true" : undefined}
-                className={`w-full rounded px-2 py-1 text-left transition-colors disabled:opacity-50 ${active ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              >
-                <span className="font-mono">v{r.version}</span>
-                <span className="ml-2 text-xs">{r.version === 1 ? "初稿" : r.word ? "修改稿" : r.status === "failed" ? "未完成" : "进行中"}</span>
-                {r.feedback && <span className="mt-0.5 block line-clamp-2 text-xs text-muted-foreground">{r.feedback}</span>}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
+    <nav aria-label="版本" className="ml-auto flex shrink-0 items-center gap-1 text-xs">
+      {formal.map((r) => (
+        <button
+          key={r.id}
+          type="button"
+          onClick={() => go(r.id)}
+          aria-current={r.id === id ? "true" : undefined}
+          title={r.feedback ?? (r.version === 1 ? "初稿" : undefined)}
+          className={cn(
+            "rounded-md px-2.5 py-1 font-mono transition-colors",
+            r.id === id ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:bg-white/[0.06] hover:text-foreground",
+          )}
+        >
+          v{r.version}{busyStatus(r.status) && <span className="ml-1 font-sans text-warning">修改中</span>}
+        </button>
+      ))}
+      {failed.length > 0 && (
+        <details className="relative">
+          <summary className={cn("cursor-pointer list-none rounded-md px-2 py-1 text-muted-foreground hover:bg-white/[0.06]", failed.some((r) => r.id === id) && "bg-destructive/10 text-destructive")}>
+            {failed.length} 次未完成
+          </summary>
+          <ul className="absolute right-0 z-30 mt-1 w-56 rounded-md border border-border bg-popover p-1 shadow-lg">
+            {failed.map((r) => (
+              <li key={r.id}>
+                <button type="button" onClick={() => go(r.id)} className="w-full rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-muted">
+                  <span className="font-mono">{r.id.slice(-4)}</span>
+                  <span className="ml-2">想改成 v{r.version}，没跑完</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </nav>
   );
 }
 
 /** 成品：交付的 Word 和这一轮的花费。 */
 function RunResult({ id, state: own, delivered, filename }: { id: string; state: LiveState; delivered?: boolean; filename?: string | null }) {
-  const [shown, setShown] = useState(id);
-  const [other, setOther] = useState<{ id: string; state: LiveState } | null>(null);
-  useEffect(() => setShown(id), [id]);
-  useEffect(() => {
-    if (shown === id) return;
-    let live = true;
-    api.run(shown).then(d => {
-      if (!live) return;
-      const s = liveState(d.events);
-      setOther({ id: shown, state: { ...s, run: { ...s.run, filename: s.run.filename ?? d.filename ?? null } } });
-    }).catch(() => live && setOther(null));
-    return () => { live = false; };
-  }, [id, shown]);
-  // 文件名、字数、费用都跟着所选版本走；所选版本的数据还没取到时先显示当前这轮
-  const state = shown !== id && other?.id === shown ? other.state : own;
-  const viewing = shown === id || other?.id === shown ? shown : id;
+  const state = own;
   // 早期运行的事件流里没有收尾事件：以服务端的交付状态为准
   if (own.run.status !== "finished" && !delivered) {
-    return <Empty>{own.run.status === "error" ? `运行暂停：${own.run.error ?? ""}` : "写完、过闸之后，Word 会出现在这里。"}</Empty>;
+    return <Empty>{own.run.status === "error" ? `这一轮没有完成：${own.run.error ?? ""}` : "写完、过闸之后，Word 会出现在这里。"}</Empty>;
   }
   const seconds = state.first && state.last ? (state.last - state.first) / 1000 : 0;
   const stats: [string, string][] = [
@@ -116,7 +137,7 @@ function RunResult({ id, state: own, delivered, filename }: { id: string; state:
     <div className="px-8 py-8">
       <div className="flex flex-col-reverse gap-6 lg:flex-row lg:items-start lg:justify-between">
       <div className="min-w-0">
-      <div className="font-serif text-3xl font-semibold">{state.run.filename ?? (viewing === id ? filename : null)}</div>
+      <div className="font-serif text-3xl font-semibold">{state.run.filename ?? filename}</div>
       <dl className="mt-6 grid max-w-2xl grid-cols-2 gap-x-10 gap-y-3 text-sm sm:grid-cols-5">
         {stats.map(([k, v]) => (
           <div key={k}>
@@ -126,14 +147,13 @@ function RunResult({ id, state: own, delivered, filename }: { id: string; state:
         ))}
       </dl>
       <div className="mt-8 flex gap-3">
-        <a href={`/api/runs/${viewing}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
+        <a href={`/api/runs/${id}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
           <Download className="size-4" /> 下载 Word
         </a>
       </div>
       </div>
-      <VersionChain id={id} shown={shown} onShow={setShown} />
       </div>
-      <WordPreview runId={viewing} />
+      <WordPreview runId={id} />
       <RunDiagnosis runId={id} />
     </div>
   );
@@ -149,6 +169,7 @@ function TaskFrame({
   result,
   footer,
   toolbar,
+  versions,
 }: {
   title: string;
   status: { label: string; tone: "live" | "ok" | "warn" | "error" | "idle" };
@@ -159,6 +180,7 @@ function TaskFrame({
   result: React.ReactNode;
   footer?: React.ReactNode;
   toolbar?: React.ReactNode;
+  versions?: React.ReactNode;
 }) {
   const pill = {
     live: "bg-primary/10 text-primary",
@@ -176,6 +198,7 @@ function TaskFrame({
           <span className={cn("size-1.5 rounded-full", dot)} aria-hidden />
           {status.label}
         </span>
+        {versions}
       </header>
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="flex min-h-0 flex-1 flex-col gap-0">
         <TabsList variant="line" className="h-auto w-full justify-start gap-7 rounded-none border-b border-border bg-transparent px-8 py-0">
@@ -222,7 +245,7 @@ function OutlineAnswer({ id, onSent }: { id: string; onSent: () => void }) {
 }
 
 /** 已交付的一版：写修改意见，开一轮改稿（AI 先拟修改单，确认后才改）。 */
-function EditFeedback({ id }: { id: string }) {
+function EditFeedback({ id, base, viewing }: { id: string; base: number; viewing: number | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const send = (text: string) => {
@@ -237,6 +260,9 @@ function EditFeedback({ id }: { id: string }) {
   return (
     <>
       {error && <p role="alert" className="mb-2 text-sm text-destructive">没有提交：{error}</p>}
+      <p className={cn("mb-2 text-xs", viewing !== base ? "text-warning" : "text-muted-foreground")}>
+        将基于 v{base}（最新交付版）修改{viewing !== base && viewing !== null ? `；你正在看的是 v${viewing}` : ""}
+      </p>
       <Composer
         busy={busy}
         textOnly
@@ -348,9 +374,10 @@ function RunTask({ id }: { id: string }) {
   const board = useRunBoard(id, round);
   const flow = useFlowTree(id, "business", round);
   const tree = flow.replica.state;
-  const [tab, setTab] = useState<Tab>("board");
+  const [tab, setTab] = useState<Tab>(() => { const t = carriedTab ?? "board"; carriedTab = null; return t; });
   const [selected, setSelected] = useState("intake");
   const [files, setFiles] = useState<Record<string, Record<number, string>>>({});
+  const family = useFamily(id, board.meta?.status);
   const finishedDrafts = Object.values(board.state.sections).reduce((sum, s) => sum + s.drafts.length, 0);
   useEffect(() => {
     let active = true;
@@ -374,8 +401,10 @@ function RunTask({ id }: { id: string }) {
   const editing = meta?.status === "edit_review";
   const delivered = meta?.status === "delivered" || state.run.status === "finished";
   const tone = !meta ? "idle" : reviewing || editing ? "warn" : delivered ? "ok" : state.run.status === "error" ? "error" : "live";
-  const label = !meta ? "读取中" : reviewing ? "待确认大纲" : editing ? "待确认修改单" : delivered ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
-  const title = (meta?.name ?? id) + (meta?.version && meta.version > 1 ? `（第 ${meta.version} 版）` : "");
+  const label = !meta ? "读取中" : reviewing ? "待确认大纲" : editing ? "待确认修改单" : delivered ? "已交付" : state.run.status === "error" ? "未完成" : "进行中";
+  const title = meta?.name ?? id;
+  const mine = family.rows.find((r) => r.id === id);
+  const viewing = mine && mine.status !== "failed" ? mine.version : null;
   return (
     <TaskFrame
       toolbar={board.terminal && meta?.events.some(e => e.ag) && tab === "board" && (
@@ -385,6 +414,7 @@ function RunTask({ id }: { id: string }) {
       )}
       title={title}
       status={{ label, tone }}
+      versions={<VersionSwitch id={id} tab={tab} rows={family.rows} />}
       tab={tab}
       setTab={setTab}
       board={tree ? <CanvasBoard runId={id} state={tree} sections={state.sections} files={files} detail={detail} /> : flow.link === "missing" ? <RunBoardView id={id} board={board} /> : <Empty>正在读取运行看板……</Empty>}
@@ -394,9 +424,11 @@ function RunTask({ id }: { id: string }) {
         ? <OutlineAnswer id={id} onSent={() => setRound((r) => r + 1)} />
         : editing
           ? <EditAnswer id={id} onSent={() => setRound((r) => r + 1)} />
-          : meta?.status === "delivered" && !meta.replay
-            ? <EditFeedback id={id} />
-            : <Composer disabledNote="修改意见在这一版交付后开放（比如“第三章写保守一点”）" />}
+          : family.busy && family.busy.id !== id
+            ? <Composer disabledNote={`v${family.busy.version} 正在修改，改完后可以继续提意见`} />
+            : family.latest && !meta?.replay && !(family.busy && family.busy.id === id)
+              ? <EditFeedback id={id} base={family.latest.version} viewing={viewing} />
+              : <Composer disabledNote="修改意见在这一版交付后开放（比如“第三章写保守一点”）" />}
     />
   );
 }

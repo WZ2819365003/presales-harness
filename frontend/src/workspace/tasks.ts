@@ -14,8 +14,8 @@ export type Task = {
   created: string;
   /** 区分同名任务的小标签：实验标签，没有就用编号末 4 位。 */
   tag: string;
-  /** 同一份方案的旧版本（新到旧），挂在最新一版下面。 */
-  older?: Task[];
+  /** 同一份方案的各轮编号（含这一条）；侧栏只列一条，点开后在任务顶部切版本。 */
+  members?: string[];
 };
 
 const RUN_STATUS: Record<string, [string, Tone]> = {
@@ -25,7 +25,7 @@ const RUN_STATUS: Record<string, [string, Tone]> = {
   diagnosing: ["诊断中", "live"],
   delivered: ["已交付", "ok"],
   ready: ["已交付", "ok"],
-  failed: ["已暂停", "error"],
+  failed: ["未完成", "error"],
   budget_halted: ["预算暂停", "warn"],
   outline_review: ["待确认大纲", "warn"],
   edit_review: ["待确认修改单", "warn"],
@@ -41,7 +41,7 @@ const INTAKE_STATUS: Record<string, [string, Tone]> = {
 export function runTask(r: RunRow): Task {
   const [base, tone] = RUN_STATUS[r.status] ?? [r.status, "idle"];
   // 改过稿的标第几版：改一次是 v2，没改过只写“已交付”
-  const label = r.version && r.version > 1 && r.status === "delivered" ? `${base} v${r.version}` : base;
+  const label = r.version && r.version > 1 && r.status !== "failed" ? `${base} v${r.version}` : base;
   return { id: r.id, kind: "run", name: r.scenario || r.id, status: r.status, label, tone, created: r.created, tag: r.experiment || r.id.slice(-4) };
 }
 
@@ -68,30 +68,40 @@ export function mergeTasks(runs: RunRow[], intakes: IntakeRow[]): Task[] {
 
 const newestFirst = (a: Task, b: Task) => Date.parse(b.created) - Date.parse(a.created);
 
-/** 同一份方案的各版归成一组：最新一版在上，旧版本挂在它下面；没改过稿的照常一条。 */
+const LIVE = (status: string) => status !== "delivered" && status !== "ready" && status !== "failed";
+
+/** 同一份方案的各版合成一条：正在改的那轮优先，否则最新交付版，都没有就最新一轮。
+ *  排序按这份方案最近一次动作的时间，刚改过的方案排到上面。 */
 export function chainRuns(runs: RunRow[]): Task[] {
   const byId = new Map(runs.map((r) => [r.id, r]));
-  const root = (r: RunRow) => {
+  const rootOf = (r: RunRow) => {
+    if (r.root) return r.root;
     let node = r;
     for (let i = 0; i < 50 && node.parent && byId.has(node.parent); i++) node = byId.get(node.parent)!;
     return node.id;
   };
-  const chains = new Map<string, Task[]>();
-  for (const r of runs) {
-    const key = root(r);
-    chains.set(key, [...(chains.get(key) ?? []), runTask(r)]);
-  }
-  return [...chains.values()].map((tasks) => {
-    const [head, ...older] = tasks.sort(newestFirst) as [Task, ...Task[]];
-    return older.length ? { ...head, older } : head;
+  const chains = new Map<string, RunRow[]>();
+  for (const r of runs) chains.set(rootOf(r), [...(chains.get(rootOf(r)) ?? []), r]);
+  return [...chains.values()].map((rows) => {
+    const rank = (r: RunRow): [number, number, number] =>
+      [LIVE(r.status) ? 2 : r.status === "failed" ? 0 : 1, r.version ?? 1, Date.parse(r.created)];
+    const shown = rows.reduce((a, b) => (cmp(rank(b), rank(a)) > 0 ? b : a));
+    const created = rows.reduce((a, b) => (Date.parse(b.created) > Date.parse(a.created) ? b : a)).created;
+    const task = runTask(shown);
+    return rows.length > 1 ? { ...task, created, members: rows.map((r) => r.id) } : task;
   });
+}
+
+function cmp(a: number[], b: number[]): number {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
+  return 0;
 }
 
 /** 按“今天 / 更早”分组；搜索按名称和编号。 */
 export function groupTasks(tasks: Task[], query: string, now = new Date()): { title: string; tasks: Task[] }[] {
   const q = query.trim().toLowerCase();
   const match = (t: Task) => t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q);
-  const hit = tasks.filter((t) => !q || match(t) || t.older?.some(match));
+  const hit = tasks.filter((t) => !q || match(t) || t.members?.some((id) => id.toLowerCase().includes(q)));
   const today = now.toDateString();
   const groups = [
     { title: "今天", tasks: hit.filter((t) => new Date(t.created).toDateString() === today) },

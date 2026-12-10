@@ -76,7 +76,8 @@ def edit(args: argparse.Namespace, settings: Settings) -> int:
     login = credentials.require(settings.api_url)
     api, headers = login.api.rstrip("/"), login.header()
     made = _request(f"{api}/api/runs/{args.target}/edits", headers, {"feedback": args.feedback})
-    print(f"新一版：{made['id']}（v{made['version']}）", flush=True)
+    note = made.get("note") or "基于最新交付版修改"
+    print(f"新一版：{made['id']}（v{made['version']}，{note}）", flush=True)
     if args.no_wait:
         return 0
     deadline = time.monotonic() + _PLAN_WAIT

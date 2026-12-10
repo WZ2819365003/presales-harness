@@ -7,6 +7,7 @@ API 只登记和排队，真正干活的是 Worker；所以重启 API 不影响�
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -34,7 +35,9 @@ from presales.intake.models import Block, Draft
 from presales.intake.normalize import IntakeError, uncited_blocks
 from presales.pipeline import intake_flow, materials
 from presales.pipeline.stages import (
+    DELIVERED,
     END_LABEL,
+    FAILED,
     TERMINAL,
     NewRun,
     ReplaySource,
@@ -159,6 +162,8 @@ class RetryIn(BaseModel):
         default_factory=list, max_length=81
     )
     """等修改单确认时：用户取消勾选的节号。"""
+    plan_token: str | None = Field(default=None, max_length=64)
+    """等修改单确认时（可选）：看过的修改单的指纹；修改单已变就拒绝，防止确认的不是用户看过的那份。"""
 
 
 class EditIn(BaseModel):
@@ -332,8 +337,13 @@ def _intake_view(state: dict[str, Any]) -> dict[str, Any]:
     return {**state, "open_items": parsed.open_items(), "uncited": uncited}
 
 
-def _versions(session: Session, rows: list[Run]) -> dict[str, int]:
-    """每轮是第几版：沿上一版往回数（初稿是 1）。列表外的上一版按需补查。"""
+def _plan_token(path: Path) -> str:
+    """修改单的指纹：确认时核对，防止确认的不是看过的那份。"""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else ""
+
+
+def _versions(session: Session, rows: list[Run]) -> tuple[dict[str, int], dict[str, str]]:
+    """每轮是第几版（沿上一版往回数，初稿是 1）和它属于哪份方案（初稿的编号）。"""
     parent = {r.id: r.parent_run_id for r in rows}
     missing = {p for p in parent.values() if p and p not in parent}
     while missing:
@@ -343,12 +353,13 @@ def _versions(session: Session, rows: list[Run]) -> dict[str, int]:
         if not found:
             break
     out: dict[str, int] = {}
+    roots: dict[str, str] = {}
     for r in rows:
-        node, depth = parent.get(r.id), 1
+        top, node, depth = r.id, parent.get(r.id), 1
         while node and depth <= _MAX_VERSIONS:
-            depth, node = depth + 1, parent.get(node)
-        out[r.id] = depth
-    return out
+            top, depth, node = node, depth + 1, parent.get(node)
+        out[r.id], roots[r.id] = depth, top
+    return out, roots
 
 
 def create_app(services: Services) -> FastAPI:
@@ -466,12 +477,13 @@ def create_app(services: Services) -> FastAPI:
             query = query.where(or_(Run.owner.is_(None), Run.owner.in_([*who.admins, *mine])))
         with deps.db() as session:
             rows = list(session.scalars(query))
-            version = _versions(session, rows)
+            version, root = _versions(session, rows)
             return [
                 {
                     "id": r.id,
                     "version": version[r.id],
                     "parent": r.parent_run_id,
+                    "root": root[r.id],
                     "legacy_id": r.legacy_id,
                     "scenario": r.scenario,
                     "status": r.status,
@@ -504,10 +516,8 @@ def create_app(services: Services) -> FastAPI:
             ]
         return job
 
-    @app.get("/api/runs/{run_id}/versions")
-    def versions(run_id: str, request: Request) -> list[dict[str, Any]]:
-        """同一份方案的各版（第一版和后续每轮修改），按版本排：版本号、状态、修改意见。"""
-        seen_dir(request, run_id)
+    def family(request: Request, run_id: str) -> list[dict[str, Any]]:
+        """同一份方案的各轮（第一版、每轮修改、没跑完的尝试），按版本和时间排。"""
         who = viewer(request)
         jobs = {}
         for status in deps.settings.projects_dir.glob("*/status.json"):
@@ -517,11 +527,11 @@ def create_app(services: Services) -> FastAPI:
         root, hops = run_id, 0
         while (jobs.get(root) or {}).get("parent_run") in jobs and hops < _MAX_VERSIONS:
             root, hops = str(jobs[root]["parent_run"]), hops + 1
-        family = {root}
+        members = {root}
         grew = True
         while grew:
-            more = {k for k, j in jobs.items() if j.get("parent_run") in family} - family
-            family |= more
+            more = {k for k, j in jobs.items() if j.get("parent_run") in members} - members
+            members |= more
             grew = bool(more)
         rows = [
             {
@@ -533,10 +543,16 @@ def create_app(services: Services) -> FastAPI:
                 "feedback": (jobs[key].get("edit") or {}).get("feedback"),
                 "word": bool(jobs[key].get("filename")),
             }
-            for key in family
+            for key in members
             if key in jobs
         ]
         return sorted(rows, key=lambda r: (r["version"], str(r["created"] or "")))
+
+    @app.get("/api/runs/{run_id}/versions")
+    def versions(run_id: str, request: Request) -> list[dict[str, Any]]:
+        """同一份方案的各版：版本号、状态、修改意见。没跑完的尝试也列出，但不算正式版本。"""
+        seen_dir(request, run_id)
+        return family(request, run_id)
 
     @app.get("/api/runs/{run_id}/board-replay")
     def replay_board(run_id: str, request: Request) -> dict[str, Any]:
@@ -645,6 +661,9 @@ def create_app(services: Services) -> FastAPI:
         feedback = body.feedback if body else None
         dropped = body.dropped if body else []
         run_dir = seen_dir(request, run_id, edit=True)
+        token = body.plan_token if body else None
+        if token and token != _plan_token(run_dir / "workspace" / edit_rules.SAVED):
+            raise HTTPException(409, "修改单已经变了；请重新查看修改单，再请用户确认。")
         try:
             job = requeue_failed(deps, run_id, run_dir, budget, feedback, dropped)
         except ValueError as error:
@@ -654,16 +673,39 @@ def create_app(services: Services) -> FastAPI:
 
     @app.post("/api/runs/{run_id}/edits", status_code=202)
     def submit_edit(run_id: str, body: EditIn, request: Request) -> dict[str, Any]:
-        parent_dir = seen_dir(request, run_id, edit=True)
-        if RunFiles(parent_dir).load().get("replay"):
+        seen_dir(request, run_id, edit=True)
+        rows = family(request, run_id)
+        busy = [r for r in rows if r["version"] > 1 and r["status"] not in (DELIVERED, FAILED)]
+        if busy:
+            last = busy[-1]
+            msg = f"v{last['version']} 的修改还没结束（{last['status']}）；先确认或等它完成。"
+            raise HTTPException(409, msg)
+        done = [r for r in rows if r["status"] == DELIVERED and r["word"]]
+        if not done:
+            raise HTTPException(409, "只有已交付的版本可以提修改意见。")
+        base = max(done, key=lambda r: (r["version"], str(r["created"] or "")))
+        base_dir = seen_dir(request, base["id"], edit=True)
+        if RunFiles(base_dir).load().get("replay"):
             raise HTTPException(409, "录制回放不调用模型，不能改稿。")
         new_id = new_run_id(datetime.now().astimezone(), os.urandom(10))
         try:
-            job = create_edit_run(deps, run_id, new_id, body.feedback.strip(), stamp(deps.config))
+            feedback = body.feedback.strip()
+            job = create_edit_run(deps, base["id"], new_id, feedback, stamp(deps.config))
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         services.enqueue(new_id)
-        return {"id": new_id, "status": job["status"], "version": job["version"]}
+        asked = next((r["version"] for r in rows if r["id"] == run_id), base["version"])
+        note = f"基于最新交付版 v{base['version']} 修改"
+        if asked != base["version"]:
+            note += f"（你提意见时看的是 v{asked}）"
+        return {
+            "id": new_id,
+            "status": job["status"],
+            "version": job["version"],
+            "base": base["id"],
+            "base_version": base["version"],
+            "note": note,
+        }
 
     @app.get("/api/runs/{run_id}/edit-plan")
     def edit_plan(run_id: str, request: Request) -> dict[str, Any]:
@@ -671,7 +713,7 @@ def create_app(services: Services) -> FastAPI:
         path = run_dir / "workspace" / edit_rules.SAVED
         if not path.is_file():
             raise HTTPException(404, "这一轮还没有修改单。")
-        return read_json(path)
+        return {**read_json(path), "plan_token": _plan_token(path)}
 
     @app.get("/api/runs/{run_id}/events")
     def events(

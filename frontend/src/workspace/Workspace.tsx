@@ -78,15 +78,6 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
               {group.tasks.map((t) => (
                 <li key={t.id}>
                   <TaskLink t={t} current={current} />
-                  {t.older && (
-                    <ul className="ml-4 border-l border-white/[0.08] pl-1" aria-label={`${t.name} 的旧版本`}>
-                      {t.older.map((o) => (
-                        <li key={o.id}>
-                          <TaskLink t={o} current={current} small />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </li>
               ))}
             </ul>
@@ -235,19 +226,20 @@ export function Workspace({ taskId, replay }: { taskId: string | null; replay?: 
   );
 }
 
-/** 侧栏一条任务；small 是挂在最新一版下面的旧版本。 */
-function TaskLink({ t, current, small }: { t: Task; current: string | null; small?: boolean }) {
+/** 侧栏一条任务；改过稿的方案只占一条，点开是最新一版。 */
+function TaskLink({ t, current }: { t: Task; current: string | null }) {
+  const here = current === t.id || (current !== null && !!t.members?.includes(current));
   return (
     <a
       href={`#/tasks/${t.id}`}
       title={t.name}
-      aria-current={current === t.id ? "page" : undefined}
-      className={cn("fx-spot fx-task block rounded-lg px-3 transition-colors hover:bg-white/[0.04]", small ? "py-1.5" : "py-2", current === t.id && "bg-white/[0.07]")}
+      aria-current={here ? "page" : undefined}
+      className={cn("fx-spot fx-task block rounded-lg px-3 py-2 transition-colors hover:bg-white/[0.04]", here && "bg-white/[0.07]")}
       data-tone={t.tone}
     >
       <span className="flex items-center gap-2">
         <span className={cn("size-1.5 shrink-0 rounded-full", DOT[t.tone])} aria-hidden />
-        <span className={cn("truncate leading-5", small ? "text-[12px] text-muted-foreground" : "text-[13px]")}>{t.name}</span>
+        <span className="truncate text-[13px] leading-5">{t.name}</span>
       </span>
       <span className="mt-0.5 flex items-center gap-1.5 pl-3.5 text-[11px] text-muted-foreground">
         <span>{t.label}</span>

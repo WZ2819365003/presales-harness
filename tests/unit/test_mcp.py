@@ -78,3 +78,24 @@ def test_mcp_create_proposal_uses_callers_identity(mcp_client):
     ).json()["result"]
     assert started["isError"] is False, started
     assert "task_id" in str(started["structuredContent"])
+
+
+def test_mcp_list_tasks_reads_runs_and_revision_needs_a_plan_token(mcp_client):
+    client, deps = mcp_client
+    sign_in(client, deps, role="user")
+    _init(client)
+    from tests.support.runs import scenario
+
+    made = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
+    listed = _rpc(client, "tools/call", {"name": "list_tasks", "arguments": {}}, 3).json()["result"]
+    assert listed["isError"] is False, listed
+    assert made in str(listed["structuredContent"])
+    plan = _rpc(
+        client, "tools/call", {"name": "get_revision_plan", "arguments": {"run_id": made}}, 4
+    )
+    result = plan.json()["result"]
+    assert (
+        result["isError"] is False and result["structuredContent"]["awaiting_confirmation"] is False
+    )
+    confirm = {"name": "confirm_revision", "arguments": {"run_id": made, "plan_token": ""}}
+    assert _rpc(client, "tools/call", confirm, 5).json()["result"]["isError"] is True

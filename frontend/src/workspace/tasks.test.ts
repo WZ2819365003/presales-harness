@@ -40,14 +40,24 @@ it("已准备的自动任务可以重试入队，旧版未留错误时也有恢�
 });
 
 describe("chainRuns", () => {
-  const row = (id: string, created: string, parent: string | null = null, version = 1) =>
-    ({ id, legacy_id: null, scenario: "北岚", status: "delivered", created, experiment: null, parent, version });
-  it("puts the newest version on top with older versions under it", () => {
-    const tasks = chainRuns([row("A", "2026-12-09T01:00"), row("B", "2026-12-09T02:00", "A", 2), row("C", "2026-12-09T03:00", "B", 3), row("D", "2026-12-09T04:00")]);
-    expect(tasks.map((t) => t.id).sort()).toEqual(["C", "D"]);
-    const head = tasks.find((t) => t.id === "C")!;
-    expect(head.label).toBe("已交付 v3");
-    expect(head.older?.map((t) => t.id)).toEqual(["B", "A"]);
-    expect(tasks.find((t) => t.id === "D")!.older).toBeUndefined();
+  const row = (id: string, created: string, parent: string | null = null, version = 1, status = "delivered") =>
+    ({ id, legacy_id: null, scenario: "北岚", status, created, experiment: null, parent, version });
+  it("shows one row per proposal: the latest delivered version, failed tries never take a version", () => {
+    const tasks = chainRuns([
+      row("A", "2026-12-09T01:00"),
+      row("F", "2026-12-09T01:30", "A", 2, "failed"),
+      row("B", "2026-12-09T02:00", "A", 2),
+      row("C", "2026-12-09T03:00", "B", 3),
+      row("D", "2026-12-09T00:30"),
+    ]);
+    expect(tasks.map((t) => t.id)).toEqual(["C", "D"]);
+    expect(tasks[0]!.label).toBe("已交付 v3");
+    expect(tasks[0]!.members?.sort()).toEqual(["A", "B", "C", "F"]);
+    expect(tasks[1]!.members).toBeUndefined();
+  });
+  it("a revision in progress is shown instead of the last delivered version", () => {
+    const tasks = chainRuns([row("A", "2026-12-09T01:00"), row("B", "2026-12-09T02:00", "A", 2, "edit_review")]);
+    expect(tasks[0]!.id).toBe("B");
+    expect(tasks[0]!.label).toBe("待确认修改单 v2");
   });
 });

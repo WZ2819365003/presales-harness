@@ -140,6 +140,8 @@ export type RunRow = {
   version?: number;
   /** 上一版的运行编号；初稿为空。 */
   parent?: string | null;
+  /** 属于哪份方案：初稿的运行编号。 */
+  root?: string;
 };
 
 /** 三档颗粒度加 Auto；中版是默认。 */
@@ -271,14 +273,15 @@ export const api = {
   outputs: (id: string) => load(`outputs:${id}`, () => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`)),
   run: (id: string) =>
     load(`run:${id}`, () => call<RunDetail>(`/api/runs/${id}`).then((d) => (noteStatus(id, d.status), d))),
-  versions: (id: string) => load(`versions:${id}`, () => call<RunVersion[]>(`/api/runs/${id}/versions`)),
+  /** 同一份方案的各轮；新的一轮改稿会让它变，所以每次都向服务器要。 */
+  versions: (id: string) => call<RunVersion[]>(`/api/runs/${id}/versions`),
   diagnosis: (id: string) => call<{ markdown: string }>(`/api/runs/${encodeURIComponent(id)}/diagnosis`),
   /** 续跑。等大纲确认时 feedback 是对大纲的意见，空 = 照原大纲开写；等修改单确认时 dropped 是取消勾选的节。 */
   retry: (id: string, budget: number | null, feedback?: string, dropped?: string[]) =>
     call<{ status: string }>(`/api/runs/${id}/retry`, json("POST", { budget_yuan: budget, feedback: feedback || null, dropped: dropped ?? [] })),
   /** 对已交付的一版提修改意见：开一轮改稿，AI 先拟修改单。 */
   edit: (id: string, feedback: string) =>
-    call<{ id: string; status: string; version: number }>(`/api/runs/${id}/edits`, json("POST", { feedback })),
+    call<{ id: string; status: string; version: number; base: string; base_version: number; note: string }>(`/api/runs/${id}/edits`, json("POST", { feedback })),
   editPlan: (id: string) => call<EditPlan>(`/api/runs/${id}/edit-plan`),
 };
 

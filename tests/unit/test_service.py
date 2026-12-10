@@ -467,10 +467,52 @@ def test_run_list_counts_versions_through_parents_outside_the_page():
                             parent_run_id=parent))  # fmt: skip
     with make_sessions(engine)() as session:
         page = list(session.scalars(select(Run).where(Run.id.in_(["C", "D"]))))
-        assert _versions(session, page) == {"C": 3, "D": 1}
+        assert _versions(session, page) == ({"C": 3, "D": 1}, {"C": "A", "D": "D"})
 
 
 def test_about_is_public(service):
     client = service[0]
     body = client.get("/api/about").json()
     assert "修改功能" in body["markdown"] and "/api/runs/{编号}/edits" in body["markdown"]
+
+
+def test_edit_is_based_on_latest_delivered_version_and_blocks_branches(service, tmp_path):
+    client, broker, worker, _ = service
+    first = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
+    broker.join("runs")
+    worker.join()
+    projects = next(p.parent.parent for p in tmp_path.rglob(f"{first}/status.json"))
+    base = json.loads((projects / first / "status.json").read_text())
+    failed, v2 = first[:-2] + "F2", first[:-2] + "V2"
+    for vid, status in ((failed, "failed"), (v2, "delivered")):
+        (projects / vid).mkdir()
+        job = {**base, "id": vid, "parent_run": first, "version": 2, "status": status}
+        if status == "failed":
+            job.pop("filename", None)
+        (projects / vid / "status.json").write_text(json.dumps(job, ensure_ascii=False))
+    made = client.post(f"/api/runs/{first}/edits", json={"feedback": "投资改成 100 万"})
+    assert made.status_code == 202, made.text
+    body = made.json()
+    assert body["base"] == v2 and body["base_version"] == 2 and body["version"] == 3
+    assert "v2" in body["note"] and "v1" in body["note"]
+    again = client.post(f"/api/runs/{v2}/edits", json={"feedback": "再改一次"})
+    assert again.status_code == 409 and "v3" in again.json()["detail"]
+
+
+def test_confirm_rejects_a_stale_plan_token(service, tmp_path):
+    client, broker, worker, _ = service
+    first = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
+    broker.join("runs")
+    worker.join()
+    run_dir = next(p.parent for p in tmp_path.rglob(f"{first}/status.json"))
+    from presales.scenario import edits as edit_rules
+
+    plan = run_dir / "workspace" / edit_rules.SAVED
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text(json.dumps({"改动": []}, ensure_ascii=False))
+    token = client.get(f"/api/runs/{first}/edit-plan").json()["plan_token"]
+    assert token
+    stale = client.post(
+        f"/api/runs/{first}/retry", json={"dropped": [], "plan_token": "x" + token[1:]}
+    )
+    assert stale.status_code == 409 and "修改单" in stale.json()["detail"]
