@@ -37,6 +37,10 @@ def main(argv: list[str] | None = None) -> int:
     triage.add_argument("--min-projects", type=int, default=engine.MIN_PROJECTS)
     sub.add_parser("propose", help="给通用 Skill 缺陷生成候选修改").add_argument("--case")
     sub.add_parser("report", help="列出问题和候选修改")
+    close = sub.add_parser("close", help="关闭已解决的问题（如代码已修复）")
+    close.add_argument("id")
+    close.add_argument("--note", required=True)
+    close.add_argument("--since", default="", help="修复生效时间（ISO），默认现在")
     for name in ("approve", "reject", "apply", "rollback"):
         cmd = sub.add_parser(name)
         cmd.add_argument("id")
@@ -51,6 +55,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in ("approve", "reject"):
             row = engine.review(store, args.id, approve=args.command == "approve", note=args.note)
             print(f"{row['id']} → {row['status']}")
+            return 0
+        if args.command == "close":
+            case = engine.close(store, args.id, args.note, since=args.since)
+            print(f"{case['key']} → {case['status']}（{case['closed_at']}）")
             return 0
         adapter = load_adapter(args.adapter)
         if args.command == "collect":

@@ -19,11 +19,14 @@ from skillopt.model import (
     APPLIED,
     APPROVED,
     CATEGORIES,
+    CLOSED,
     FAILURE,
     FEEDBACK,
+    OPEN,
     PENDING,
     PROGRAM,
     PROJECT,
+    RECURRED,
     REJECTED,
     ROLLED_BACK,
     SKILL,
@@ -98,8 +101,9 @@ _CLASSIFY = """你在给一个自动写作 Harness 做问题分诊。每个问�
 AI 闸退改意见、运行失败），已注明出现在几个不同项目里。
 
 给每个问题判断：
-- 类别：项目个性化（只是这个项目的特殊要求；标了“像个性化要求”的也要看它是否暴露了系统问题，
-  例如改稿后数字前后不一致、要求没被执行，这类应判为程序缺陷或通用Skill缺陷）、
+- 类别：项目个性化（只是这个项目的特殊要求。客户改参数、改金额、增删章节、改标题、补内容，
+  都是正常的个性化修改，不是缺陷；只有摘录能看出系统没正确执行之前的要求时——比如用户
+  指出改过的数字在别处还是旧值、同一要求要重复提——才判为程序缺陷或通用Skill缺陷）、
   通用Skill缺陷（写作规范、提示词或 Skill 说明没讲清，换个项目也会出）、
   程序缺陷（代码、闸的扫描范围、格式解析、工具出错，改说明解决不了）；
 - 根因：一两句话，说清为什么会出这个问题，不要复述现象；
@@ -126,8 +130,19 @@ def _normalize(state: dict[str, Any], adapter: Adapter) -> None:
         signal["key"] = f"项目:{signal['project']}:{key}" if row.get("个性化") else key
 
 
+def _after(at: str, closed_at: str) -> bool:
+    """运行时间是否晚于关闭时间；时间不明的算历史记录。"""
+    try:
+        return bool(at) and datetime.fromisoformat(at) > datetime.fromisoformat(closed_at)
+    except ValueError:
+        return False
+
+
 def _group(state: dict[str, Any]) -> dict[str, Case]:
-    """按问题键归并成问题；原有问题的分类保留，信号变了的清空分类待重判。"""
+    """按问题键归并成问题；原有问题的分类保留，信号变了的清空分类待重判。
+
+    已关闭的问题不重判：关闭前的运行补收进来只是历史记录；关闭后的运行又出现，标为复发。
+    """
     old = {c["key"]: c for c in state["cases"].values()}
     groups: dict[str, list[dict[str, Any]]] = {}
     for signal in state["signals"].values():
@@ -138,9 +153,15 @@ def _group(state: dict[str, Any]) -> dict[str, Case]:
         ids = sorted(s["id"] for s in rows)
         case = Case(key, ids, sorted({s["project"] for s in rows}))
         before = old.get(key)
-        if before and before["signals"] == ids:
-            case.category, case.cause = before["category"], before["cause"]
-            case.skill, case.note = before["skill"], before["note"]
+        if before:
+            case.status, case.closed_at = before.get("status", OPEN), before.get("closed_at", "")
+            if before["signals"] == ids or case.status != OPEN:
+                case.category, case.cause = before["category"], before["cause"]
+                case.skill, case.note = before["skill"], before["note"]
+        newer = [s for s in rows if case.closed_at and _after(s.get("at", ""), case.closed_at)]
+        if case.status in (CLOSED, RECURRED) and newer:
+            case.status = RECURRED
+            case.note = f"关闭后又在 {len({s['run'] for s in newer})} 轮新运行里出现"
         cases[case.id] = case
     return cases
 
@@ -240,11 +261,15 @@ def propose(
     skills = adapter.skills()
     with store.edit() as state:
         busy = {p["case"] for p in state["proposals"].values()
-                if p["status"] in (PENDING, APPROVED, APPLIED)}  # fmt: skip
+                if p["status"] in (PENDING, APPROVED)}  # fmt: skip
+        applied = {p["case"] for p in state["proposals"].values() if p["status"] == APPLIED}
         made = []
         for cid, case in state["cases"].items():
+            status = case.get("status", OPEN)
             if case["category"] != SKILL or cid in busy or (case_id and cid != case_id):
                 continue
+            if status == CLOSED or (cid in applied and status != RECURRED):
+                continue  # 已解决的不重复提；改过 Skill 仍复发的才再提
             path = skills.get(case["skill"])
             if path is None or not path.is_file():
                 case["note"] = f"找不到 Skill 文件：{case['skill']}"
@@ -334,6 +359,7 @@ def apply(store: Store, adapter: Adapter, pid: str) -> dict[str, Any]:
         (store.backups / f"{row['id']}.bak").write_text(text)
         path.write_text(updated)
         row["status"], row["applied_sha"] = APPLIED, _sha(updated)
+        _set_case(state, row["case"], CLOSED, "已应用 Skill 修改 " + row["id"])
         row["history"].append({"时间": _now(), "动作": APPLIED})
         return row
 
@@ -351,8 +377,36 @@ def rollback(store: Store, adapter: Adapter, pid: str) -> dict[str, Any]:
             )
         path.write_text((store.backups / f"{row['id']}.bak").read_text())
         row["status"] = ROLLED_BACK
+        _set_case(state, row["case"], OPEN, "Skill 修改已回滚")
         row["history"].append({"时间": _now(), "动作": ROLLED_BACK})
         return row
+
+
+def _set_case(state: dict[str, Any], cid: str, status: str, note: str) -> None:
+    case = state["cases"].get(cid)
+    if case:
+        case["status"], case["note"] = status, note
+        case["closed_at"] = _now() if status == CLOSED else ""
+
+
+def close(store: Store, cid: str, note: str, *, since: str = "") -> dict[str, Any]:
+    """人工关闭一个问题（如代码已修复）。
+
+    since 是修复生效的时间，默认现在；此前的运行再收进来只算历史，此后的运行再出现标为复发。
+    """
+    with store.edit() as state:
+        found = [c for k, c in state["cases"].items() if k.startswith(cid)]
+        if len(found) != 1:
+            raise SkillOptError(f"找不到唯一的问题：{cid}")
+        case = found[0]
+        if since:
+            try:
+                datetime.fromisoformat(since)
+            except ValueError:
+                raise SkillOptError(f"时间格式不对：{since}") from None
+        case["status"], case["note"] = CLOSED, "已关闭：" + note
+        case["closed_at"] = since or _now()
+        return case
 
 
 def _skill_path(adapter: Adapter, name: str) -> Path:
@@ -369,13 +423,18 @@ def report(store: Store) -> str:
     """按类别列出问题和候选修改，供人工审核。"""
     state = store.load()
     lines = []
-    for kind in (SKILL, WATCH, PROGRAM, PROJECT):
-        rows = [c for c in state["cases"].values() if c["category"] == kind]
+    cases = [{"id": k, **c} for k, c in state["cases"].items()]
+    groups = [("复发", [c for c in cases if c.get("status") == RECURRED])]
+    groups += [(kind, [c for c in cases if c["category"] == kind and c.get("status", OPEN) == OPEN])
+               for kind in (SKILL, WATCH, PROGRAM, PROJECT)]  # fmt: skip
+    groups.append(("已关闭", [c for c in cases if c.get("status") == CLOSED]))
+    for title, rows in groups:
         if not rows:
             continue
-        lines.append(f"## {kind}（{len(rows)}）")
+        lines.append(f"## {title}（{len(rows)}）")
         for c in rows:
-            lines.append(f"- {c['key']}：{len(c['signals'])} 条信号，{len(c['projects'])} 个项目"
+            lines.append(f"- {c['id'][:8]} {c['key']}：{len(c['signals'])} 条信号，"
+                         f"{len(c['projects'])} 个项目"
                          + (f"；根因：{c['cause']}" if c["cause"] else "")
                          + (f"；{c['note']}" if c["note"] else ""))  # fmt: skip
     if state["proposals"]:

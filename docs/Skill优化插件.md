@@ -12,6 +12,15 @@
 
 只在 1 个项目出现的通用问题标为“待观察”，等别的项目也出现再提，避免把个别案例沉淀成全局规则。
 
+客户改参数、改金额、增删章节、改标题都算项目个性化；只有能看出系统没执行好之前的要求（如改过的数字别处还是旧值），才算缺陷。
+
+## 关闭与复发
+
+- 已修好的问题用 `close` 关闭，`--since` 写修复生效的时间（如修复提交的时间）。
+- 关闭后再收进来的、修复之前的运行只算历史，不重新提；修复之后的运行又出现，标为“复发”，排在报告最前面。
+- 改稿意见说的是上一版的问题，按上一版的生成时间判断。
+- 应用 Skill 修改会自动关闭对应问题，回滚会重新打开；改过 Skill 仍复发的才会再生成候选修改。
+
 ## 用法（在 Mini 的仓库目录）
 
 ```bash
@@ -23,6 +32,7 @@ uv run skillopt report                           # 看问题清单和候选修�
 uv run skillopt approve <编号>                   # 或 reject <编号> --note 原因
 uv run skillopt apply <编号>                     # 写入 Skill 文件，写前自动备份
 uv run skillopt rollback <编号>                  # 恢复备份
+uv run skillopt close <问题编号> --note 已修复 --since 2026-12-09T12:26:02+09:00
 ```
 
 状态存在 `.skillopt/`（不进 git）。可改的 Skill 只有三份：写作提示词（`agents/prompts.py`）、测算取参提示词（`agents/calc_planner.py`）、评分标准（`agents/scorer_rubric.md`）；vendor 引擎不碰。

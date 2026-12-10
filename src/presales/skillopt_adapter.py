@@ -47,11 +47,15 @@ class PresalesAdapter:
         run = str(status.get("id") or run_dir.name)
         project = f"{status.get('customer') or ''}·{status.get('name') or ''}"
         base = {"版本": status.get("version"), "档位": status.get("tier_delivered")}
+        at = str(status.get("created") or "")
+        # 改稿意见说的是上一版的问题：按上一版的生成时间算，才分得清修复前后
+        parent = run_dir.parent / str(status.get("parent_run") or "") / "status.json"
+        said = json.loads(parent.read_text()).get("created") if parent.is_file() else None
         out = []
         feedback = (status.get("edit") or {}).get("feedback") or ""
         for item in (s.strip() for s in _SPLIT.split(feedback)):
             if len(item) > 4:  # noqa: PLR2004 - 太短的片段不是一条意见
-                out.append(Signal(FEEDBACK, project, run, item, context=base))
+                out.append(Signal(FEEDBACK, project, run, item, context=base, at=str(said or at)))
         for file in sorted((run_dir / "workspace/logs").glob("section-*-attempt-*.json")):
             section, attempt = file.stem.split("-")[1], file.stem.rsplit("-", 1)[1]
             for problem in json.loads(file.read_text()).get("problems") or []:
@@ -59,7 +63,7 @@ class PresalesAdapter:
                 key = "闸:" + (hits[0].key if hits else _key(problem))
                 where = f"第{section}节"
                 ctx = {**base, "稿": attempt}
-                out.append(Signal(GATE, project, run, problem[:600], key, where, ctx))
+                out.append(Signal(GATE, project, run, problem[:600], key, where, ctx, at))
         if status.get("status") == "failed":
             error = str(status.get("error") or "")
             rows = [ln.strip() for ln in error.splitlines()]
@@ -67,7 +71,8 @@ class PresalesAdapter:
                 ln for ln in rows if re.search(r"exit=|Error", ln)
             ]
             text = "\n".join(lines[:6]) or error[:600]
-            out.append(Signal(FAILURE, project, run, text, "失败:" + _key(text), "出件", base))
+            key = "失败:" + _key(text)
+            out.append(Signal(FAILURE, project, run, text, key, "出件", base, at))
         return out
 
     def skills(self) -> dict[str, Path]:

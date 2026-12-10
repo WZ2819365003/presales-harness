@@ -13,6 +13,8 @@ FEEDBACK, GATE, FAILURE = "用户反馈", "AI闸", "运行失败"
 PROJECT, SKILL, PROGRAM, WATCH = "项目个性化", "通用Skill缺陷", "程序缺陷", "待观察"
 CATEGORIES = (PROJECT, SKILL, PROGRAM)
 # 候选修改的状态
+# 问题的状态：关闭后又在更晚的运行里出现，算复发
+OPEN, CLOSED, RECURRED = "未解决", "已关闭", "复发"
 PENDING, APPROVED, APPLIED, ROLLED_BACK, REJECTED = "待审", "已批准", "已应用", "已回滚", "已否决"
 
 
@@ -33,6 +35,7 @@ class Signal:
         key: 问题键：同一类问题的归并依据；用户反馈由模型归一后补上。
         where: 出在哪（章节、闸名）。
         context: 关联上下文（原文片段、版本、闸的输出摘录等），只放够判断的量。
+        at: 运行发生的时间（ISO 格式，带时区）；用来分辨问题关闭前的历史记录和关闭后的复发。
     """
 
     source: str
@@ -42,6 +45,7 @@ class Signal:
     key: str = ""
     where: str = ""
     context: dict[str, Any] = field(default_factory=dict)
+    at: str = ""
 
     @property
     def id(self) -> str:
@@ -65,6 +69,8 @@ class Case:
     cause: str = ""
     skill: str = ""
     note: str = ""
+    status: str = OPEN
+    closed_at: str = ""
 
     @property
     def id(self) -> str:

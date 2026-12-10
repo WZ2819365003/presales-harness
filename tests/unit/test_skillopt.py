@@ -148,7 +148,16 @@ def test_presales_adapter_reads_a_run(tmp_path: Path) -> None:
     (run / "workspace/logs/section-03-attempt-1.json").write_text(
         json.dumps({"problems": ["正文太短：只有 300 字，目标 800 字"]}, ensure_ascii=False)
     )
+    (tmp_path / "RUN-0").mkdir()
+    (tmp_path / "RUN-0/status.json").write_text(
+        json.dumps({"created": "2026-12-01T00:00:00+00:00"})
+    )
+    status = json.loads((run / "status.json").read_text())
+    status.update(parent_run="RUN-0", created="2026-12-02T00:00:00+00:00")
+    (run / "status.json").write_text(json.dumps(status, ensure_ascii=False))
     signals = PresalesAdapter(tmp_path).collect("RUN-1")
+    assert {s.at[:10] for s in signals if s.source == FEEDBACK} == {"2026-12-01"}, "按上一版算"
+    assert {s.at[:10] for s in signals if s.source == GATE} == {"2026-12-02"}
     assert sorted(s.source for s in signals) == sorted([FEEDBACK, FEEDBACK, GATE, FAILURE])
     assert {s.project for s in signals} == {"某厂·检测"}
     assert next(s for s in signals if s.source == GATE).key == "闸:篇幅不足"
@@ -160,3 +169,49 @@ def test_same_feedback_resubmitted_in_a_retry_counts_once() -> None:
     first = Signal(FEEDBACK, "甲", "R1", "投资改为 100 万元")
     assert first.id == Signal(FEEDBACK, "甲", "R2", "投资改为 100 万元").id
     assert first.id != Signal(FEEDBACK, "乙", "R2", "投资改为 100 万元").id
+
+
+def test_closed_issue_ignores_history_and_flags_recurrence(tmp_path: Path) -> None:
+    from skillopt.model import CLOSED, RECURRED
+
+    def crash(run: str, at: str) -> Signal:
+        return Signal(FAILURE, "甲", run, "KeyError: 'plan'", "失败:plan", "出件", at=at)
+
+    runs = {
+        "old": [crash("old", "2026-12-09T10:00:00+09:00")],
+        "older": [crash("older", "2026-12-08T10:00:00+09:00")],
+        "new": [crash("new", "2026-12-11T10:00:00+09:00")],
+    }
+    store, fake = Store(tmp_path / "s"), Fake(tmp_path, runs, [])
+    engine.collect(store, fake, ["old"])
+    engine.triage(store, fake)
+    (cid,) = store.load()["cases"]
+    engine.close(store, cid[:6], "9b2f572 已修", since="2026-12-09T12:14:43+09:00")
+
+    engine.collect(store, fake, ["older"])  # 修复前的运行补收进来：只是历史
+    engine.triage(store, fake)
+    case = store.load()["cases"][cid]
+    assert (case["status"], len(case["signals"])) == (CLOSED, 2)
+    assert "已关闭" in engine.report(store)
+
+    engine.collect(store, fake, ["new"])  # 修复后的运行又出现：复发
+    engine.triage(store, fake)
+    case = store.load()["cases"][cid]
+    assert case["status"] == RECURRED and "1 轮新运行" in case["note"]
+    assert engine.report(store).startswith("## 复发")
+    assert fake.prompts == [], "已分类的问题不再调模型"
+
+
+def test_applied_fix_closes_issue_and_is_not_proposed_again(setup: tuple[Store, Fake]) -> None:
+    from skillopt.model import CLOSED, OPEN
+
+    store, fake = setup
+    engine.collect(store, fake, ["R1", "R2", "R3"])
+    engine.triage(store, fake)
+    (proposal,) = engine.propose(store, fake)
+    engine.review(store, proposal.id, approve=True)
+    engine.apply(store, fake, proposal.id)
+    assert store.load()["cases"][proposal.case]["status"] == CLOSED
+    assert engine.propose(store, fake) == []
+    engine.rollback(store, fake, proposal.id)
+    assert store.load()["cases"][proposal.case]["status"] == OPEN
