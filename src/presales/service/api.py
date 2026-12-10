@@ -67,6 +67,7 @@ from presales.storage.node_outputs import load_outputs, sync_outputs
 
 _KEEPALIVE_TICKS = 15
 _FLOW_PING_TICKS = 5
+_MAX_VERSIONS = 50
 _LIST_LIMIT = 50
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -474,6 +475,40 @@ def create_app(services: Services) -> FastAPI:
                 for s in states.values()
             ]
         return job
+
+    @app.get("/api/runs/{run_id}/versions")
+    def versions(run_id: str, request: Request) -> list[dict[str, Any]]:
+        """同一份方案的各版（第一版和后续每轮修改），按版本排：版本号、状态、修改意见。"""
+        seen_dir(request, run_id)
+        who = viewer(request)
+        jobs = {}
+        for status in deps.settings.projects_dir.glob("*/status.json"):
+            job = read_json(status)
+            if who.sees(job.get("owner")):
+                jobs[status.parent.name] = job
+        root, hops = run_id, 0
+        while (jobs.get(root) or {}).get("parent_run") in jobs and hops < _MAX_VERSIONS:
+            root, hops = str(jobs[root]["parent_run"]), hops + 1
+        family = {root}
+        grew = True
+        while grew:
+            more = {k for k, j in jobs.items() if j.get("parent_run") in family} - family
+            family |= more
+            grew = bool(more)
+        rows = [
+            {
+                "id": key,
+                "version": int(jobs[key].get("version") or 1),
+                "status": jobs[key].get("status"),
+                "created": jobs[key].get("created"),
+                "parent_run": jobs[key].get("parent_run"),
+                "feedback": (jobs[key].get("edit") or {}).get("feedback"),
+                "word": bool(jobs[key].get("filename")),
+            }
+            for key in family
+            if key in jobs
+        ]
+        return sorted(rows, key=lambda r: (r["version"], str(r["created"] or "")))
 
     @app.get("/api/runs/{run_id}/board-replay")
     def replay_board(run_id: str, request: Request) -> dict[str, Any]:

@@ -106,6 +106,16 @@ export type RunDetail = {
   version?: number;
   parent_run?: string;
 };
+/** 同一份方案的一版：第一版或某一轮修改。 */
+export type RunVersion = {
+  id: string;
+  version: number;
+  status: string;
+  created: string | null;
+  parent_run: string | null;
+  feedback: string | null;
+  word: boolean;
+};
 /** 修改单里的一项：改哪一节、怎么改、为什么；必做项不能取消。 */
 export type EditItem = { 节: string; 动作: string; 要求: string; 理由: string; 依赖: string[]; 必做?: boolean };
 export type EditPlan = {
@@ -254,6 +264,7 @@ export const api = {
     call<{ records: { title: string; text: string }[]; output?: { title: string; text: string } | null }>(`/api/runs/${id}/node-context/${encodeURIComponent(node)}${draft ? "?draft=" + draft : ""}`),
   outputs: (id: string) => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`),
   run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
+  versions: (id: string) => call<RunVersion[]>(`/api/runs/${id}/versions`),
   diagnosis: (id: string) => call<{ markdown: string }>(`/api/runs/${encodeURIComponent(id)}/diagnosis`),
   /** 续跑。等大纲确认时 feedback 是对大纲的意见，空 = 照原大纲开写；等修改单确认时 dropped 是取消勾选的节。 */
   retry: (id: string, budget: number | null, feedback?: string, dropped?: string[]) =>

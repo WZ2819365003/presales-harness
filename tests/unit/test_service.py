@@ -428,3 +428,23 @@ def test_built_web_is_served_with_fresh_index(tmp_path, monkeypatch):
     assert page.headers["cache-control"] == "no-cache", "入口页每次都向服务器确认"
     asset = client.get("/assets/app-abc123.js")
     assert asset.status_code == 200 and "no-" not in asset.headers.get("cache-control", "")
+
+
+def test_versions_lists_the_whole_edit_chain(service, tmp_path):
+    client, broker, worker, _ = service
+    first = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
+    broker.join("runs")
+    worker.join()
+    projects = next(p.parent.parent for p in tmp_path.rglob(f"{first}/status.json"))
+    base = json.loads((projects / first / "status.json").read_text())
+    v2, v3 = first[:-2] + "V2", first[:-2] + "V3"
+    for vid, parent, version in ((v2, first, 2), (v3, v2, 3)):
+        (projects / vid).mkdir()
+        job = {**base, "id": vid, "parent_run": parent, "version": version,
+               "edit": {"feedback": f"改第 {version} 版"}}  # fmt: skip
+        (projects / vid / "status.json").write_text(json.dumps(job, ensure_ascii=False))
+    for asked in (first, v3):
+        rows = client.get(f"/api/runs/{asked}/versions").json()
+        assert isinstance(rows, list), rows
+        assert [r["version"] for r in rows] == [1, 2, 3]
+        assert rows[2]["feedback"] == "改第 3 版" and rows[0]["word"] is True

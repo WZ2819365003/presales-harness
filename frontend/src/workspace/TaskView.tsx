@@ -2,7 +2,7 @@ import { Download, History, LoaderCircle, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { api, type EditPlan, type Intake, type RunDetail } from "../api";
+import { api, type EditPlan, type Intake, type RunDetail, type RunVersion } from "../api";
 import { clock } from "../demo/replay";
 import { liveState, type LiveState } from "../run/live";
 import { filesAtCursor, replayFrames } from "../flowtree/boardReplay";
@@ -44,8 +44,47 @@ function SourceLinks({ links }: { links: SourceLink[] }) {
     <a key={i} href={r.url} target="_blank" rel="noreferrer" className="mt-1 block break-words text-xs text-primary underline">{r.title || r.url}</a>);
 }
 
+/** 版本链：v1 → v2 …，点哪一版就看哪一版的 Word；只有一版时不显示。 */
+function VersionChain({ id, shown, onShow }: { id: string; shown: string; onShow: (id: string) => void }) {
+  const [rows, setRows] = useState<RunVersion[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.versions(id).then(r => live && setRows(r)).catch(() => live && setRows([]));
+    return () => { live = false; };
+  }, [id]);
+  if (rows.length < 2) return null;
+  return (
+    <nav aria-label="版本" className="mb-6 max-h-56 w-64 overflow-y-auto rounded-md border border-border bg-card/60 p-2 text-sm">
+      <ol className="relative">
+        {rows.map((r, i) => {
+          const active = r.id === shown;
+          return (
+            <li key={r.id} className="relative pl-5">
+              {i < rows.length - 1 && <span aria-hidden className="absolute left-[7px] top-4 h-full w-px bg-border" />}
+              <span aria-hidden className={`absolute left-1 top-2 size-2 rounded-full ${active ? "bg-primary" : "bg-muted-foreground/50"}`} />
+              <button
+                type="button"
+                disabled={!r.word}
+                onClick={() => onShow(r.id)}
+                aria-current={active ? "true" : undefined}
+                className={`w-full rounded px-2 py-1 text-left transition-colors disabled:opacity-50 ${active ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted"}`}
+              >
+                <span className="font-mono">v{r.version}</span>
+                <span className="ml-2 text-xs">{r.version === 1 ? "初稿" : r.word ? "修改稿" : "进行中"}</span>
+                {r.feedback && <span className="mt-0.5 block line-clamp-2 text-xs text-muted-foreground">{r.feedback}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
 /** 成品：交付的 Word 和这一轮的花费。 */
 function RunResult({ id, state }: { id: string; state: LiveState }) {
+  const [shown, setShown] = useState(id);
+  useEffect(() => setShown(id), [id]);
   if (state.run.status !== "finished") {
     return <Empty>{state.run.status === "error" ? `运行暂停：${state.run.error ?? ""}` : "写完、过闸之后，Word 会出现在这里。"}</Empty>;
   }
@@ -59,6 +98,7 @@ function RunResult({ id, state }: { id: string; state: LiveState }) {
   ];
   return (
     <div className="px-8 py-8">
+      <VersionChain id={id} shown={shown} onShow={setShown} />
       <div className="font-serif text-3xl font-semibold">{state.run.filename}</div>
       <dl className="mt-6 grid max-w-2xl grid-cols-2 gap-x-10 gap-y-3 text-sm sm:grid-cols-5">
         {stats.map(([k, v]) => (
@@ -69,11 +109,11 @@ function RunResult({ id, state }: { id: string; state: LiveState }) {
         ))}
       </dl>
       <div className="mt-8 flex gap-3">
-        <a href={`/api/runs/${id}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
+        <a href={`/api/runs/${shown}/download`} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90">
           <Download className="size-4" /> 下载 Word
         </a>
       </div>
-      <WordPreview runId={id} />
+      <WordPreview runId={shown} />
       <RunDiagnosis runId={id} />
     </div>
   );
