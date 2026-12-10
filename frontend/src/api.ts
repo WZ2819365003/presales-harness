@@ -1,4 +1,5 @@
 import { authStore, type Role, type User } from "./auth";
+import { load, noteStatus } from "./runCache";
 import type { ReplayData } from "./flowtree/boardReplay";
 import type { FlowNode, FlowState } from "./flowtree/core";
 // 与 presales serve（FastAPI）对话的薄封装和数据类型。
@@ -259,12 +260,14 @@ export const api = {
     ),
   runs: () => call<RunRow[]>("/api/runs"),
   boardReplay: (id: string) => call<ReplayData>(`/api/runs/${id}/board-replay`),
-  draftFiles: (id: string) => call<Record<string, Record<number, string>>>(`/api/runs/${id}/draft-files`),
+  draftFiles: (id: string) =>
+    load(`drafts:${id}`, () => call<Record<string, Record<number, string>>>(`/api/runs/${id}/draft-files`)),
   nodeContext: (id: string, node: string, draft?: number) =>
     call<{ records: { title: string; text: string }[]; output?: { title: string; text: string } | null }>(`/api/runs/${id}/node-context/${encodeURIComponent(node)}${draft ? "?draft=" + draft : ""}`),
-  outputs: (id: string) => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`),
-  run: (id: string) => call<RunDetail>(`/api/runs/${id}`),
-  versions: (id: string) => call<RunVersion[]>(`/api/runs/${id}/versions`),
+  outputs: (id: string) => load(`outputs:${id}`, () => call<{ nodes: NodeOutput[] }>(`/api/runs/${id}/outputs`)),
+  run: (id: string) =>
+    load(`run:${id}`, () => call<RunDetail>(`/api/runs/${id}`).then((d) => (noteStatus(id, d.status), d))),
+  versions: (id: string) => load(`versions:${id}`, () => call<RunVersion[]>(`/api/runs/${id}/versions`)),
   diagnosis: (id: string) => call<{ markdown: string }>(`/api/runs/${encodeURIComponent(id)}/diagnosis`),
   /** 续跑。等大纲确认时 feedback 是对大纲的意见，空 = 照原大纲开写；等修改单确认时 dropped 是取消勾选的节。 */
   retry: (id: string, budget: number | null, feedback?: string, dropped?: string[]) =>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { clearCache } from "./runCache";
 
 // 登录状态：令牌放在浏览器 localStorage，所有接口请求自动带上。
 // 不登录也能看回放；提交、确认、重试要登录；配 API Key、加账号只给管理员。
@@ -27,7 +28,20 @@ function set(next: Partial<Session>) {
   } catch {
     /* 隐私模式存不了：本页有效 */
   }
+  if (session.ready) forgetOthers(session.user?.username ?? "");
   listeners.forEach((l) => l());
+}
+
+/** 本地缓存属于哪个身份：换了人（含登录、退出）就清掉，别人的数据不留在这台浏览器里。 */
+const OWNER = "presales:cache-owner";
+function forgetOthers(who: string) {
+  try {
+    if (localStorage.getItem(OWNER) === who) return;
+    localStorage.setItem(OWNER, who);
+  } catch {
+    return;
+  }
+  void clearCache();
 }
 
 export const authStore = {

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type RunDetail, type RunEvent } from "../api";
+import { keep, stored } from "../runCache";
 import { useReplay } from "../demo/useReplay";
 import { eventTime, liveState } from "./live";
 
@@ -16,7 +17,14 @@ export function useRunBoard(id: string, round = 0) {
   const [now, setNow] = useState(() => Date.now());
 
   const refresh = useCallback(() => api.run(id).then(setMeta).catch((e: Error) => setError(e.message)), [id]);
-  useEffect(() => setMeta(null), [id]);
+  useEffect(() => {
+    setMeta(null);
+    // 本地存过的先显示，服务器的回来再替换
+    let live = true;
+    void stored<RunDetail>(`run:${id}`).then((d) => live && d && setMeta((m) => m ?? d));
+    return () => { live = false; };
+  }, [id]);
+  const received = useRef<RunEvent[]>([]);
   useEffect(() => {
     setError(null);
     void refresh();
@@ -25,16 +33,26 @@ export function useRunBoard(id: string, round = 0) {
   // 先收历史，再接实时；运行结束时服务端发 complete
   useEffect(() => {
     setEvents([]);
+    received.current = [];
+    let live = true;
+    void stored<RunEvent[]>(`events:${id}`).then((cached) => {
+      if (live && cached?.length) setEvents((old) => merge(old, cached));
+    });
     const source = new EventSource(`/api/runs/${id}/events`);
     source.addEventListener("progress", (message) => {
       const entry = JSON.parse((message as MessageEvent).data) as RunEvent;
-      setEvents((old) => (old.some((e) => e.seq === entry.seq) ? old : [...old, entry]));
+      received.current.push(entry);
+      setEvents((old) => merge(old, [entry]));
     });
     source.addEventListener("complete", () => {
       source.close();
-      void refresh();
+      // 收齐了：已交付的运行把全部事件存本地，下次打开不用等事件流
+      void refresh().then(() => keep(`events:${id}`, received.current));
     });
-    return () => source.close();
+    return () => {
+      live = false;
+      source.close();
+    };
   }, [id, refresh, round]);
 
   const terminal = meta ? TERMINAL.includes(meta.status) : false;
@@ -64,4 +82,11 @@ export function useRunBoard(id: string, round = 0) {
   const structured = events.length === 0 || events.some((e) => e.ag);
 
   return { meta, events, error, terminal, replay, duration, state, clockNow, elapsed, structured, refresh };
+}
+
+/** 合并两批事件：按序号去重、排序。 */
+function merge(old: RunEvent[], more: RunEvent[]): RunEvent[] {
+  const fresh = more.filter((e) => !old.some((o) => o.seq === e.seq));
+  if (!fresh.length) return old;
+  return [...old, ...fresh].sort((a, b) => a.seq - b.seq);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type NodeOutput } from "../api";
+import { stored } from "../runCache";
 import { FigureImage } from "./FigureImage";
 
 /** 看板卡片的节点 ID → Tab 2 编号树里对应的节点（后端按卡片 id 登记在每一行上）。 */
@@ -37,6 +38,9 @@ export function OutputTree({
 
   useEffect(() => {
     let current = true;
+    void stored<{ nodes: NodeOutput[] }>(`outputs:${runId}`).then((d) => {
+      if (current && d) setNodes((n) => n ?? d.nodes);
+    });
     api
       .outputs(runId)
       .then((data) => {

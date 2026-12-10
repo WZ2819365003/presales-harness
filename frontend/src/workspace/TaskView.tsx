@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { api, type EditPlan, type Intake, type RunDetail, type RunVersion } from "../api";
+import { stored } from "../runCache";
 import { clock } from "../demo/replay";
 import { liveState, type LiveState } from "../run/live";
 import { filesAtCursor, replayFrames } from "../flowtree/boardReplay";
@@ -184,8 +185,8 @@ function TaskFrame({
         </TabsList>
         {toolbar}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <TabsContent value="board" className="h-full">{board}</TabsContent>
-          {/* 上下文和成品打开任务就挂上、切走也不卸：后台先加载好，点开即看 */}
+          {/* 三个标签打开任务就都挂上、切走也不卸：后台先加载好，切回来不重新渲染 */}
+          <TabsContent value="board" forceMount className="h-full data-[state=inactive]:hidden">{board}</TabsContent>
           <TabsContent value="context" forceMount className="pb-28 data-[state=inactive]:hidden">{context}</TabsContent>
           <TabsContent value="result" forceMount className="pb-28 data-[state=inactive]:hidden">{result}</TabsContent>
         </div>
@@ -353,6 +354,9 @@ function RunTask({ id }: { id: string }) {
   const finishedDrafts = Object.values(board.state.sections).reduce((sum, s) => sum + s.drafts.length, 0);
   useEffect(() => {
     let active = true;
+    void stored<Record<string, Record<number, string>>>(`drafts:${id}`).then((d) => {
+      if (active && d) setFiles((f) => (Object.keys(f).length ? f : d));
+    });
     const timer = window.setTimeout(() => {
       api.draftFiles(id).then((result) => { if (active) setFiles(result); }).catch(() => {});
     }, 100);

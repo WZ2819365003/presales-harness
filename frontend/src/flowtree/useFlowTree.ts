@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { keep, stored } from "../runCache";
 import { emptyReplica, receive, type Envelope, type Replica } from "./core";
 
 export type FlowLink = "connecting" | "live" | "complete" | "missing" | "retrying";
@@ -28,6 +29,11 @@ export function useFlowTree(id: string | null, view: "execution" | "business" = 
     setLink("connecting");
     let source: EventSource | null = null;
     let closed = false;
+    // 本地存过的树先画出来（只用于显示）；服务器的快照到了照常替换
+    const key = `flow-${view}:${id}`;
+    void stored<Replica>(key).then((cached) => {
+      if (!closed && cached && current.current.seq < 0) setReplica(cached);
+    });
     let opened = 0;
     let heard = Date.now();
     let retry = 0;
@@ -68,6 +74,7 @@ export function useFlowTree(id: string | null, view: "execution" | "business" = 
       source.addEventListener("complete", () => {
         source?.close();
         setLink("complete");
+        if (current.current.state) keep(key, current.current);
       });
       source.addEventListener("missing", () => {
         // 还没有这棵树（历史运行，或刚建还没写入）：过一会儿再探，树建好了就接上
