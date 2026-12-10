@@ -70,7 +70,7 @@ function VersionChain({ id, shown, onShow }: { id: string; shown: string; onShow
                 className={`w-full rounded px-2 py-1 text-left transition-colors disabled:opacity-50 ${active ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted"}`}
               >
                 <span className="font-mono">v{r.version}</span>
-                <span className="ml-2 text-xs">{r.version === 1 ? "初稿" : r.word ? "修改稿" : "进行中"}</span>
+                <span className="ml-2 text-xs">{r.version === 1 ? "初稿" : r.word ? "修改稿" : r.status === "failed" ? "未完成" : "进行中"}</span>
                 {r.feedback && <span className="mt-0.5 block line-clamp-2 text-xs text-muted-foreground">{r.feedback}</span>}
               </button>
             </li>
@@ -82,7 +82,7 @@ function VersionChain({ id, shown, onShow }: { id: string; shown: string; onShow
 }
 
 /** 成品：交付的 Word 和这一轮的花费。 */
-function RunResult({ id, state: own }: { id: string; state: LiveState }) {
+function RunResult({ id, state: own, delivered, filename }: { id: string; state: LiveState; delivered?: boolean; filename?: string | null }) {
   const [shown, setShown] = useState(id);
   const [other, setOther] = useState<{ id: string; state: LiveState } | null>(null);
   useEffect(() => setShown(id), [id]);
@@ -99,7 +99,8 @@ function RunResult({ id, state: own }: { id: string; state: LiveState }) {
   // 文件名、字数、费用都跟着所选版本走；所选版本的数据还没取到时先显示当前这轮
   const state = shown !== id && other?.id === shown ? other.state : own;
   const viewing = shown === id || other?.id === shown ? shown : id;
-  if (own.run.status !== "finished") {
+  // 早期运行的事件流里没有收尾事件：以服务端的交付状态为准
+  if (own.run.status !== "finished" && !delivered) {
     return <Empty>{own.run.status === "error" ? `运行暂停：${own.run.error ?? ""}` : "写完、过闸之后，Word 会出现在这里。"}</Empty>;
   }
   const seconds = state.first && state.last ? (state.last - state.first) / 1000 : 0;
@@ -113,7 +114,7 @@ function RunResult({ id, state: own }: { id: string; state: LiveState }) {
   return (
     <div className="px-8 py-8">
       <VersionChain id={id} shown={shown} onShow={setShown} />
-      <div className="font-serif text-3xl font-semibold">{state.run.filename}</div>
+      <div className="font-serif text-3xl font-semibold">{state.run.filename ?? (viewing === id ? filename : null)}</div>
       <dl className="mt-6 grid max-w-2xl grid-cols-2 gap-x-10 gap-y-3 text-sm sm:grid-cols-5">
         {stats.map(([k, v]) => (
           <div key={k}>
@@ -363,8 +364,9 @@ function RunTask({ id }: { id: string }) {
   const steps = board.events.filter((e) => e.ag?.type === "STEP_FINISHED" || e.ag?.name === "plan.reused").length;
   const reviewing = meta?.status === "outline_review";
   const editing = meta?.status === "edit_review";
-  const tone = !meta ? "idle" : reviewing || editing ? "warn" : state.run.status === "finished" ? "ok" : state.run.status === "error" ? "error" : "live";
-  const label = !meta ? "读取中" : reviewing ? "待确认大纲" : editing ? "待确认修改单" : state.run.status === "finished" ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
+  const delivered = meta?.status === "delivered" || state.run.status === "finished";
+  const tone = !meta ? "idle" : reviewing || editing ? "warn" : delivered ? "ok" : state.run.status === "error" ? "error" : "live";
+  const label = !meta ? "读取中" : reviewing ? "待确认大纲" : editing ? "待确认修改单" : delivered ? "已交付" : state.run.status === "error" ? "已暂停" : "进行中";
   const title = (meta?.name ?? id) + (meta?.version && meta.version > 1 ? `（第 ${meta.version} 版）` : "");
   return (
     <TaskFrame
@@ -379,7 +381,7 @@ function RunTask({ id }: { id: string }) {
       setTab={setTab}
       board={tree ? <CanvasBoard runId={id} state={tree} sections={state.sections} files={files} detail={detail} /> : flow.link === "missing" ? <RunBoardView id={id} board={board} /> : <Empty>正在读取运行看板……</Empty>}
       context={<OutputTree runId={id} focus={selected} refresh={`${state.run.status}|${meta?.stages.map(s => s.status).join() ?? ""}|${saved}|${drawn}|${steps}`} />}
-      result={meta ? <RunResult id={id} state={state} /> : null}
+      result={meta ? <RunResult id={id} state={state} delivered={meta.status === "delivered"} filename={meta.filename} /> : null}
       footer={reviewing
         ? <OutlineAnswer id={id} onSent={() => setRound((r) => r + 1)} />
         : editing
