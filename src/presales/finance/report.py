@@ -252,6 +252,14 @@ def _basis(text: Any) -> str:
     return text
 
 
+_ANY_REF = re.compile(r"(?<![A-Za-z0-9])P\d+\s*(?:公开参考)?")
+
+
+def _plain_basis(text: Any) -> str:
+    """情景依据写进成品：去掉参考编号和括号里重复的“公开参考”。"""
+    return _ANY_REF.sub("", str(text)).replace("（公开参考，", "（").replace("“”", "")
+
+
 def _shown(param: Mapping[str, Any]) -> tuple[str, str]:
     """取值和单位写进成品：比例（单位“1”）写成百分数。"""
     value, unit = param["取值"], str(param.get("单位") or "")
@@ -427,8 +435,8 @@ def _scenario_layers(record: Mapping[str, Any], tier: str) -> list[str]:
             "情景假设",
             "客户尚未提供的数据按公开参考或工程经验设定低、中、高三档，情景假设如下表所示。",
             ("参数", "低", "中", "高", "单位", "设定依据"),
-            [(a["标签"], _num(a["低"]), _num(a["中"]), _num(a["高"]), a["单位"], a["依据"])
-             for a in case["假设"]],
+            [(a["标签"], _num(a["低"]), _num(a["中"]), _num(a["高"]), a["单位"],
+              _plain_basis(a["依据"])) for a in case["假设"]],
             "情景值不是本项目实际数据，只用于判断投资在什么条件下可行，正式测算待客户数据补齐后复算。",
         ))  # fmt: skip
     parts.append(_table(
