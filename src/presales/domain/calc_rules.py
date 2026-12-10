@@ -57,13 +57,23 @@ _plain = plain
 
 
 _QUOTED = re.compile(r"[“\"「『]([^”\"」』]{4,})[”\"」』]")
-_LEAD = re.compile(r"^\s*(原文|出处|摘录|资料)\s*[:：]\s*")
+_LEAD = re.compile(r"^\s*[^：:“\"「『]{0,16}?(原文|出处|摘录|资料)[^：:“\"「『]{0,6}[:：]\s*")
+_CLAUSE = re.compile(r"[。；;！？!?\n]+")
+_EDGE = "。；;，,、：: "
 
 
 def quote_texts(text: str) -> list[str]:
-    """从“出处”里取出原文摘录：AI 常写成 原文：“……”，引号里的才是要核对的原句。"""
-    inner = _QUOTED.findall(text)
-    return inner or [_LEAD.sub("", text).strip()]
+    """从“出处”里取出原文摘录：AI 常写成 原文：“……”，引号里的才是要核对的原句。
+
+    没加引号时（如“客户资料S001原文：……”或直接抄原句），去掉开头的标签，按句号、分号拆成
+    分句逐句核对：原文里句末标点可能不同，整段比对会因一个标点对不上。
+    """
+    inner = [q.strip(_EDGE) for q in _QUOTED.findall(text)]
+    if inner:
+        return inner
+    body = _LEAD.sub("", text).strip()
+    clauses = [c.strip(_EDGE) for c in _CLAUSE.split(body)]
+    return [c for c in clauses if c] or [body]
 
 
 def written(value: float, quotes: list[str]) -> bool:
@@ -89,8 +99,7 @@ def quote_supports(value: float, quote: str, source: str) -> bool:
         return False
     if value == 0:  # 0（如“没有储能”）不要求引文里有数，但引文要真出自资料，且不是“待定”
         return not any(word in snippet for word in _UNDECIDED)
-    for raw in _NUMBER.findall(snippet):
-        number = float(raw.replace(",", ""))
+    for number in _numbers(snippet):
         if any(abs(number * scale - value) <= 1e-6 * max(1.0, abs(value)) for scale in _SCALES):
             return True
     return False
@@ -117,8 +126,15 @@ def _arith(node: ast.AST) -> float:
     raise ValueError("推导式只能用数字和加减乘除")
 
 
+_TENTHS = re.compile(r"([一二两三四五六七八九])成")
+_DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"两": 2}
+
+
 def _numbers(text: str) -> list[float]:
-    return [float(raw.replace(",", "")) for raw in _NUMBER.findall(_plain(text))]
+    """文字里的数：阿拉伯数字，加上“七成”这类成数（折成 0.7）。"""
+    plain = _plain(text)
+    found = [float(raw.replace(",", "")) for raw in _NUMBER.findall(plain)]
+    return found + [_DIGITS[c] / 10 for c in _TENTHS.findall(plain)]
 
 
 def derivation_supports(value: float, quotes: Sequence[str], formula: str, source: str) -> bool:

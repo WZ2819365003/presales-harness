@@ -475,3 +475,51 @@ def test_partial_modes_never_claim_project_npv(work):
     assert "未计入一次性投资上限" in text and "不按零计" in text
     assert "净现值（万元）" not in text and "基准情景净现值" not in text
     assert "固定运维" in text or "运营" in text
+
+
+def test_unquoted_source_label_and_chinese_tenths_are_read():
+    """出处没加引号（带“客户资料X原文：”标签、句末标点和原文不同）、“七成”这类成数：照样核对。"""
+    source = "每月报废 3.5 万元，预计能降七成；仓库有 4 个人可以减到 1 个。"
+    answers = {
+        "loss": {"取值": 35000, "出处": "客户资料S001原文：每月报废 3.5 万元，预计能降七成。"},
+        "rate": {"取值": 0.7, "出处": "每月报废 3.5 万元，预计能降七成"},
+        "staff": {"取值": 4, "出处": "仓库有 4 个人可以减到 1 个。"},
+        "fake": {"取值": 9, "出处": "客户资料原文：仓库有 9 个人。"},
+    }
+    params = [{"参数ID": k, "来源层": "L3"} for k in answers]
+    taken, missing = calc_rules.check_scale(params, answers, source)
+    assert set(taken) == {"loss", "rate", "staff"}
+    assert [m["参数ID"] for m in missing] == ["fake"], "原文里没有的数照样不收"
+
+
+def test_monthly_amount_times_twelve_becomes_a_yearly_flow(work):
+    item = {
+        "名称": "报废减少",
+        "类": "收益",
+        "expr": "monthly_loss * 12 * cut_rate",
+        "参数": [
+            {"参数ID": "monthly_loss", "标签": "每月报废", "单位": "元/月", "来源层": "L3"},
+            {"参数ID": "cut_rate", "标签": "下降比例", "单位": "1", "来源层": "L2"},
+        ],
+    }
+    answer = {
+        "参数": {"monthly_loss": _quote(35000, "每月报废 3.5 万元"), "cut_rate": _assume(0.7)},
+        "新增项": [item], "收益爬坡": [1], "爬坡依据": "x",
+    }  # fmt: skip
+    _, record = calc_model.build(
+        work, "中版", {"rows": (), "answer": answer, "source": "每月报废 3.5 万元。"}
+    )
+    assert [(r["名称"], r["金额"]) for r in record["计入"]] == [("报废减少", 294000.0)]
+
+
+def test_twelve_without_a_monthly_unit_is_left_alone():
+    from presales.scenario.calc_catalog import _calendar
+
+    assert _calendar("a * 12", [{"单位": "元"}]) == ("a * 12", [])
+
+
+def test_outline_file_drops_quoted_customer_speech():
+    from presales.scenario.template import _QUOTED_SPEECH
+
+    text = _QUOTED_SPEECH.sub("客户关切", "回答院长“值多少钱、值不值得干”，给出建议。")
+    assert "值不值" not in text and text.endswith("给出建议。")

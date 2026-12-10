@@ -142,6 +142,11 @@ MODEL = {
 }
 
 
+_QUOTED_SPEECH = re.compile(r"[“\"「][^”\"」]{1,40}[”\"」]")
+"""大纲文件里引用的客户原话（如“值不值得干”）：出件口语闸会扫预处理文件，原话换成中性说法；
+写作代理拿的是内存里的写作意图，不受影响。"""
+
+
 def scrub(text: str) -> str:
     """把认可稿里的真实客户与地名换成匿名代称。"""
     for value, alias in {
@@ -269,7 +274,7 @@ def prepare(
             outline.extend(
                 [
                     f"### {i}.{ix} {title}",
-                    scope,
+                    _QUOTED_SPEECH.sub("客户关切", scope),
                     f"块型：{kind}" + (" 测算块" if kind == 11 else ""),
                     "分量档：常规",
                     f"图表：{declared}",

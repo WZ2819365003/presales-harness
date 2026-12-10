@@ -275,6 +275,8 @@ def _added_item(
         for p in declared
         if str(p["参数ID"]) not in known
     ]
+    expr, calendar = _calendar(expr, params)
+    params += calendar
     kind = str(item.get("类") or "收益")
     if kind not in ADDED_KINDS:
         return None, f"类别要是 {'、'.join(ADDED_KINDS)} 之一"
@@ -287,6 +289,40 @@ def _added_item(
         clean["折旧年限参数"] = life
         clean["expr"] = _undo_annualize(expr, life)
     return clean, ""
+
+
+_PERIODS = (  # (公式里的常数, 参数单位的分母, 换算参数)
+    (12, ("月",), {"参数ID": "months_per_year", "标签": "每年月数", "单位": "月/年"}),
+    (365, ("日", "天"), {"参数ID": "days_per_year", "标签": "每年天数", "单位": "日/年"}),
+)
+
+
+def _calendar(expr: str, params: Sequence[Mapping[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """按月、按日的金额乘 12、365 折成年：给这个常数配上“月/年”“日/年”单位。
+
+    数值不变，只补单位，引擎才算得出“元/年”；公式里没有按月、按日计的参数时不动。
+    """
+    tree = ast.parse(expr, mode="eval")
+    units = [str(p.get("单位") or "") for p in params]
+    extra: list[dict[str, Any]] = []
+    for number, denominators, param in _PERIODS:
+        unit = next((u for u in units for d in denominators if u.endswith("/" + d)), None)
+        hits = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value == number]
+        if unit is None or not hits:
+            continue
+        name = param["参数ID"]
+        per = unit.rsplit("/", 1)[1]
+        tree = _Swap(number, name).visit(tree)
+        extra.append({**param, "单位": f"{per}/年", "来源层": "L1", "取值": number})
+    return (ast.unparse(tree) if extra else expr), extra
+
+
+class _Swap(ast.NodeTransformer):
+    def __init__(self, number: float, name: str) -> None:
+        self.number, self.name = number, name
+
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:  # noqa: N802 - ast 规定的方法名
+        return ast.Name(self.name, ast.Load()) if node.value == self.number else node
 
 
 def _undo_annualize(expr: str, life: str) -> str:
