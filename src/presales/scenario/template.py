@@ -319,6 +319,9 @@ def prepare(
         ("build_cost_model.py", ("compute",)),
         ("harness_run.py", ("run", "p3a")),
     ]
+    if planned is not None and not planned[0]["参数"]:
+        # 测算项全没取到参数：模型是空的，校验必报“缺参数”；照样算出空载荷，正文按缺口写
+        steps = [x for x in steps if x != ("build_cost_model.py", ("validate",))]
     for name, args in steps if finance else [x for x in steps if x[0] != "build_cost_model.py"]:
         result = harness.run_gate(work, name, *args)
         # 新口径有待补参数时 validate 退出码是 1（提示），照常往下算

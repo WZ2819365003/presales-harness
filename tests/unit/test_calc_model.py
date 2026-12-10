@@ -408,3 +408,36 @@ def test_formal_table_hides_reference_ids_and_shows_ratios_as_percent():
     )
     assert report._shown({"取值": 0.35, "单位": "1"}) == ("35%", "—")
     assert report._shown({"取值": 60, "单位": "台"}) == ("60", "台")
+
+
+def test_formula_symbols_count_units_and_self_annualized_investment(work):
+    """模型常写“×”、单位写“元/套”、投资项自己除以折旧年限：都按同一口径收下。"""
+    item = {
+        "名称": "变频改造投资",
+        "类": "投资",
+        "expr": "（blower_count × cabinet_price）÷ retrofit_years",
+        "折旧年限参数": "retrofit_years",
+        "参数": [
+            {"参数ID": "blower_count", "标签": "风机数", "单位": "台", "来源层": "L3"},
+            {"参数ID": "cabinet_price", "标签": "变频柜单价", "单位": "元/套", "来源层": "L1"},
+            {"参数ID": "retrofit_years", "标签": "折旧年限", "单位": "年", "来源层": "L2"},
+        ],
+    }
+    values = {
+        **PV_VALUES,
+        "blower_count": _quote(4, "储能规模待定"),
+        "cabinet_price": _assume(50000),
+        "retrofit_years": _assume(10),
+    }
+    source = SOURCE + "厂内有 4 台鼓风机。"
+    answer = {"参数": {**values, "blower_count": _quote(4, "厂内有 4 台鼓风机")},
+              "新增项": [item], "收益爬坡": [1], "爬坡依据": "试点"}  # fmt: skip
+    _, record = calc_model.build(work, "中版", {"rows": (), "answer": answer, "source": source})
+    assert [r["名称"] for r in record["计入"]] == ["变频改造投资"], record["未计入"]
+
+
+def test_nothing_parsable_still_builds_an_empty_model(work):
+    bad = {"名称": "x", "类": "收益", "expr": "a ** ", "参数": [{"参数ID": "a", "来源层": "L2"}]}
+    answer = {"参数": {}, "新增项": [bad], "收益爬坡": [1], "爬坡依据": "x"}
+    model, record = calc_model.build(work, "中版", {"rows": (), "answer": answer, "source": ""})
+    assert model["参数"] == [] and record["未计入"][0]["原因"] == "公式写不通"

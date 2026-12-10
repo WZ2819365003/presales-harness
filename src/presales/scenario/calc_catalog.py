@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,14 @@ def summary(catalogs: Sequence[Mapping[str, Any]]) -> str:
                     f"（适用：{row['适用场景']}{mutex}）"
                 )
     return "\n".join(lines)
+
+
+_COUNTS = re.compile(r"(?<![\u4e00-\u9fff])[套个只块组点支](?![\u4e00-\u9fff])")
+
+
+def count_unit(unit: Any) -> str:
+    """计数量词统一成“台”：台、套、个、只……都是件数，单位运算里要能相乘相加。"""
+    return _COUNTS.sub("台", str(unit or ""))
 
 
 def expr_names(expr: str) -> set[str]:
@@ -172,7 +181,7 @@ def build_model(  # noqa: PLR0913
             {
                 "参数ID": p["参数ID"],
                 "标签": p.get("标签") or p["参数ID"],
-                "单位": p.get("单位", ""),
+                "单位": count_unit(p.get("单位", "")),
                 "来源层": p.get("来源层", "L3"),
                 "取值": (values.get(p["参数ID"]) or {}).get("取值"),
                 "取值依据": (values.get(p["参数ID"]) or {}).get("出处", "待补"),
@@ -240,7 +249,7 @@ def _added_item(
     """AI 新增项的公式检查（底线 1 的一半）：公式能解析、没有裸数字、只用声明过的参数。"""
     if not isinstance(item, Mapping):
         return None, "格式不对"
-    expr = str(item.get("expr") or "").strip()
+    expr = calc_rules.normal_expr(str(item.get("expr") or ""))
     declared = [p for p in item.get("参数") or [] if isinstance(p, Mapping) and p.get("参数ID")]
     try:
         names = expr_names(expr)
@@ -276,7 +285,21 @@ def _added_item(
         if life not in ids | known:
             return None, "一次性投资要给折旧年限参数（参数ID，单位 年）"
         clean["折旧年限参数"] = life
+        clean["expr"] = _undo_annualize(expr, life)
     return clean, ""
+
+
+def _undo_annualize(expr: str, life: str) -> str:
+    """投资项写成“总额 / 折旧年限”时去掉这层除法：投资按一次性总额记，年化由引擎按折旧年限做。"""
+    tree = ast.parse(expr, mode="eval").body
+    if (
+        isinstance(tree, ast.BinOp)
+        and isinstance(tree.op, ast.Div)
+        and isinstance(tree.right, ast.Name)
+        and tree.right.id == life
+    ):
+        return ast.unparse(tree.left)
+    return expr
 
 
 def _side(kind: str) -> str:

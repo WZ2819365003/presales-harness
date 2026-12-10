@@ -24,6 +24,14 @@ FLOW_UNIT = "元/年"
 TOTAL_UNIT = "元"
 
 
+_OPERATORS = str.maketrans({"×": "*", "·": "*", "÷": "/", "−": "-", "–": "-", "＊": "*"})
+
+
+def normal_expr(expr: str) -> str:
+    """公式里的乘除号、全角括号统一成能解析的写法（模型常写“×”“÷”“（）”）。"""
+    return unicodedata.normalize("NFKC", str(expr)).translate(_OPERATORS).strip()
+
+
 def bare_numbers(expr: str) -> list[float]:
     """公式里不在常量表里的数字字面量（规模写成裸数字就是虚报的口子）。"""
     try:
@@ -125,7 +133,7 @@ def derivation_supports(value: float, quotes: Sequence[str], formula: str, sourc
     if not quotes or any(len(_plain(q)) < 4 or _plain(q) not in plain for q in quotes):  # noqa: PLR2004
         return False
     try:
-        tree = ast.parse(formula.replace("×", "*").replace("÷", "/"), mode="eval")
+        tree = ast.parse(normal_expr(formula), mode="eval")
         result = _arith(tree)
     except (SyntaxError, ValueError, ZeroDivisionError):
         return False
