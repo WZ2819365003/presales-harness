@@ -1,7 +1,7 @@
 """项目介绍：给 AI 客户端和新接手的人看的一页说明。
 
 同一份内容从三个入口给出：GET /api/about（不用登录）、presales about、MCP 工具 about_project。
-只写公开的用法和结构，不含账号、密钥、客户资料。
+只写公开的用法和结构，不含登录账号、密钥、客户资料。
 """
 
 from __future__ import annotations
@@ -53,6 +53,11 @@ ABOUT = """# 售前方案生成平台（presales）
 about_project、list_tasks、get_task、get_task_outputs、get_word_download_url、
 create_proposal（新方案）、revise_proposal（提修改意见）、get_revision_plan（看修改单）、
 confirm_revision（确认开改）。
+
+## 公开演示与联系
+
+- 在线演示：http://203.176.93.249:18085/ （只用来查看示例，请勿输入账号或真实资料。）
+- 演示反馈与合作：zhuowang541@gmail.com
 
 ## 规则
 

@@ -1,0 +1,25 @@
+# 只读演示入口。不把 API、数据库或 Redis 的端口挂到公网。
+services:
+  api:
+    networks: [default, demo_front]
+    environment:
+      PRESALES_DEMO_RUN_IDS: "${PRESALES_DEMO_RUN_IDS?请设置为已验收的演示编号；留空表示不公开任何运行}"
+  caddy:
+    networks: [demo_front]
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports: ["443:443"]
+    environment:
+      PRESALES_DEMO_HOST: "${PRESALES_DEMO_HOST:?请设置演示域名}"
+    volumes:
+      - ./src/deploy/cloud/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+
+networks:
+  demo_front: {}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}

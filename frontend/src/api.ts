@@ -208,9 +208,10 @@ export type AccountRow = { username: string; role: Role; created: string };
 export const auth = {
   /** 打开页面时核实浏览器里存的令牌还有没有效。 */
   restore: () =>
-    authStore.get().token
-      ? call<{ user: User | null }>("/api/auth/me").then((r) => authStore.restored(r.user), () => authStore.restored(null))
-      : Promise.resolve(authStore.restored(null)),
+    call<{ user: User | null; demo?: boolean }>("/api/auth/me").then(
+      (r) => authStore.restored(authStore.get().token ? r.user : null, r.demo === true),
+      () => authStore.restored(null),
+    ),
   login: (username: string, password: string) =>
     call<{ token: string; user: User }>("/api/auth/login", json("POST", { username, password })).then((r) => {
       authStore.signedIn(r.token, r.user);

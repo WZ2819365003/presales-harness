@@ -28,11 +28,13 @@ function Avatar({ name, admin }: { name: string; admin: boolean }) {
 
 /** 左下角：没登录显示“登录”；登录后是头像和菜单（命令行令牌、LLM 配置；管理员另有账号管理）。 */
 export function AccountCorner({ collapsed }: { collapsed: boolean }) {
-  const { user, ready, loginOpen } = useAuth();
+  const { user, ready, loginOpen, demo } = useAuth();
   const [panel, setPanel] = useState<Panel>(null);
   useEffect(() => {
     void auth.restore();
   }, []);
+
+  if (demo || !ready) return null;
 
   return (
     <div className={cn("border-t border-white/[0.06]", collapsed ? "flex justify-center py-3" : "p-3")}>
@@ -53,7 +55,7 @@ export function AccountCorner({ collapsed }: { collapsed: boolean }) {
             <>
               <span className="min-w-0 flex-1 text-left">
                 <span className="block text-foreground">登录</span>
-                <span className="block text-[11px] text-muted-foreground">没登录只能看管理员的任务</span>
+                <span className="block text-[11px] text-muted-foreground">不登录也能查看公开示例</span>
               </span>
               <LogIn className="size-4 text-muted-foreground" />
             </>
@@ -154,7 +156,7 @@ function LoginDialog({ open }: { open: boolean }) {
     <Dialog open={open} onOpenChange={(o) => !o && authStore.closeLogin()}>
       <DialogContent>
         <DialogTitle>登录工作台</DialogTitle>
-        <DialogDescription>登录后可以提交方案、确认开写和续跑。不登录也能看所有回放。</DialogDescription>
+        <DialogDescription>登录后可以提交方案、确认开写和续跑。不登录也能看公开回放。</DialogDescription>
         <form onSubmit={submit} className="mt-5 space-y-4">
           <label className="block text-[13px]">
             账号

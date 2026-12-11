@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 把某个版本部署到天翼云（对外端口 18085）。在 MacBook 上运行，全程经 Mini 跳转：
+# 把某个版本部署到天翼云（默认仅回环，有单独的 HTTPS 演示模式）。在 MacBook 上运行，全程经 Mini 跳转：
 #   deploy/cloud/deploy.sh v0.0.6 [opencode-linux-x64-2.4.3.tar.gz]
 # - 代码取自 Mini 上仓库的这个引用（先 git push mini），用 git archive 导出，不带 .env 和本地数据；
 # - OpenCode Linux 版第一次要给出 tar.gz（GitHub v2.4.3 的 opencode-linux-x64.tar.gz），之后缓存在云上；
@@ -34,7 +34,7 @@ while :; do
   sleep 30
   state=$(cloud "cat ~/presales/deploy.status" 2>/dev/null || echo unreachable)
   case $state in
-    ok) cloud "tail -8 ~/presales/deploy.log"; echo "完成：http://203.176.93.249:18085"; exit 0 ;;
+    ok) cloud "tail -8 ~/presales/deploy.log"; echo "应用已启动；HTTPS 模式仍需按部署手册从外网独立验收。"; exit 0 ;;
     failed) cloud "grep -n 'ERROR\|error:' ~/presales/deploy.log | tail -15"; echo "失败，完整日志在云上 ~/presales/deploy.log" >&2; exit 1 ;;
     *) echo "$(date +%H:%M:%S) $state：$(cloud "grep -E '^#[0-9]+ \\[' ~/presales/deploy.log | tail -1 | cut -c1-90" 2>/dev/null)" ;;
   esac

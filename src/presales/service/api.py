@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -326,6 +326,7 @@ def _intake(deps: StageDeps, intake_id: str) -> dict[str, Any]:
 
 def _intake_view(state: dict[str, Any]) -> dict[str, Any]:
     """给网页看的整理单：加上还待确认的条目，以及还没变成事实的原文段落编号。"""
+    state = {k: v for k, v in state.items() if k != "owner"}
     inputs = input_nodes(state)
     state = {**state, "input_nodes": inputs, "canvas_tree": intake_canvas(inputs)}
     draft = state.get("draft")
@@ -374,6 +375,14 @@ def create_app(services: Services) -> FastAPI:
     app = FastAPI(title="售前方案平台 API", version="0.1.0", lifespan=lifespan)
     deps = services.deps
     people = services.accounts or Accounts(deps.db)
+    demo_ids = os.environ.get("PRESALES_DEMO_RUN_IDS")
+    published = (
+        None
+        if demo_ids is None
+        else frozenset(
+            rid for value in demo_ids.split(",") if is_run_dir_name(rid := value.strip())
+        )
+    )
     mount_auth(app, people, vault=Vault.beside(deps.settings.projects_dir))
     holder["mcp"], mcp_app = build_mcp(app)
     app.router.routes.extend(mcp_app.routes)
@@ -394,26 +403,57 @@ def create_app(services: Services) -> FastAPI:
     def viewer(request: Request) -> Viewer:
         return Viewer(getattr(request.state, "user", None), people.admins())
 
+    def demo_scope(who: Viewer) -> frozenset[str] | None:
+        return published if who.user is None else None
+
+    def run_visible(who: Viewer, run_id: str, owner: str | None) -> bool:
+        scope = demo_scope(who)
+        return run_id in scope if scope is not None else who.sees(owner)
+
+    def intake_visible(who: Viewer, state: dict[str, Any]) -> bool:
+        scope = demo_scope(who)
+        return state.get("run_id") in scope if scope is not None else who.sees(state.get("owner"))
+
     def seen_dir(request: Request, run_id: str, *, edit: bool = False) -> Path:
-        """运行目录；看不到（或改不了）的一律当不存在，不透露有没有这轮。"""
+        """运行目录；看不到（或改不了）的一律当不存在。"""
         path = _run_dir(services, run_id)
         owner = read_json(path / "status.json").get("owner")
         who = viewer(request)
-        if not (who.edits(owner) if edit else who.sees(owner)):
+        if not (who.edits(owner) if edit else run_visible(who, run_id, owner)):
             raise HTTPException(404, "运行不存在。")
         return path
 
-    def seen_intake(request: Request, intake_id: str, *, edit: bool = False) -> dict[str, Any]:
+    def editable_run(request: Request, run_id: str) -> Path:
+        return seen_dir(request, run_id, edit=True)
+
+    def intake_access(request: Request, intake_id: str, *, edit: bool = False) -> dict[str, Any]:
         state = _intake(deps, intake_id)
         who = viewer(request)
-        if not (who.edits(state.get("owner")) if edit else who.sees(state.get("owner"))):
+        if not (who.edits(state.get("owner")) if edit else intake_visible(who, state)):
             raise HTTPException(404, "整理单不存在。")
         return state
 
+    def seen_intake(request: Request, intake_id: str) -> dict[str, Any]:
+        return intake_access(request, intake_id)
+
+    def editable_intake(request: Request, intake_id: str) -> dict[str, Any]:
+        return intake_access(request, intake_id, edit=True)
+
     def check_flow(request: Request, flow_id: str) -> None:
-        """运行的容器树按运行的可见性；模拟工作流之类没有运行目录的不管。"""
-        if is_run_dir_name(flow_id) and (deps.settings.projects_dir / flow_id).is_dir():
+        """公开演示只提供明确发布的运行，其他场景保留非运行探针。"""
+        if demo_scope(viewer(request)) is not None or (
+            is_run_dir_name(flow_id) and (deps.settings.projects_dir / flow_id).is_dir()
+        ):
             seen_dir(request, flow_id)
+
+    def require_admin(request: Request) -> None:
+        user = getattr(request.state, "user", None)
+        if user is None or not user.admin:
+            raise HTTPException(403, "运行诊断只有管理员能看。")
+
+    read_run = Depends(seen_dir)
+    write_run = Depends(editable_run)
+    read_intake = Depends(seen_intake)
 
     def prepare_run(
         body: RunIn,
@@ -472,7 +512,10 @@ def create_app(services: Services) -> FastAPI:
     def list_runs(request: Request) -> list[dict[str, Any]]:
         who = viewer(request)
         query = select(Run).order_by(Run.created_at.desc()).limit(_LIST_LIMIT)
-        if who.user is None or not who.user.admin:
+        scope = demo_scope(who)
+        if scope is not None:
+            query = query.where(Run.id.in_(scope))
+        elif who.user is None or not who.user.admin:
             mine = [who.user.username] if who.user else []
             query = query.where(or_(Run.owner.is_(None), Run.owner.in_([*who.admins, *mine])))
         with deps.db() as session:
@@ -489,15 +532,16 @@ def create_app(services: Services) -> FastAPI:
                     "status": r.status,
                     "created": r.created_at.isoformat(),
                     "experiment": r.experiment,
-                    "owner": r.owner,
                 }
                 for r in rows
             ]
 
     @app.get("/api/runs/{run_id}")
-    def detail(run_id: str, request: Request) -> dict[str, Any]:
-        run_dir = seen_dir(request, run_id)
+    def detail(run_id: str, request: Request, run_dir: Path = read_run) -> dict[str, Any]:
         job = read_archive(run_dir)
+        user = getattr(request.state, "user", None)
+        if user is None or user.username != job.get("owner"):
+            job.pop("owner", None)
         job["cost"] = {
             "estimate": (job.get("estimate") or {}).get("yuan"),
             "spent": Ledger(run_dir / "workspace").spent(),
@@ -522,7 +566,7 @@ def create_app(services: Services) -> FastAPI:
         jobs = {}
         for status in deps.settings.projects_dir.glob("*/status.json"):
             job = read_json(status)
-            if who.sees(job.get("owner")):
+            if run_visible(who, status.parent.name, job.get("owner")):
                 jobs[status.parent.name] = job
         root, hops = run_id, 0
         while (jobs.get(root) or {}).get("parent_run") in jobs and hops < _MAX_VERSIONS:
@@ -548,15 +592,13 @@ def create_app(services: Services) -> FastAPI:
         ]
         return sorted(rows, key=lambda r: (r["version"], str(r["created"] or "")))
 
-    @app.get("/api/runs/{run_id}/versions")
+    @app.get("/api/runs/{run_id}/versions", dependencies=[Depends(seen_dir)])
     def versions(run_id: str, request: Request) -> list[dict[str, Any]]:
         """同一份方案的各版：版本号、状态、修改意见。没跑完的尝试也列出，但不算正式版本。"""
-        seen_dir(request, run_id)
         return family(request, run_id)
 
     @app.get("/api/runs/{run_id}/board-replay")
-    def replay_board(run_id: str, request: Request) -> dict[str, Any]:
-        run_dir = seen_dir(request, run_id)
+    def replay_board(run_dir: Path = read_run) -> dict[str, Any]:
         job = read_archive(run_dir)
         if job["status"] not in TERMINAL:
             raise HTTPException(409, "本轮结束后可以回放。")
@@ -566,8 +608,8 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(422, str(error)) from error
 
     @app.get("/api/runs/{run_id}/draft-files")
-    def draft_files(run_id: str, request: Request) -> dict[str, dict[int, str]]:
-        logs = seen_dir(request, run_id) / "workspace/logs"
+    def draft_files(run_dir: Path = read_run) -> dict[str, dict[int, str]]:
+        logs = run_dir / "workspace/logs"
         files: dict[str, dict[int, str]] = {}
         for path in logs.glob("section-*-attempt-*.md"):
             match = re.fullmatch(r"section-([\w-]+)-attempt-(\d+)\.md", path.name)
@@ -576,16 +618,14 @@ def create_app(services: Services) -> FastAPI:
         return files
 
     @app.get("/api/runs/{run_id}/outputs")
-    def node_outputs(run_id: str, request: Request) -> dict[str, Any]:
+    def node_outputs(run_id: str, run_dir: Path = read_run) -> dict[str, Any]:
         """工作台 Tab 2：编号节点树和各节点最终原文，从账本 node_outputs 表读。
 
         老运行还没有这张表的数据时，从运行目录补登一次再读。
         """
-        seen_dir(request, run_id)
         with deps.db() as session:
             rows = load_outputs(session, run_id)
         if not rows:
-            run_dir = _run_dir(services, run_id)
             with deps.db.begin() as session:
                 if session.get(Run, run_id) is not None:
                     sync_outputs(session, run_id, run_dir)
@@ -601,9 +641,8 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/runs/{run_id}/node-context/{node_id}")
     def node_context(
-        run_id: str, node_id: str, request: Request, draft: int | None = None
+        node_id: str, draft: int | None = None, run_dir: Path = read_run
     ) -> dict[str, Any]:
-        run_dir = seen_dir(request, run_id)
         logs = run_dir / "workspace/logs"
         key = node_id.removeprefix("sec:")
         records: list[dict[str, str]] = []
@@ -656,11 +695,12 @@ def create_app(services: Services) -> FastAPI:
         return {"records": records, "output": output}
 
     @app.post("/api/runs/{run_id}/retry", status_code=202)
-    def retry(run_id: str, request: Request, body: RetryIn | None = None) -> dict[str, Any]:
+    def retry(
+        run_id: str, body: RetryIn | None = None, run_dir: Path = write_run
+    ) -> dict[str, Any]:
         budget = body.budget_yuan if body else None
         feedback = body.feedback if body else None
         dropped = body.dropped if body else []
-        run_dir = seen_dir(request, run_id, edit=True)
         token = body.plan_token if body else None
         if token and token != _plan_token(run_dir / "workspace" / edit_rules.SAVED):
             raise HTTPException(409, "修改单已经变了；请重新查看修改单，再请用户确认。")
@@ -671,9 +711,8 @@ def create_app(services: Services) -> FastAPI:
         services.enqueue(run_id)
         return {"id": run_id, "status": job["status"]}
 
-    @app.post("/api/runs/{run_id}/edits", status_code=202)
+    @app.post("/api/runs/{run_id}/edits", status_code=202, dependencies=[Depends(editable_run)])
     def submit_edit(run_id: str, body: EditIn, request: Request) -> dict[str, Any]:
-        seen_dir(request, run_id, edit=True)
         rows = family(request, run_id)
         busy = [r for r in rows if r["version"] > 1 and r["status"] not in (DELIVERED, FAILED)]
         if busy:
@@ -708,8 +747,7 @@ def create_app(services: Services) -> FastAPI:
         }
 
     @app.get("/api/runs/{run_id}/edit-plan")
-    def edit_plan(run_id: str, request: Request) -> dict[str, Any]:
-        run_dir = seen_dir(request, run_id)
+    def edit_plan(run_dir: Path = read_run) -> dict[str, Any]:
         path = run_dir / "workspace" / edit_rules.SAVED
         if not path.is_file():
             raise HTTPException(404, "这一轮还没有修改单。")
@@ -717,27 +755,24 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/runs/{run_id}/events")
     def events(
-        run_id: str,
-        request: Request,
         after: int = -1,
         last_event_id: str | None = Header(default=None),
+        run_dir: Path = read_run,
     ) -> StreamingResponse:
         if last_event_id and last_event_id.isdigit():
             after = max(after, int(last_event_id))
-        run_dir = seen_dir(request, run_id)
         return StreamingResponse(
             _stream(run_dir, after),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
-    @app.get("/api/flows/{flow_id}/snapshot")
+    @app.get("/api/flows/{flow_id}/snapshot", dependencies=[Depends(check_flow)])
     def flow_snapshot(
-        flow_id: str, request: Request, view: Literal["execution", "business"] = "execution"
+        flow_id: str, view: Literal["execution", "business"] = "execution"
     ) -> dict[str, Any]:
         if not deps.settings.probe_enabled:
             raise HTTPException(503, "实时运行探针已关闭。")
-        check_flow(request, flow_id)
         catch_up(deps.db, flow_id)
         found = flow_store.snapshot(deps.db, flow_id)
         if found is None:
@@ -746,13 +781,12 @@ def create_app(services: Services) -> FastAPI:
             return BusinessView(_run_dir(services, flow_id)).render(found)
         return found
 
-    @app.get("/api/flows/{flow_id}/stream")
+    @app.get("/api/flows/{flow_id}/stream", dependencies=[Depends(check_flow)])
     def flow_stream(
-        flow_id: str, request: Request, view: Literal["execution", "business"] = "execution"
+        flow_id: str, view: Literal["execution", "business"] = "execution"
     ) -> StreamingResponse:
         if not deps.settings.probe_enabled:
             raise HTTPException(503, "实时运行探针已关闭。")
-        check_flow(request, flow_id)
         business = BusinessView(_run_dir(services, flow_id)) if view == "business" else None
         return StreamingResponse(
             _flow_stream(services, flow_id, business),
@@ -777,23 +811,24 @@ def create_app(services: Services) -> FastAPI:
 
     @app.get("/api/intakes")
     def list_intakes(request: Request) -> list[dict[str, Any]]:
-        return intake_flow.recent(deps.settings, visible=viewer(request).sees)
+        who = viewer(request)
+        return intake_flow.recent(deps.settings, visible=lambda state: intake_visible(who, state))
 
     @app.get("/api/intakes/{intake_id}")
-    def get_intake(intake_id: str, request: Request) -> dict[str, Any]:
-        return _intake_view(seen_intake(request, intake_id))
+    def get_intake(state: dict[str, Any] = read_intake) -> dict[str, Any]:
+        return _intake_view(state)
 
-    @app.put("/api/intakes/{intake_id}/roles")
-    def set_roles(intake_id: str, body: RolesIn, request: Request) -> dict[str, Any]:
-        seen_intake(request, intake_id, edit=True)
+    @app.put("/api/intakes/{intake_id}/roles", dependencies=[Depends(editable_intake)])
+    def set_roles(intake_id: str, body: RolesIn) -> dict[str, Any]:
         try:
             return _intake_view(intake_flow.set_roles(deps.settings, intake_id, body.roles))
         except intake_flow.IntakeStateError as error:
             raise HTTPException(409, str(error)) from error
 
-    @app.post("/api/intakes/{intake_id}/draft", status_code=202)
+    @app.post(
+        "/api/intakes/{intake_id}/draft", status_code=202, dependencies=[Depends(editable_intake)]
+    )
     def start_draft(intake_id: str, body: DraftIn, request: Request) -> dict[str, Any]:
-        seen_intake(request, intake_id, edit=True)
         user = request.state.user
         cassette = None
         if body.cassette:
@@ -817,18 +852,18 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(503, "整理任务未成功入队，请重试。") from error
         return {"id": intake_id, "status": state["status"]}
 
-    @app.put("/api/intakes/{intake_id}/draft")
-    def edit_draft(intake_id: str, body: Draft, request: Request) -> dict[str, Any]:
-        seen_intake(request, intake_id, edit=True)
+    @app.put("/api/intakes/{intake_id}/draft", dependencies=[Depends(editable_intake)])
+    def edit_draft(intake_id: str, body: Draft) -> dict[str, Any]:
         try:
             state = intake_flow.update_draft(deps.settings, intake_id, body)
         except intake_flow.IntakeStateError as error:
             raise HTTPException(409, str(error)) from error
         return _intake_view(state)
 
-    @app.post("/api/intakes/{intake_id}/confirm", status_code=202)
+    @app.post(
+        "/api/intakes/{intake_id}/confirm", status_code=202, dependencies=[Depends(editable_intake)]
+    )
     def confirm_intake(intake_id: str, body: ConfirmIn, request: Request) -> dict[str, Any]:
-        seen_intake(request, intake_id, edit=True)
         user = request.state.user
 
         def prepare(scenario: dict[str, Any], run_id: str, attach: Callable[[Path], None]) -> None:
@@ -850,8 +885,7 @@ def create_app(services: Services) -> FastAPI:
         return scale_view(read_json(deps.settings.length_ruler), config.length, config.figures)
 
     @app.get("/api/runs/{run_id}/download")
-    def download(run_id: str, request: Request) -> Response:
-        run_dir = seen_dir(request, run_id)
+    def download(request: Request, run_dir: Path = read_run) -> Response:
         filename = RunFiles(run_dir).load().get("filename")
         word = run_dir / "交付" / str(filename)
         if not filename or not word.is_file():
@@ -865,11 +899,11 @@ def create_app(services: Services) -> FastAPI:
         return FileResponse(word, media_type=_DOCX, filename=word.name, headers=headers)
 
     @app.get("/api/runs/{run_id}/figures/{slot}")
-    def figure(run_id: str, slot: str, request: Request) -> FileResponse:
+    def figure(slot: str, run_dir: Path = read_run) -> FileResponse:
         """一张已生成的图（运行中生成一张就能取一张）；权限同任务可见性。"""
         if not re.fullmatch(r"[\w-]{1,24}", slot):
             raise HTTPException(404, "没有这个图位。")
-        folder = seen_dir(request, run_id) / "workspace/project/素材库/AI生图"
+        folder = run_dir / "workspace/project/素材库/AI生图"
         record = folder / f"fig{slot}.json"
         name = str(read_json(record).get("filename") or "") if record.is_file() else ""
         path = folder / name
@@ -877,13 +911,10 @@ def create_app(services: Services) -> FastAPI:
             raise HTTPException(404, "这张图还没生成。")
         return FileResponse(path, headers={"Cache-Control": "no-store"})
 
-    @app.get("/api/runs/{run_id}/diagnosis")
-    def diagnosis(run_id: str, request: Request) -> dict[str, str]:
+    @app.get("/api/runs/{run_id}/diagnosis", dependencies=[Depends(require_admin)])
+    def diagnosis(run_dir: Path = read_run) -> dict[str, str]:
         """运行诊断报告（稿次、退改原因、篇幅对照）：内部复盘用，只给管理员看。"""
-        user = getattr(request.state, "user", None)
-        if user is None or not user.admin:
-            raise HTTPException(403, "运行诊断只有管理员能看。")
-        report = seen_dir(request, run_id) / "诊断" / "运行诊断.md"
+        report = run_dir / "诊断" / "运行诊断.md"
         if not report.is_file():
             raise HTTPException(404, "这轮还没有诊断报告。")
         return {"markdown": report.read_text(encoding="utf-8")}

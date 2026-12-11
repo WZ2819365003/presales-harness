@@ -436,16 +436,16 @@ def confirm(
 
 
 def recent(
-    settings: Settings, limit: int = 30, visible: Callable[[str | None], bool] | None = None
+    settings: Settings, limit: int = 30, visible: Callable[[dict[str, Any]], bool] | None = None
 ) -> list[dict[str, Any]]:
-    """最近的整理单（新的在前），只给列表需要的字段；visible 按发起人过滤（看不到的不列）。"""
+    """最近的整理单（新的在前），只给列表需要的字段；visible 按记录可见性过滤（看不到的不列）。"""
     if not settings.intakes_dir.is_dir():
         return []
     rows = []
     for folder in sorted(settings.intakes_dir.iterdir(), reverse=True):
         if is_intake_id(folder.name) and (folder / "intake.json").is_file():
             state = read_json(folder / "intake.json")
-            if visible is not None and not visible(state.get("owner")):
+            if visible is not None and not visible(state):
                 continue
             name = (state.get("draft") or {}).get("name") or ""
             rows.append(
@@ -459,7 +459,6 @@ def recent(
                     "auto_run": state.get("auto_run", False),
                     "run_prepared": state.get("run_prepared", False),
                     "error": state.get("error"),
-                    "owner": state.get("owner"),
                 }
             )
         if len(rows) >= limit:
