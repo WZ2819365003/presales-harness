@@ -170,6 +170,8 @@ def scrub(text: str) -> str:
 
 def case_profile(work: Path, reference: str) -> dict[str, Any]:
     """取认可稿切片的结构画像：字数、段、图、表与段落节奏（不含原文）。"""
+    if not (work / "assets/案例资源库" / ANCHOR).is_dir():  # 开源版不带认可稿，只靠契约
+        return {}
     output = harness.run_gate(
         work, "fetch_reference.py", "--case", ANCHOR, "--unit", reference
     ).stdout

@@ -19,7 +19,7 @@
 | login / logout / whoami | 命令行登录（令牌在网页左下角生成） | 不花 |
 | user add / passwd / list | 在服务器上管账号（直连数据库） | 不花 |
 
-除 doctor、login 系列、user、db、serve、worker 外，其他命令都要先 presales login。
+除 doctor、login 系列、user、db、serve、worker、replay 外，其他命令都要先 presales login。
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-# 不用登录：自检、登录本身、在服务器上建账号/建表/起服务；run 在提交时自己校验令牌
+# 不用登录：自检、登录本身、在服务器上建账号/建表/起服务、离线回放；run 在提交时自己校验令牌
 NO_LOGIN = frozenset(
     {
         "doctor",
@@ -93,6 +93,7 @@ NO_LOGIN = frozenset(
         "serve",
         "worker",
         "run",
+        "replay",  # 离线回放：不调模型、不连服务，新用户不登录也能零成本试跑
         "about",
         "edit",
         "edit-confirm",

@@ -58,6 +58,8 @@ def asset_card(  # noqa: PLR0913
     figure：这一节放不放固定图位（不给就按四章模板的节号判断）。
     """
     del ref  # 锚点切片号只用于登记，不参与召回
+    if not any((target / "assets/写法样板库").glob("块型*/*.md")):  # 开源版不带认可稿样板
+        return "没有写法样板：按块级要素契约写。", {"小节": heading, "样板数": 0, "写法提炼卡": ""}
     args = [heading, "--block-type", f"块型{kind:02}", "--with-table", "--task-id", key, "--write"]
     if key in FIGURE_SLOTS if figure is None else figure:
         args.append("--with-figure")
