@@ -1,5 +1,5 @@
 # 天翼云上的整套服务。目录 ~/presales：本文件 + .env（从 Mini 拷来，权限 600）。
-# 对外只开 18085（网页、API、/mcp）；数据库和 Redis 只在内部网络里。
+# 18085 仅绑定回环；公网演示必须叠加 compose.https.yml。数据库与 Redis 不映射端口。
 name: presales
 
 x-app: &app
@@ -50,7 +50,7 @@ services:
   api:
     <<: *app
     command: ["presales", "serve", "--host", "0.0.0.0", "--port", "8771"]
-    ports: ["18085:8771"]
+    ports: ["127.0.0.1:18085:8771"]
     depends_on:
       migrate: { condition: service_completed_successfully }
 

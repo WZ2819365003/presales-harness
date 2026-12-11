@@ -1,0 +1,76 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+# Repeat the same proxy options for each whitelist selector. Caddy flushes
+# text/event-stream immediately by default, so keep its normal cancellation.
+(demo_proxy) {
+	reverse_proxy api:8771 {
+		header_up -Authorization
+		header_up -Cookie
+		header_down -Set-Cookie
+	}
+}
+
+https://{$PRESALES_DEMO_HOST} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	header X-Content-Type-Options nosniff
+
+	# All writes, admin, docs, configuration and MCP are denied by default.
+	@identity {
+		method GET HEAD
+		path /api/auth/me
+	}
+	@static {
+		method GET HEAD
+		path / /index.html /assets/*
+	}
+	@lists {
+		method GET HEAD
+		path /api/about /api/runs /api/intakes /api/length-scale
+	}
+	@intake {
+		method GET HEAD
+		path_regexp ^/api/intakes/IN-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{26}$
+	}
+	@run {
+		method GET HEAD
+		path_regexp ^/api/runs/(RUN-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{26}|[a-f0-9]{24})(/(versions|board-replay|draft-files|outputs|download|events)|/(node-context|figures)/[^/]+)?$
+	}
+	@flow {
+		method GET HEAD
+		path_regexp ^/api/flows/(RUN-[0-9]{8}-[0-9A-HJKMNP-TV-Z]{26}|[a-f0-9]{24})/(snapshot|stream)$
+	}
+
+	route {
+		handle @identity {
+			header Content-Type application/json
+			header Cache-Control no-store
+			respond `{"user":null,"demo":true}` 200
+		}
+		handle @static {
+			import demo_proxy
+		}
+		handle @lists {
+			import demo_proxy
+		}
+		handle @intake {
+			import demo_proxy
+		}
+		handle @run {
+			import demo_proxy
+		}
+		handle @flow {
+			import demo_proxy
+		}
+		handle {
+			respond 404
+		}
+	}
+}

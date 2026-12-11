@@ -33,13 +33,14 @@ function time(iso: string): string {
 
 function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current: string | null; collapsed: boolean; toggle: () => void }) {
   const [query, setQuery] = useState("");
+  const { demo } = useAuth();
   if (collapsed) {
     return (
       <aside className="fx-over fx-glass flex w-14 shrink-0 flex-col items-center gap-2 border-r border-white/[0.06] bg-sidebar py-4">
         <button type="button" onClick={toggle} aria-label="展开任务栏" title="展开任务栏" className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
           <PanelLeftOpen className="size-4" />
         </button>
-        <a href="#/" aria-label="新建任务" title="新建任务" className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
+        <a href="#/" aria-label={demo ? "演示首页" : "新建任务"} title={demo ? "演示首页" : "新建任务"} className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground">
           <Plus className="size-4" />
         </a>
         <div className="mt-auto w-full"><AccountCorner collapsed /></div>
@@ -62,7 +63,7 @@ function Sidebar({ tasks, current, collapsed, toggle }: { tasks: Task[]; current
             current === null ? "bg-white/[0.07] text-foreground" : "text-foreground/90",
           )}
         >
-          <Plus className="size-4 text-muted-foreground" /> 新建任务
+          <Plus className="size-4 text-muted-foreground" /> {demo ? "演示首页" : "新建任务"}
         </a>
         <label className="flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-muted-foreground transition-colors focus-within:bg-white/[0.05] hover:bg-white/[0.04]">
           <Search className="size-4 shrink-0" />
@@ -134,9 +135,15 @@ function WriteOptions({ value, onChange }: { value: WriteChoice; onChange: (v: W
   );
 }
 
+function Contact() {
+  return <p className="mt-6 text-sm text-muted-foreground">
+    演示反馈与合作：<a className="underline hover:text-foreground" href="mailto:zhuowang541@gmail.com">zhuowang541@gmail.com</a>
+  </p>;
+}
+
 /** 新建任务：输入框放大放在中间。发送 → 建整理单 → 开始整理 → 打开这个任务。 */
 function NewTask({ onCreated }: { onCreated: (intake: Intake, choice: WriteChoice) => void }) {
-  const { user } = useAuth();
+  const { user, demo, ready } = useAuth();
   const [choice, setChoice] = useState<WriteChoice>({ tier: "中版", outline_gate: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,6 +162,18 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake, choice: WriteChoic
       setBusy(false);
     }
   };
+  if (!ready) return null;
+  if (demo) return (
+    <div className="fx-stage flex h-full items-center justify-center px-8">
+      <div className="relative max-w-xl">
+        <h1 className="font-serif text-3xl font-semibold">售前方案工作台 · 公开演示</h1>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+          从左侧打开示例，查看写作过程、回放和 Word 成稿。此页面只读，不接收登录凭据或真实客户资料。
+        </p>
+        <Contact />
+      </div>
+    </div>
+  );
   return (
     <div className="fx-stage flex h-full items-center justify-center px-8">
       <ParticleField className="fx-particles" color="200, 225, 255" max={60} />
@@ -183,6 +202,7 @@ function NewTask({ onCreated }: { onCreated: (intake: Intake, choice: WriteChoic
           </p>
         )}
         {error && <p className="mt-3 text-sm text-destructive">没有发出去：{error}</p>}
+        <Contact />
       </div>
     </div>
   );

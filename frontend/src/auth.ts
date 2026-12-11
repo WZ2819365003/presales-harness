@@ -6,10 +6,10 @@ import { clearCache } from "./runCache";
 
 export type Role = "admin" | "user";
 export type User = { username: string; role: Role };
-type Session = { token: string | null; user: User | null; ready: boolean; loginOpen: boolean };
+type Session = { token: string | null; user: User | null; ready: boolean; loginOpen: boolean; demo: boolean };
 
 const KEY = "presales:token";
-let session: Session = { token: readToken(), user: null, ready: false, loginOpen: false };
+let session: Session = { token: readToken(), user: null, ready: false, loginOpen: false, demo: false };
 const listeners = new Set<() => void>();
 
 function readToken(): string | null {
@@ -47,10 +47,10 @@ function forgetOthers(who: string) {
 export const authStore = {
   get: () => session,
   signedIn: (token: string, user: User) => set({ token, user, ready: true, loginOpen: false }),
-  restored: (user: User | null) => set({ user, token: user ? session.token : null, ready: true }),
+  restored: (user: User | null, demo = false) => set({ user, demo, token: user ? session.token : null, ready: true, ...(demo ? { loginOpen: false } : {}) }),
   signedOut: () => set({ token: null, user: null, ready: true }),
   /** 被锁住的输入框、按钮点一下就弹登录框。 */
-  askLogin: () => set({ loginOpen: true }),
+  askLogin: () => { if (session.ready && !session.demo) set({ loginOpen: true }); },
   closeLogin: () => set({ loginOpen: false }),
   header: (): Record<string, string> => (session.token ? { Authorization: `Bearer ${session.token}` } : {}),
 };
