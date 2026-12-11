@@ -1,6 +1,7 @@
 import { Download, History, LoaderCircle, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePoll } from "@/components/usePoll";
 import { cn } from "@/lib/utils";
 import { api, type EditPlan, type Intake, type RunDetail, type RunVersion } from "../api";
 import { stored } from "../runCache";
@@ -503,10 +504,8 @@ export type IntakeLaunch = { intake: Intake; pending: boolean; error?: string };
 
 function IntakeTask({ id, launch }: { id: string; launch: IntakeLaunch | null }) {
   const [selected,setSelected] = useState("intake");
-  const [intake, setIntake] = useState<Intake | null>(launch?.intake ?? null);
-  const [error, setError] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState("");
   const [tab, setTab] = useState<Tab>("board");
-  const [attempt, setAttempt] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState("");
   async function retryStart() {
@@ -522,25 +521,35 @@ function IntakeTask({ id, launch }: { id: string; launch: IntakeLaunch | null })
     }
   }
   const pending = launch?.pending === true;
+  const { data, error, refresh } = usePoll(
+    () => api.intake(id),
+    (i) => {
+      // 直接开写的任务：整理完到开跑之间还有几秒，继续等运行编号出现。
+      const phase = autoStartState(i);
+      return !i.run_id && (i.status === "drafting" || phase === "starting" || phase === "prepared");
+    },
+    1000,
+    id,
+    !pending,
+  );
+  const intake = data ?? launch?.intake;
+  const runId = data?.run_id;
   useEffect(() => {
-    if (pending) return;
-    let stop = false;
-    let timer: number | undefined;
-    const load = () =>
-      api.intake(id).then((i) => {
-        if (stop) return;
-        setIntake(i);
-        setError(null);
-        if (i.run_id) window.location.hash = `#/tasks/${i.run_id}`;
-        // 直接开写的任务：整理完到开跑之间还有几秒，继续等运行编号出现
-        const phase = autoStartState(i);
-        if (i.status === "drafting" || phase === "starting" || phase === "prepared") timer = window.setTimeout(load, 1000);
-      }).catch((e: Error) => !stop && setError(e.message));
-    void load();
-    return () => { stop = true; window.clearTimeout(timer); };
-  }, [id, attempt, pending]);
-  const startDraft = () => api.startDraft(id, "doubao", undefined, true).then(() => setAttempt((n) => n + 1)).catch((e: Error) => setError(e.message));
-  if (error) return <Empty>读取任务失败：{error}</Empty>;
+    if (runId) window.location.hash = `#/tasks/${runId}`;
+  }, [runId]);
+  const startDraft = async () => {
+    setDraftError("");
+    try {
+      await api.startDraft(id, "doubao", undefined, true);
+      void refresh();
+    } catch (e) {
+      setDraftError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  if (error) return <Empty>
+    <span role="alert">读取任务失败：{error}</span>{" "}
+    <button type="button" className="text-primary underline" onClick={() => void refresh()}>重新读取</button>
+  </Empty>;
   if (!intake) return <Empty>正在读取任务……</Empty>;
   const facts = Object.values(intake.draft?.sections ?? {}).flat();
   const open = intake.open_items.length;
@@ -567,7 +576,7 @@ function IntakeTask({ id, launch }: { id: string; launch: IntakeLaunch | null })
             <p role="status" className="text-sm text-muted-foreground">正在提交资料整理任务…</p>
           ) : intake.status === "extracted" ? (
             <div className="max-w-xl rounded-lg border border-border p-5">
-              {launch?.error && <p role="alert" className="mb-2 text-sm text-destructive">{launch.error}</p>}
+              {(draftError || launch?.error) && <p role="alert" className="mb-2 text-sm text-destructive">{draftError || launch?.error}</p>}
               <div className="text-sm font-medium">资料已提取，还没开始整理</div>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
                 已读入 {intake.files.length} 个附件{intake.blocks.length ? `、${intake.blocks.length} 段原文` : ""}。整理会调用模型提炼事实并核对数字，约 0.2 元。
