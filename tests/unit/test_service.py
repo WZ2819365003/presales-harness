@@ -241,7 +241,10 @@ def test_auto_run_writes_a_first_draft_without_waiting_for_confirmation(
     from tests.support.intake_reply import reply
     from tests.support.office_files import docx_bytes, pptx_bytes, xlsx_bytes
 
+    from presales import flow_projection
+    from presales.flowtree import core
     from presales.intake.models import Block
+    from presales.probe.business import BusinessView
 
     client, broker, worker, deps = _intake_service(tmp_path, monkeypatch)
     try:
@@ -280,16 +283,34 @@ def test_auto_run_writes_a_first_draft_without_waiting_for_confirmation(
                 deps.settings.projects_dir / pending
             ]
         assert state["parameter_search"] == "offline"
-        tree = client.get(f"/api/flows/{state['run_id']}/snapshot?view=business").json()
-        nodes = tree["event"]["snapshot"]["nodes"]
-        assert nodes["web"]["message"]["text"] == "模拟或录制回放，跳过联网"
-        assert [nodes[k] for k in ("input", "web", "brief")] == state["input_nodes"]
         assert state["status"] == "confirmed" and state["auto_adopted"], "有待确认项也直接开写"
         broker.join("runs")
         worker.join()
         assert client.get(f"/api/runs/{state['run_id']}").json()["status"] == "delivered"
-        saved = json.loads((deps.settings.projects_dir / state["run_id"] / "input/intake.json")
-                           .read_text())  # fmt: skip
+        run_dir = deps.settings.projects_dir / state["run_id"]
+        delivered = client.get(f"/api/flows/{state['run_id']}/snapshot?view=business").json()
+
+        # 用同一份归档交底重建规划中的看板，避免依赖 Worker 恰好跑到哪一步。
+        view = BusinessView(run_dir)
+        view.job = {**view.job, "status": "writing"}
+        raw, _ = core.apply(core.empty(), flow_projection.baseline())
+        working = view.render({
+            "seq": raw["version"], "event": {"type": "STATE_SNAPSHOT", "snapshot": raw}
+        })  # fmt: skip
+        intake_input, intake_web, intake_brief = state["input_nodes"]
+        assert intake_web["status"] == "skipped"
+        assert intake_web["message"]["text"] == "模拟或录制回放，跳过联网"
+        for frame, outline_search in (
+            (working, "待检索 · 大纲定下后按测算缺口和客户要求查找公开参考"),
+            (delivered, "已跳过 · 本轮未归档公开参考检索结果"),
+        ):
+            nodes = frame["event"]["snapshot"]["nodes"]
+            assert nodes["input"] == intake_input and nodes["brief"] == intake_brief
+            assert nodes["web"] == {
+                **intake_web, "meta": {**intake_web["meta"], "outlineSearch": outline_search}
+            }
+
+        saved = json.loads((run_dir / "input/intake.json").read_text())
         items = [i for rows in saved["draft"]["sections"].values() for i in rows]
         statuses = [i["status"] for i in items]
         assert "待确认" not in statuses and "自动采用" in statuses
@@ -430,6 +451,12 @@ def test_built_web_is_served_with_fresh_index(tmp_path, monkeypatch):
     assert asset.status_code == 200 and "no-" not in asset.headers.get("cache-control", "")
 
 
+def _child_run_ids(first: str) -> tuple[str, str]:
+    # 三个合法尾号里排除首稿尾号，剩下至少两个互不相同的编号。
+    second, third, *_ = (first[:-2] + tail for tail in ("F2", "V2", "V3") if tail != first[-2:])
+    return second, third
+
+
 def test_versions_lists_the_whole_edit_chain(service, tmp_path):
     client, broker, worker, _ = service
     first = client.post("/api/runs", json={"scenario": scenario()}).json()["id"]
@@ -437,7 +464,7 @@ def test_versions_lists_the_whole_edit_chain(service, tmp_path):
     worker.join()
     projects = next(p.parent.parent for p in tmp_path.rglob(f"{first}/status.json"))
     base = json.loads((projects / first / "status.json").read_text())
-    v2, v3 = first[:-2] + "V2", first[:-2] + "V3"
+    v2, v3 = _child_run_ids(first)
     for vid, parent, version in ((v2, first, 2), (v3, v2, 3)):
         (projects / vid).mkdir()
         job = {**base, "id": vid, "parent_run": parent, "version": version,
@@ -483,7 +510,7 @@ def test_edit_is_based_on_latest_delivered_version_and_blocks_branches(service, 
     worker.join()
     projects = next(p.parent.parent for p in tmp_path.rglob(f"{first}/status.json"))
     base = json.loads((projects / first / "status.json").read_text())
-    failed, v2 = first[:-2] + "F2", first[:-2] + "V2"
+    failed, v2 = _child_run_ids(first)
     for vid, status in ((failed, "failed"), (v2, "delivered")):
         (projects / vid).mkdir()
         job = {**base, "id": vid, "parent_run": first, "version": 2, "status": status}

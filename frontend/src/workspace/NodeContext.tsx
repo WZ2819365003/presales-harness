@@ -164,6 +164,7 @@ export function NodeContext({
     !section?.drafts.some((d) => d.draft === draft) &&
     live?.run.status === "running";
   const kids = childrenOf(tree, node.id);
+  const outlineSearch = node.meta?.outlineSearch;
   return (
     <div className="ctx-layout">
       <nav aria-label="上下文目录">
@@ -204,7 +205,12 @@ export function NodeContext({
           </Part>
         )}
         {node.message?.text && (
-          <Part title="运行记录">{node.message.text}</Part>
+          <Part title={node.id === "web" ? "整理阶段联网补充" : "运行记录"}>
+            {node.message.text}
+          </Part>
+        )}
+        {typeof outlineSearch === "string" && (
+          <Part title="大纲后公开参考检索">{outlineSearch}</Part>
         )}
         {section?.points.length ? (
           <Part title="规划要点">{section.points.join("\n")}</Part>

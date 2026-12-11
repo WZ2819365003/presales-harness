@@ -34,7 +34,12 @@ export function IntakePage({ id }: { id: string }) {
   const [focus, setFocus] = useState<Focus>(NO_FOCUS);
   const options = loadOptions(id, DEFAULTS);
 
-  if (error && !data) return <div className="alert error">{error}</div>;
+  const readError = error && (
+    <div className="alert error" role="alert">
+      {error} <button type="button" onClick={() => void refresh()}>重新读取</button>
+    </div>
+  );
+  if (error && !data) return readError;
   if (!data) return <p className="empty">正在读取整理单……</p>;
 
   return (
@@ -47,7 +52,7 @@ export function IntakePage({ id }: { id: string }) {
           {data.files.length > 0 ? `${data.files.length} 个附件` : "只有文本栏"}，提取出 {data.blocks.length} 段原文。
         </p>
       </div>
-      {error && <div className="alert error">{error}</div>}
+      {readError}
       {(data.status === "extracted" || data.status === "failed") && (
         <StartDraft intake={data} options={options} onStarted={refresh} onRoles={setData} />
       )}

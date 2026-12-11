@@ -353,37 +353,43 @@ class BusinessView:
     def __init__(self, run_dir: Path) -> None:
         archived = run_dir / "input/intake.json"
         self.inputs = input_nodes(read_json(archived) if archived.is_file() else None)
-        self.refs: Path | None = run_dir / "workspace/logs/web-refs.json"
-        job = read_json(run_dir / "status.json") if (run_dir / "status.json").is_file() else {}
-        searching = job.get("writer") == "doubao" and job.get("web_refs", True)
-        finished = job.get("status") in ("delivered", "failed", "budget_halted")  # 老运行没有这一步
-        if searching and job.get("replay") is None and not finished:
-            self._set_web("declared", "大纲定下后，按测算缺口和客户要求联网检索")
+        self.refs = run_dir / "workspace/logs/web-refs.json"
+        self.outline_search: str | None = None
+        status_file = run_dir / "status.json"
+        self.job = read_json(status_file) if status_file.is_file() else {}
         self.raw = core.Replica()
         self.previous: core.State | None = None
 
-    def _merge_refs(self) -> None:
-        """大纲后补充检索做完了：联网补充卡改成“已检索”，写上采用了几条公开参考。"""
-        if self.refs is None or not self.refs.is_file():
-            return
-        saved = read_json(self.refs)
-        self.refs = None
-        count, ideas = len(saved.get("参考") or []), len(saved.get("建议测算项") or [])
-        text = f"大纲后检索：公开参考 {count} 条" + (f" · 建议测算项 {ideas} 个" if ideas else "")
-        self._set_web("done", text)
-
-    def _set_web(self, status: str, text: str) -> None:
-        meta = next((n.get("meta") or {} for n in self.inputs if n["id"] == "web"), {})
-        meta = {k: v for k, v in meta.items() if k != "statusLabel"}
-        node = _input_node("web", "联网补充", status, text, **meta)
-        self.inputs = [node if n["id"] == "web" else n for n in self.inputs]
+    def _outline_search(self, state: core.State) -> str:
+        """大纲后的公开参考单独显示，保留整理阶段的归档状态和结果。"""
+        if self.outline_search is None and self.refs.is_file():
+            saved = read_json(self.refs)
+            count, ideas = len(saved.get("参考") or []), len(saved.get("建议测算项") or [])
+            self.outline_search = f"已检索 · 采用公开参考 {count} 条"
+            if ideas:
+                self.outline_search += f" · 建议测算项 {ideas} 个"
+        if self.outline_search is not None:
+            return self.outline_search
+        finished = self.job.get("status") in ("delivered", "failed", "budget_halted")
+        writing = state["nodes"]["writing"]["status"]
+        if not (finished or state["status"] in ("done", "failed") or writing != "declared"):
+            return "待检索 · 大纲定下后按测算缺口和客户要求查找公开参考"
+        if self.job.get("replay") is not None:
+            return "已跳过 · 录制回放"
+        if self.job and (self.job.get("writer") != "doubao" or not self.job.get("web_refs", True)):
+            return "已跳过 · 本轮未启用公开参考检索"
+        return "已跳过 · 本轮未归档公开参考检索结果"
 
     def render(self, envelope: dict[str, Any]) -> dict[str, Any]:
         """将执行快照或增量转换为同序号的业务快照或增量。"""
         if self.raw.receive(envelope) != "applied" or self.raw.state is None:
             raise core.FlowError("执行业务树的事件序号不连续")
-        self._merge_refs()
         tree = business_tree(self.raw.state, self.inputs)
+        web = tree["nodes"]["web"]
+        tree["nodes"]["web"] = {
+            **web,
+            "meta": {**web.get("meta", {}), "outlineSearch": self._outline_search(self.raw.state)},
+        }
         if self.previous is None or envelope["event"]["type"] == "STATE_SNAPSHOT":
             event = {"type": "STATE_SNAPSHOT", "snapshot": tree}
         else:

@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * 读数据；每次拿到新数据都重新判断 keepPolling(data)，为真就隔 ms 再读。
- * 所以从“不用轮询”变成“要轮询”（比如点了开始整理）时会自动接上。
- * key 变了（比如从一轮运行切到另一轮）就清掉旧数据重新读，避免页面短暂显示上一轮的内容。
+ * 每次读取成功后判断是否继续轮询；连续失败时退避，满五次后等用户重新读取。
+ * 切换任务或退出页面时，清理定时器并忽略上一轮请求的结果。
  */
 export function usePoll<T>(
   load: () => Promise<T>,
   keepPolling: (data: T) => boolean,
   ms: number,
   key: string,
+  enabled = true,
 ) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -18,34 +18,53 @@ export function usePoll<T>(
   const keepRef = useRef(keepPolling);
   keepRef.current = keepPolling;
 
-  const keyRef = useRef(key);
-  keyRef.current = key;
-
-  const refresh = useCallback(async () => {
-    const asked = keyRef.current;
-    try {
-      const next = await loadRef.current();
-      if (asked !== keyRef.current) return null; // 回来晚了，页面已经切走
-      setData(next);
-      setError(null);
-      return next;
-    } catch (e) {
-      if (asked === keyRef.current) setError(e instanceof Error ? e.message : String(e));
-      return null;
-    }
-  }, []);
+  const refreshRef = useRef<(() => Promise<T | null>) | null>(null);
+  const refresh = useCallback(() => refreshRef.current?.() ?? Promise.resolve(null), []);
 
   useEffect(() => {
     setData(null);
     setError(null);
-    void refresh();
-  }, [refresh, key]);
+    if (!enabled) return;
+    let failures = 0;
+    let request = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-  useEffect(() => {
-    if (data === null || !keepRef.current(data)) return;
-    const timer = window.setTimeout(() => void refresh(), ms);
-    return () => window.clearTimeout(timer);
-  }, [data, refresh, ms]);
+    async function read(): Promise<T | null> {
+      const current = ++request;
+      let next: T;
+      try {
+        next = await loadRef.current();
+      } catch (e) {
+        if (current !== request) return null;
+        failures += 1;
+        if (failures < 5) {
+          timer = setTimeout(read, Math.min(1500 * 2 ** (failures - 1), 10_000));
+        } else {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+        return null;
+      }
+      if (current !== request) return null;
+      failures = 0;
+      setError(null);
+      setData(next);
+      if (keepRef.current(next)) timer = setTimeout(read, ms);
+      return next;
+    }
+
+    refreshRef.current = () => {
+      clearTimeout(timer);
+      failures = 0;
+      setError(null);
+      return read();
+    };
+    void read();
+    return () => {
+      request += 1;
+      clearTimeout(timer);
+      refreshRef.current = null;
+    };
+  }, [enabled, key, ms]);
 
   return { data, error, refresh, setData };
 }

@@ -95,20 +95,31 @@ def test_l2_from_public_reference_is_labelled():
 
 
 def test_board_web_card_shows_post_plan_search(tmp_path):
+    from presales import flow_projection
+    from presales.flowtree import core
     from presales.probe.business import BusinessView
 
-    view = BusinessView(tmp_path)
-    assert next(n for n in view.inputs if n["id"] == "web")["status"] == "skipped"
+    (tmp_path / "input").mkdir()
+    (tmp_path / "input/intake.json").write_text(
+        json.dumps({"status": "confirmed", "parameter_search": "offline"})
+    )
     (tmp_path / "status.json").write_text(json.dumps({"writer": "doubao"}))
     view = BusinessView(tmp_path)
-    assert next(n for n in view.inputs if n["id"] == "web")["status"] == "declared", "等大纲"
+    raw, _ = core.apply(core.empty(), flow_projection.baseline())
+    snapshot = {"seq": raw["version"], "event": {"type": "STATE_SNAPSHOT", "snapshot": raw}}
+    before = view.render(snapshot)["event"]["snapshot"]["nodes"]["web"]
+    assert before["status"] == "skipped"
+    assert before["meta"]["outlineSearch"].startswith("待检索")
+
     (tmp_path / "workspace/logs").mkdir(parents=True)
     (tmp_path / "workspace/logs/web-refs.json").write_text(
         json.dumps({"参考": [{}, {}], "建议测算项": [{}]}, ensure_ascii=False)
     )
-    view._merge_refs()
-    web = next(n for n in view.inputs if n["id"] == "web")
-    assert web["status"] == "done" and "公开参考 2 条" in json.dumps(web, ensure_ascii=False)
+    after = view.render(snapshot)["event"]["snapshot"]["nodes"]["web"]
+    assert after == {
+        **before,
+        "meta": {**before["meta"], "outlineSearch": "已检索 · 采用公开参考 2 条 · 建议测算项 1 个"},
+    }
 
 
 def test_one_broken_row_does_not_lose_the_others():
